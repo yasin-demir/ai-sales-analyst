@@ -1,4 +1,4 @@
-"""Configurable service budgets and killable, bounded computation admission."""
+"""Ayarlanabilir kaynak sınırlarını ve gerektiğinde sonlandırılabilen hesaplama süreçlerini yönetir."""
 from contextlib import contextmanager
 from contextvars import ContextVar
 import json
@@ -23,6 +23,7 @@ class ComputationTimeout(ResourceLimit):
     pass
 
 
+# Dosya boyutu, bellek, kuyruk ve çalışma süresi için sınırları saklar.
 class ResourceProfile(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, frozen=True)
     upload_bytes: int = Field(default=20 * 1024**2, gt=0)
@@ -48,13 +49,16 @@ class ResourceProfile(BaseModel):
 _execution = ContextVar('resource_execution', default=None)
 
 
+# Kullanımdaki çalışma sınırlarına göre fonksiyonu belirlenen işlem yolunda çalıştır.
 def execute(function, *args, **kwargs):
     context = _execution.get()
     return function(*args, **kwargs) if context is None else context[0].run(function, args, kwargs, *context[1:])
 
 
+# Yanıtın kayıt ve JSON boyutu sınırlarını aşmadığını doğrula.
 def check_response(value, profile):
     value = value.model_dump(mode='json') if hasattr(value, 'model_dump') else value
+    # İç içe cevap yapısında sonuç kayıtlarını say.
     def count(node):
         if isinstance(node, dict):
             return sum((len(v) if k == 'records' and isinstance(v, list) else count(v)) for k, v in node.items())
@@ -67,10 +71,11 @@ def check_response(value, profile):
         raise ResourceLimit('Response byte limit exceeded; narrow the query.')
 
 
+# Fonksiyonu alt süreçte çalıştır ve sınırlar içindeki sonucu ana sürece gönder.
 def _child(connection, function, args, kwargs, profile):
     try:
         result = function(*args, **kwargs)
-        # Reject large analytical JSON before it crosses IPC into the API process.
+        # Büyük analiz JSON çıktısını süreçler arası bağlantıdan API’ye geçmeden durdur.
         if isinstance(result, dict):
             check_response({k: v for k, v in result.items() if k != 'frame'}, profile)
         connection.send((True, result))
@@ -81,11 +86,12 @@ def _child(connection, function, args, kwargs, profile):
 
 
 class BoundedWorker:
-    """One admitted request, bounded FIFO waiting; each task gets an isolated process.
+    """Aynı anda bir iş çalıştır. Sınırlı kuyrukta geliş sırasını koru ve her işi ayrı süreçte çalıştır.
 
-    No process pool future is abandoned: timeout/over-budget children are killed
-    and joined before admission is released. Spawn also works on Windows.
+    Süre veya bütçe aşıldığında alt süreci sonlandır ve yerini bir sonraki işe
+    vermeden önce kapanmasını bekle. Spawn yöntemi Windows’ta da çalışır.
     """
+    # İş kuyruklarını, kaynak ayarlarını ve alt süreç başlatma yöntemini hazırla.
     def __init__(self, profile):
         self.profile = profile
         self._condition = Condition()
@@ -94,6 +100,7 @@ class BoundedWorker:
         self._closed = False
         self.last_pid = None
 
+    # Kuyruk sırası, bekleme süresi ve oturum belleğine göre çalışma izni ver.
     @contextmanager
     def admission(self, seconds, session_memory):
         ticket = object()
@@ -117,6 +124,7 @@ class BoundedWorker:
                     self._waiting.remove(ticket)
                     self._condition.notify_all()
             self._busy = True
+        # Geçerli işin zaman sınırını ve oturum belleğini hesaplama bağlamına aktar.
         token = _execution.set((self, time.monotonic() + seconds, session_memory))
         try:
             yield
@@ -126,13 +134,16 @@ class BoundedWorker:
                 self._busy = False
                 self._condition.notify_all()
 
+    # Analizi ayrı süreçte çalıştır, süre ve bellek sınırlarını izle.
     def run(self, function, args, kwargs, deadline, session_memory):
         retained_memory = session_memory()
         context = mp.get_context('spawn')
         reader, writer = context.Pipe(duplex=False)
+        # Süre veya bellek sınırı aşıldığında bağımsız olarak durdurulabilmesi için işi alt süreçte başlat.
         process = context.Process(target=_child, args=(writer, function, args, kwargs, self.profile), daemon=True)
         received, outcome = Event(), []
         receiver = None
+        # Alt süreçten yanıtı alıp bekleyen ana işleme ilet.
         def receive():
             try:
                 outcome.append(reader.recv())
@@ -181,6 +192,7 @@ class BoundedWorker:
             writer.close()
             reader.close()
 
+    # Yeni işleri durdur ve bekleyen işlemlerin uyanmasına izin ver.
     def close(self):
         with self._condition:
             self._closed = True

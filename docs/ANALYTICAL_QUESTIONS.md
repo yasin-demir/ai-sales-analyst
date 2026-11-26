@@ -15,6 +15,11 @@ The functions in `src/questions.py` operate on the canonical, validated fields p
 | What is the monthly sales/profit/gross-loss pattern? | `monthly_trend` | date and sales; profit is optional |
 | Which products contribute most to gross loss? | `rank_product_losses` / `loss_concentration` | profit and a product identifier/label |
 | How do discount distributions differ by profit outcome? | `compare_discounts` / `discount_comparison` | discount and profit |
+| How does weighted profit margin vary across discount bands? | `discount_profitability` | sales, profit, and normalized discount |
+
+`discount_profitability` places each record into a fixed band: exactly 0%, then >0–10%, >10–20%, and so on through >90–100%. It reports band record counts, sales, profit, gross loss, loss-record rate, and weighted margin (`sum(profit) / sum(sales) * 100`). A margin is undefined when band sales are nonpositive. Bands are descriptive; they do not establish that discounts caused profit changes. Counts remain visible so low-volume bands can be interpreted cautiously. The existing `discount_comparison` answers a different question: it compares discount distributions among loss, positive-profit, and break-even records.
+
+Period comparisons also include a sales-change decomposition when both periods have complete order IDs. With order counts `N0`, `N1` and average order values `A0`, `A1`, the symmetric method calculates order effect as `(N1 - N0) * (A0 + A1) / 2` and order-value effect as `(A1 - A0) * (N0 + N1) / 2`. The two contributions add back to the observed sales change. This is an arithmetic decomposition, not a causal explanation. If complete order IDs are unavailable, the ordinary period comparison still works and explains that the decomposition could not be calculated.
 
 `apply_filters` supports inclusive calendar-day start/end bounds in YYYY-MM-DD and exact membership in category, region, product ID/name, order ID, and currency. It copies the selected data and does not change the source. Business timezone normalization must precede calendar-day analysis of timezone-aware timestamps. Missing requested fields are explicit unavailable results, not invented values. No matching rows is an empty selection rather than a zero-sales observation.
 
@@ -42,6 +47,8 @@ An unobserved period produces insufficient_data, not a zero total. Different cal
 python -m src.cli questions
 python -m src.cli ask examples/synthetic_sales.csv --config examples/synthetic_mapping.json --request examples/question_lowest_margin.json --output work/lowest_margin.json
 python -m src.cli ask examples/synthetic_sales.csv --config examples/synthetic_mapping.json --request examples/question_month_comparison.json --output work/month_comparison.json
+python -m src.cli ask examples/synthetic_sales.csv --config examples/synthetic_mapping.json --request examples/question_discount_profitability.json --output work/discount_profitability.json
+python -m src.cli ask examples/order_change_sales.csv --config examples/order_change_mapping.json --request examples/question_sales_change_drivers.json --output work/sales_change_drivers.json
 python -m src.cli analyze examples/synthetic_sales.csv --config examples/synthetic_mapping.json --filters examples/analysis_filters.json --comparison examples/comparison_periods.json --output work/scoped_report.html --json-output work/scoped_report.json
 ```
 

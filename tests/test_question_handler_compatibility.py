@@ -130,6 +130,13 @@ class HandlerCompatibilityTests(unittest.TestCase):
         for name, frame, request in cases:
             with self.subTest(case=name):
                 actual = capture(frame, request)
+                # Period comparisons now add an optional, validated driver decomposition.
+                # Strip that additive field here so this fixture continues checking all
+                # pre-existing output fields and warning order exactly.
+                response=actual.get('result') if isinstance(actual, dict) else None
+                if isinstance(response, dict):
+                    for result in response.get('results', []):
+                        result.pop('sales_decomposition', None)
                 # JSON comparison also distinguishes bool/int/float and preserves warning order.
                 self.assertEqual(json.dumps(actual, sort_keys=True, allow_nan=False),
                                  json.dumps(expected[name], sort_keys=True, allow_nan=False))
@@ -147,7 +154,7 @@ class HandlerCompatibilityTests(unittest.TestCase):
 class HandlerRoutingTests(unittest.TestCase):
     def test_each_analysis_has_its_own_handler(self):
         self.assertEqual(set(questions._ANALYSIS_HANDLERS), set(questions.QUESTION_CATALOG))
-        self.assertEqual(len(set(questions._ANALYSIS_HANDLERS.values())), 6)
+        self.assertEqual(len(set(questions._ANALYSIS_HANDLERS.values())), len(questions.QUESTION_CATALOG))
 
     def test_shared_pipeline_filters_and_splits_currencies_before_handlers(self):
         frame = fixture().assign(currency=['USD', 'USD', 'TRY', 'TRY', 'TRY', 'TRY', 'TRY'])

@@ -1,4 +1,4 @@
-"""General CSV/XLSX workflow: python -m src.cli --help."""
+"""CSV ve XLSX işlemlerinin terminal komutları. Yardım için python -m src.cli --help."""
 import argparse
 from datetime import date
 from dataclasses import asdict
@@ -9,8 +9,10 @@ from .general_reports import write_report
 from .questions import QUESTION_CATALOG
 from .question_io import answer_file_question
 
+# Terminal komutunu ve seçeneklerini oku. Dosya inceleme, rapor veya soru akışını başlat.
 def main(argv=None):
     parser=argparse.ArgumentParser(description='Local sales analysis for reviewed CSV/XLSX mappings.')
+    # Alt komutlar aynı terminal aracında farklı işlem akışları açar.
     commands=parser.add_subparsers(dest='command',required=True)
     inspect=commands.add_parser('inspect',help='Preview and suggest mappings; no analysis')
     inspect.add_argument('file',type=Path);inspect.add_argument('--config',type=Path)
@@ -30,48 +32,94 @@ def main(argv=None):
                            ('ask-ai','Interpret a question using OpenAI or a local Ollama model')]:
         command=commands.add_parser(name,help=help_text)
         command.add_argument('file',type=Path)
-        command.add_argument('--config',type=Path,required=True)
-        command.add_argument('--reference-date',required=True,help='Explicit business-local date: YYYY-MM-DD')
+        command.add_argument('--config',type=Path,required=name!='ask-ai')
+        command.add_argument('--reference-date',required=name!='ask-ai',help='Explicit business-local date: YYYY-MM-DD')
         command.add_argument('--output',type=Path,help='Optional scoped JSON answer (includes source and warnings)')
         if name=='ask-ai':
             command.add_argument('--question',required=True)
             command.add_argument('--provider',choices=['openai','ollama'],default='openai',help='Use ollama for local inference without an API key')
             command.add_argument('--model',help='Model name; defaults to the selected provider setting')
+            command.add_argument('--interactive',action='store_true',help='Continue the conversation with local Ollama')
+            command.add_argument('--returns-rule',type=Path,help='Reviewed return marker rule for this file format')
+            command.add_argument('--trendyol-returns',action='store_true',help='Read a Trendyol return XLSX without mapping settings')
+            command.add_argument('--sales-file',type=Path,help='Sales XLSX for matching Trendyol returns to original orders')
+    # Terminalden gelen dosya, sağlayıcı ve çıktı seçeneklerini işlenecek değerlere çevir.
     args=parser.parse_args(argv)
+    if args.command=='ask-ai':
+        if args.trendyol_returns:
+            if args.config or args.returns_rule:
+                parser.error('--trendyol-returns reads the XLSX directly. Omit --config and --returns-rule.')
+            if args.provider!='ollama':
+                parser.error('--trendyol-returns requires --provider ollama.')
+        elif args.sales_file:
+            parser.error('--sales-file requires --trendyol-returns.')
+        elif not args.config or not args.reference_date:
+            parser.error('ask-ai requires --config and --reference-date unless --trendyol-returns is set.')
+        if args.sales_file and args.sales_file.resolve() == args.file.resolve():
+            parser.error('Satış ve iade için iki ayrı Excel dosyası seç.')
     if args.command=='questions':
         print(json.dumps(QUESTION_CATALOG,ensure_ascii=False,indent=2));return 0
     try:
         config=ImportConfig.load(args.config) if args.config else ImportConfig()
+        # Girdi ve ayar dosyalarının rapor üretirken yanlışlıkla üzerine yazılmasını önle.
         protected={args.file.resolve()}
         if args.config:protected.add(args.config.resolve())
-        for name in ('request','filters','comparison'):
+        for name in ('request','filters','comparison','returns_rule','sales_file'):
             value=getattr(args,name,None)
             if value:protected.add(value.resolve())
         outputs=[getattr(args,name,None) for name in ('template','output','json_output','save_config')]
         outputs=[p for p in outputs if p]
         if len({p.resolve() for p in outputs})!=len(outputs):raise ValueError('Output paths must be distinct.')
-        # Explicit --save-config may update that configuration, but no report may overwrite it.
+        # Ayar dosyasını yalnızca --save-config güncelleyebilir. Rapor çıktısı için ayrı yol gerekir.
         for target in outputs:
             if target.resolve()==args.file.resolve() or (target.resolve() in protected and target!=getattr(args,'save_config',None)):
                 raise ValueError('Outputs may not overwrite the input or mapping configuration.')
         if args.command in ('compare-months','ask-ai'):
             from .sales_assistant import READY,execute_decision
-            reference_date=date.fromisoformat(args.reference_date)
-            if reference_date.isoformat()!=args.reference_date:
+            # Tamamlanmış aylar bu tarihten hesaplanır. Böylece aynı tarih verilen çalıştırmalar karşılaştırılabilir.
+            reference_date=date.fromisoformat(args.reference_date) if args.reference_date else date.today()
+            if args.reference_date and reference_date.isoformat()!=args.reference_date:
                 raise ValueError('Reference date must use YYYY-MM-DD.')
             if args.command=='ask-ai':
+                if (args.interactive or args.returns_rule) and args.provider!='ollama':
+                    raise ValueError('--interactive and --returns-rule require --provider ollama.')
+                options = {'model': args.model}
+                if args.trendyol_returns:
+                    options['trendyol_returns'] = True
+                    options['sales_file'] = args.sales_file
+                if args.returns_rule:
+                    from .returns import load_return_rule
+                    options['returns_rule'] = load_return_rule(args.returns_rule)
                 if args.provider=='ollama':
                     from .intent_ollama import answer_natural_language
                 else:
                     from .intent_ai import answer_natural_language
-                result=answer_natural_language(args.file,config,args.question,reference_date,model=args.model)
+                # Modelin yorumladığı soruyu çalıştır ve metinle birlikte sayısal cevabı al.
+                if args.interactive:
+                    # Aynı komut içinde sonraki soru, önceki başarılı cevabın kapsamını kullanır.
+                    question, previous = args.question, None
+                    while True:
+                        result=answer_natural_language(args.file,config,question,reference_date,
+                                                       previous=previous,narrate=True,**options)
+                        print(result['text'])
+                        if result['status'] in ('ok','partial'):
+                            previous=result
+                        try:
+                            question=input('\nDevam sorusu (çıkmak için Enter): ').strip()
+                        except EOFError:
+                            break
+                        if not question:
+                            break
+                else:
+                    result=answer_natural_language(args.file,config,args.question,reference_date,**options)
             else:
                 result=execute_decision(args.file,config,READY,reference_date)
             if args.output:
                 args.output.parent.mkdir(parents=True,exist_ok=True)
                 args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
-            print(result['text'])
-            return 0 if result['status']=='ok' else 2
+            if not getattr(args,'interactive',False):
+                print(result['text'])
+            return 0 if result['status'] in ('ok','partial') else 2
         if args.command=='inspect':
             preview=inspect_file(args.file,config)
             if args.template:
@@ -79,6 +127,7 @@ def main(argv=None):
                 draft.save(args.template)
             print(json.dumps(preview,ensure_ascii=False,indent=2,default=str));return 0
         if args.command=='ask':
+            # Açık analiz isteğini JSON dosyasından al. Kullanıcı bu akışta analiz türünü doğrudan seçmiştir.
             request=json.loads(args.request.read_text(encoding='utf-8-sig'))
             answer=answer_file_question(args.file,config,request)
             args.output.parent.mkdir(parents=True,exist_ok=True)

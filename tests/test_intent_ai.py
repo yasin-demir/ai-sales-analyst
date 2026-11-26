@@ -51,11 +51,30 @@ class AITests(unittest.TestCase):
         self.assertIn('%25,00', result['text'])
         self.assertNotIn('999999', result['text'])
         self.assertTrue(calls[0]['text']['format']['strict'])
+        self.assertIn('Son iki tamamlanmış ayda satış artışı sipariş sayısından mı', calls[0]['instructions'])
         self.assertFalse(calls[0]['store'])
         sent = json.dumps(calls[0])
         self.assertNotIn('40000', sent)
         self.assertNotIn(str(self.path), sent)
         self.assertNotIn('test-key-not-real', sent)
+
+    def test_sales_driver_question_returns_deterministic_order_and_value_effects(self):
+        examples=Path(__file__).resolve().parents[1]/'examples'
+        path=examples/'order_change_sales.csv'
+        config=ImportConfig.load(examples/'order_change_mapping.json')
+        question='Son iki tamamlanmış ayda satış artışı sipariş sayısından mı, ortalama sipariş tutarından mı kaynaklandı?'
+        calls=[]
+        result=answer_natural_language(path,config,question,date(2026,3,5),
+            transport=lambda payload,key:calls.append(payload) or response())
+        self.assertEqual(result['status'],'ok')
+        drivers=result['analysis_result']['answer']['results'][0]['sales_decomposition']
+        self.assertEqual(drivers['order_count_effect'],-250.)
+        self.assertEqual(drivers['average_order_value_effect'],450.)
+        self.assertEqual(drivers['total_sales_change'],200.)
+        self.assertIn('Sipariş sayısı katkısı: -250,00 TRY',result['text'])
+        self.assertIn('ortalama sipariş tutarı katkısı: +450,00 TRY',result['text'])
+        self.assertIn('toplam satış farkı: +200,00 TRY',result['text'])
+        self.assertIn(question,json.dumps(calls[0],ensure_ascii=False))
 
     def test_clarification_and_unsupported_do_not_call_analysis(self):
         for decision in ({'status': 'needs_clarification', 'question': 'Hangi dönem?'},

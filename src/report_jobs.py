@@ -1,4 +1,4 @@
-"""HTML artifact job over a numeric snapshot. No Matplotlib imports in the API."""
+"""Sayısal sonuçlardan HTML raporu üretir. Matplotlib yalnızca rapor işinde yüklenir."""
 import base64
 import html
 import json
@@ -6,12 +6,13 @@ import json
 from .resources import ResourceLimit
 
 
+# HTML raporu oluşturulamadığında rapor katmanının bildirdiği hata.
 class RenderFailure(RuntimeError):
     pass
 
 
 def render_report(answer, theme, limits):
-    """Spawn entry point: initialize Agg in the child, render serially, return bytes."""
+    """Alt süreçte Agg çizim arka ucunu başlat, raporu sırayla oluştur ve bayt olarak döndür."""
     try:
         return _render_report(answer, theme, limits)
     except ResourceLimit:
@@ -20,6 +21,7 @@ def render_report(answer, theme, limits):
         raise RenderFailure('Report rendering failed; no artifact was published.') from exc
 
 
+# Analiz satırlarını ve etiketlerini grafik için bir diziye çevir.
 def _series(entry):
     records = entry['records']
     analysis = entry['analysis']
@@ -31,13 +33,16 @@ def _series(entry):
         return ([(k, sales[k]) for k in ('baseline', 'current')] if sales else []), 'Sales'
     if analysis == 'discount_comparison':
         return [(r['profit_status'], r['mean_discount_percent']) for r in records], 'Mean discount (%)'
+    if analysis == 'discount_profitability':
+        return [(r['discount_band'], r['margin_percent']) for r in records if r['margin_percent'] is not None], 'Weighted margin (%)'
     metric = 'gross_loss' if analysis == 'loss_concentration' else 'sales'
     keys = ('month',) if analysis == 'monthly_trend' else ('category', 'region', 'product_id', 'product', 'order_id')
     return [(' | '.join(str(r[k]) for k in keys if k in r), r[metric]) for r in records], metric
 
 
+# Sayısal cevaptan grafik içeren HTML belgeyi üret.
 def _render_report(answer, theme, limits):
-    # Lazy import: /questions and JSON reports never initialize Matplotlib.
+    # Matplotlib’i burada yükle. Soru ve JSON akışları grafik altyapısına ihtiyaç duymaz.
     from .plotting import render_session, subplots, png
     if theme not in ('light', 'dark'):
         raise ValueError('Unknown report theme.')
@@ -46,6 +51,7 @@ def _render_report(answer, theme, limits):
              'text.color': foreground, 'axes.labelcolor': foreground, 'axes.edgecolor': foreground,
              'xtick.color': foreground, 'ytick.color': foreground, 'savefig.facecolor': background}
     escape = lambda value: html.escape(str(value))
+    # Grafik ve rapor alanlarını, önceden doğrulanmış sayısal yanıttan al.
     result = answer['result']
     chunks = ['<!doctype html><html lang="en"><meta charset="utf-8">',
               '<title>Analysis report</title>',
@@ -60,6 +66,14 @@ def _render_report(answer, theme, limits):
         for entry in (result.get('answer') or {}).get('results', []):
             unit = entry['units']['amount']
             chunks.append(f'<section><h2>{escape(unit)} · {escape(entry["analysis"])}</h2>')
+            drivers=entry.get('sales_decomposition')
+            if drivers:
+                chunks.append(f'<p><strong>Sales change drivers ({escape(drivers["method"])} decomposition):</strong> '
+                    f"orders {drivers['baseline_orders']:,} to {drivers['current_orders']:,}; "
+                    f"average order value {drivers['baseline_average_order_value']:,.2f} to {drivers['current_average_order_value']:,.2f} {escape(unit)}; "
+                    f"order-count contribution {drivers['order_count_effect']:,.2f} {escape(unit)}; "
+                    f"average-order-value contribution {drivers['average_order_value_effect']:,.2f} {escape(unit)}; "
+                    f"total sales change {drivers['total_sales_change']:,.2f} {escape(unit)}.</p>")
             if entry['status'] in ('ok', 'empty_ranking'):
                 series, metric = _series(entry)
                 if series:
@@ -79,7 +93,7 @@ def _render_report(answer, theme, limits):
             for warning in entry['warnings']:
                 chunks.append(f'<p>{escape(warning)}</p>')
             chunks.append('</section>')
-        # The unchanged numeric snapshot contains exact scope, units and definitions.
+        # Sayısal sonucu olduğu gibi sakla. Kapsam, birimler ve tanımlar bu sonuçtan okunur.
         chunks.append('<h2>Numeric results and definitions</h2><pre>' +
                       escape(json.dumps(answer, ensure_ascii=False, allow_nan=False, indent=2)) + '</pre></body></html>')
         content = ''.join(chunks).encode('utf-8')

@@ -1,0 +1,21 @@
+{
+  "mapping": {
+    "order_id": "Order ID",
+    "date": "Order Date",
+    "product_id": "Product ID",
+    "quantity": "Quantity",
+    "sales": "Net Sales",
+    "product_cost": "Unit Cost",
+    "commission": "Commission Amount",
+    "shipping_cost": "Shipping Cost",
+    "list_price": "Unit List Price",
+    "discount_amount": "Discount Amount"
+  },
+  "mapping_reviewed": true,
+  "currency": "TRY",
+  "contribution": {
+    "product_cost": "unit",
+    "commission": "line",
+    "shipping_cost": "order_repeated"
+  }
+}

@@ -5635,7 +5635,7 @@
     },
     "invalid/analysis_list": {
       "error_type": "ValueError",
-      "message": "Unsupported analysis. Available: ['summary', 'segment_performance', 'period_comparison', 'monthly_trend', 'loss_concentration', 'discount_comparison']"
+      "message": "Unsupported analysis. Available: ['summary', 'segment_performance', 'period_comparison', 'monthly_trend', 'loss_concentration', 'discount_comparison', 'discount_profitability']"
     },
     "invalid/sort_list": {
       "error_type": "ValueError",

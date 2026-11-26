@@ -67,6 +67,32 @@
       "title": "ComparisonWindows",
       "type": "object"
     },
+    "DiscountProfitabilityRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "filters": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "analysis": {
+          "const": "discount_profitability",
+          "title": "Analysis",
+          "type": "string"
+        }
+      },
+      "required": [
+        "analysis"
+      ],
+      "title": "DiscountProfitabilityRequest",
+      "type": "object"
+    },
     "DiscountRequest": {
       "additionalProperties": false,
       "properties": {
@@ -352,6 +378,7 @@
   "discriminator": {
     "mapping": {
       "discount_comparison": "#/$defs/DiscountRequest",
+      "discount_profitability": "#/$defs/DiscountProfitabilityRequest",
       "loss_concentration": "#/$defs/LossRequest",
       "monthly_trend": "#/$defs/MonthlyRequest",
       "period_comparison": "#/$defs/ComparisonRequest",
@@ -378,6 +405,9 @@
     },
     {
       "$ref": "#/$defs/DiscountRequest"
+    },
+    {
+      "$ref": "#/$defs/DiscountProfitabilityRequest"
     }
   ]
 }

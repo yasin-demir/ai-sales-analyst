@@ -1,4 +1,4 @@
-"""Authenticated dataset boundary and lifecycle leases for one local API process."""
+"""Yerel API sürecinde veri sahipliğini ve devam eden işlemlerin erişim sürelerini yönetir."""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import timedelta
@@ -16,7 +16,9 @@ from .report_jobs import render_report
 _upload_reservation = ContextVar('upload_reservation', default=None)
 
 
+# Veri servisine oturum sahipliği, kaynak sınırları ve erişim süreleri uygular.
 class OwnedDatasetService:
+    # Sahipli servis, oturumlar, kaynak sınırlayıcı ve başlangıç temizliğini hazırla.
     def __init__(self, root, *, dataset_ttl=None, session_ttl=86400, clock=utc_now, limits=None):
         self.limits = limits or ResourceProfile()
         dataset_ttl = self.limits.dataset_ttl if dataset_ttl is None else dataset_ttl
@@ -31,7 +33,7 @@ class OwnedDatasetService:
             self.sessions = SessionStore(Path(root) / '.sessions.sqlite3', ttl_seconds=session_ttl, clock=clock)
             self._repository = DatasetService(root, clock=clock, _deleted_check=self.sessions.is_deleted, limits=self.limits)
             self._repository.storage_check = self._check_storage
-            # Startup only: no upload can be in flight before the API accepts work.
+            # Bu temizlik başlangıçta yapılır. API henüz yükleme kabul etmediği için süren bir yükleme yoktur.
             for directory in self._repository._root.iterdir():
                 if _ID.fullmatch(directory.name) and directory.is_dir() and not (directory / 'metadata.json').exists():
                     self._repository._remove_directory(directory.name)
@@ -42,11 +44,13 @@ class OwnedDatasetService:
             self._store_lock.close()
             raise
 
+    # Servisin oturum ve işlem kaynaklarını kapat.
     def close(self):
         self.worker.close()
         self.sessions.close()
         self._store_lock.close()
 
+    # Yeni veri için hem oturumun hem de deponun yer sınırını doğrula.
     def _check_storage(self, owner, added):
         own = total = 0
         for directory in self._repository._root.iterdir():
@@ -68,15 +72,17 @@ class OwnedDatasetService:
         if own + added > self.limits.session_storage_bytes or total + added > self.limits.total_storage_bytes:
             raise ResourceLimit('Managed storage quota exceeded.')
 
+    # Yükleme başlamadan önce geçici ve kalıcı dosya için kota ayır.
     @contextmanager
     def reserve_upload(self, context):
         self.sessions.require(context)
         key = uuid4().hex
-        # Reserve both the HTTP spool and the managed copy before receiving bytes.
+        # Yüklemeyi almadan önce geçici HTTP dosyası ve yönetilen kopya için yer ayır.
         with self._repository._lock:
             size = 2 * self.limits.upload_bytes
             self._check_storage(context.session_id, size)
             self._reservations[key] = (context.session_id, size)
+        # Geçici kota ayırma bilgisini işi yürüten bağlamda sakla.
         token = _upload_reservation.set(key)
         try:
             yield
@@ -85,6 +91,7 @@ class OwnedDatasetService:
             with self._repository._lock:
                 self._reservations.pop(key, None)
 
+    # Analiz çalıştırılırken kuyruk, süre ve bellek sınırlarını uygula.
     @contextmanager
     def _computation(self, context, seconds):
         self.sessions.require(context)
@@ -93,7 +100,7 @@ class OwnedDatasetService:
             yield
 
     def _delete_record(self, record):
-        """Journal revocation first; storage errors cannot reopen in-memory access."""
+        """Önce erişim iptalini kaydet. Depolama hatası bellek içindeki erişimi yeniden açmamalı."""
         try:
             self.sessions.mark_deleted(record.manifest.dataset_id)
             return self._repository._request_deletion(record)
@@ -102,6 +109,7 @@ class OwnedDatasetService:
             self._repository._evict(record)
             raise
 
+    # Veri kümesini bulup güncel oturuma ait olduğunu doğrula.
     def _owned(self, context, dataset_id):
         record = self._repository._get(dataset_id)
         if record.manifest.owner_session_id != context.session_id:
@@ -111,11 +119,13 @@ class OwnedDatasetService:
             raise DatasetNotFound('Dataset not found.')
         return record
 
+    # İşlem bitene kadar veri kümesinin kullanımını kaydet ve sonra serbest bırak.
     @contextmanager
     def _operation(self, context, dataset_id):
         self.sessions.require(context)
         repository = self._repository
         with repository._lock:
+            # Depoda herhangi bir işlem yapmadan önce veri kümesinin oturuma ait olduğunu doğrula.
             record = self._owned(context, dataset_id)
             record.active_operations += 1
         try:
@@ -136,6 +146,7 @@ class OwnedDatasetService:
                 elif record.manifest.deletion_requested:
                     repository._purge(record)
 
+    # Kaynağı geçerli oturum adına yönetilen depoya ekle.
     def upload(self, context, stream, *, filename):
         session_expires = self.sessions.require(context)
         expires = min(self._clock() + timedelta(seconds=self._ttl), session_expires)
@@ -154,41 +165,49 @@ class OwnedDatasetService:
             raise
         return uploaded
 
+    # Sahipliği doğruladıktan sonra temel veri kümesi bilgisini döndür.
     def get_dataset(self, context, dataset_id):
         with self._operation(context, dataset_id):
             return self._repository.get_dataset(dataset_id)
 
+    # Sahipliği doğruladıktan sonra kaynak ve hazırlık ayrıntılarını döndür.
     def describe(self, context, dataset_id):
         with self._computation(context, self.limits.prepare_seconds), self._operation(context, dataset_id):
             result = self._repository.describe(dataset_id)
             check_response(result, self.limits)
             return result
 
+    # Erişim ve kaynak sınırları altında kaynak örneğini göster.
     def preview(self, context, dataset_id, *, options=None, rows=5):
         with self._computation(context, self.limits.prepare_seconds), self._operation(context, dataset_id):
             result = self._repository.preview(dataset_id, options=options, rows=rows)
             check_response(result, self.limits)
             return result
 
+    # Oturum sahibinin onayladığı eşlemeyi kaydet.
     def approve_mapping(self, context, dataset_id, config):
         with self._computation(context, self.limits.prepare_seconds), self._operation(context, dataset_id):
             return self._repository.approve_mapping(dataset_id, config)
 
+    # Oturum sahibinin verisini seçilen ayarlarla kaynak sınırları içinde hazırla.
     def prepare(self, context, dataset_id, *, mapping_revision=None):
         with self._computation(context, self.limits.prepare_seconds), self._operation(context, dataset_id):
             result = self._repository.prepare(dataset_id, mapping_revision=mapping_revision)
             check_response(result, self.limits)
             return result
 
+    # Oturuma ait veri kümesinin hazırlama sürümlerini listele.
     def list_preparations(self, context, dataset_id):
         with self._operation(context, dataset_id):
             return self._repository.list_preparations(dataset_id)
 
+    # Hazırlama kimliğinin istenen veri kümesine ait olduğunu doğrula.
     @staticmethod
     def _require_preparation(record, preparation_id):
         if not any(p.preparation_id == preparation_id for p in record.manifest.preparations):
             raise DatasetNotFound('Preparation not found.')
 
+    # Oturumun hazırlama sürümünde analizi çalıştır.
     def query(self, context, dataset_id, preparation_id, request):
         request = parse_question_request(request)
         if getattr(request, 'limit', 0) > self.limits.result_rows:
@@ -199,6 +218,7 @@ class OwnedDatasetService:
             check_response(result, self.limits)
             return result
 
+    # İndirme için sahipliği denetlenmiş kaynak dosya bilgilerini döndür.
     def download_source(self, context, dataset_id):
         with self._operation(context, dataset_id) as record:
             with self._repository._lock:
@@ -206,6 +226,7 @@ class OwnedDatasetService:
                 content = self._repository._source_path(record).read_bytes()
                 return record.manifest.source.file, content
 
+    # Hazırlanmış veriden rapor oluştur ve oturumun veri kümesine bağla.
     def create_report(self, context, dataset_id, preparation_id, request, *, format='json', theme='light'):
         if format not in ('json', 'html') or theme not in ('light', 'dark'):
             raise ValueError('Unsupported report format or theme.')
@@ -247,9 +268,11 @@ class OwnedDatasetService:
                     raise
             return info.model_copy(deep=True)
 
+    # Oturumun erişebildiği raporun indirme verisini döndür.
     def download_report(self, context, dataset_id, report_id):
         with self._operation(context, dataset_id) as record:
             with self._repository._lock:
+                # İstenen rapor kimliğini bu veri kümesinin rapor kayıtları içinde ara.
                 report = next((r for r in record.manifest.reports if r.report_id == report_id), None)
                 if report is None:
                     raise DatasetNotFound('Report not found.')
@@ -260,16 +283,20 @@ class OwnedDatasetService:
                     raise SourceIntegrityError('Report path is not managed.')
                 return 'analysis-' + report_id + extension, path.read_bytes()
 
+    # Oturum sahibinin veri kümesini kaldırma işlemini başlat.
     def delete(self, context, dataset_id):
         self.sessions.require(context)
         with self._repository._lock:
+            # Depoda herhangi bir işlem yapmadan önce veri kümesinin oturuma ait olduğunu doğrula.
             record = self._owned(context, dataset_id)
             return self._delete_record(record)
 
+    # Oturumun erişimini iptal et ve ilişkili veriler için temizliği başlat.
     def revoke_session(self, context):
         self.sessions.revoke(context)
         self.cleanup()
 
+    # Süresi geçmiş veya silinmeyi bekleyen verileri ve oturumları temizle.
     def cleanup(self):
         repository = self._repository
         deleted = 0

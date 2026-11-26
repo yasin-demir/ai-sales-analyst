@@ -1,6 +1,6 @@
 # Soru işleyicileri ve davranış uyumluluğu
 
-`src/questions.py` içindeki `run_question`, analizleri altı ayrı özel işleve yönlendirir:
+`src/questions.py` içindeki `run_question`, analizleri yedi ayrı özel işleve yönlendirir:
 
 | analysis | İşleyici |
 |---|---|
@@ -10,6 +10,7 @@
 | monthly_trend | `_handle_monthly_trend` |
 | loss_concentration | `_handle_loss_concentration` |
 | discount_comparison | `_handle_discount_comparison` |
+| discount_profitability | `_handle_discount_profitability` |
 
 İşleyiciler aynı modülde mevcut hesaplama yardımcılarını kullanır. `_ANALYSIS_HANDLERS` yönlendirme tablosudur; `_HandlerOptions` ortak girişte doğrulanmış parametreleri taşır. Dönem işleyicisi mevcut `_comparison` hesabını kullanır.
 

@@ -1,0 +1,10 @@
+{
+  "mapping": {
+    "date": "date",
+    "order_id": "order_id",
+    "sales": "sales",
+    "profit": "profit"
+  },
+  "mapping_reviewed": true,
+  "currency": "TRY"
+}

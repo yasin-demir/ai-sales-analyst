@@ -1,4 +1,4 @@
-"""Local single-process HTTP prototype with authenticated session ownership."""
+"""Oturum kimliğini ve veri sahipliğini doğrulayan tek süreçli yerel HTTP API prototipi."""
 from contextlib import asynccontextmanager
 import asyncio
 import logging
@@ -63,20 +63,25 @@ class PreviewBody(ContractModel):
     rows: Annotated[int, Field(ge=1, le=50)] = 5
 
 
+# API uygulamasını, oturum deposunu ve yerel HTTP yollarını oluştur.
 def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
                cleanup_interval=30, upload_limit=None, limits=None):
     root = root or Path(__file__).resolve().parents[1] / 'work' / 'api-store'
+    # Varsayılan ya da verilen kaynak sınırlarını doğrula. Tüm API işlemleri aynı profil üzerinden denetlenir.
     limits = ResourceProfile.model_validate(limits or {}) if not isinstance(limits, ResourceProfile) else limits
     if upload_limit is not None:
         limits = ResourceProfile.model_validate({**limits.model_dump(), 'upload_bytes': upload_limit})
     upload_limit = limits.upload_bytes
     if cleanup_interval <= 0 or type(upload_limit) is not int or upload_limit <= 0:
         raise ValueError('Cleanup interval and upload limit must be positive.')
+    # Oturum ve veri sahipliğini HTTP fonksiyonlarının ortak kullanacağı serviste tut.
     service = OwnedDatasetService(root, clock=clock, dataset_ttl=dataset_ttl, session_ttl=session_ttl, limits=limits)
 
+    # API ömrü boyunca temizlik işini başlat ve kapanışta kaynakları bırak.
     @asynccontextmanager
     async def lifespan(app):
         stop = asyncio.Event()
+        # Süresi bitmiş oturum ve dosyaları düzenli aralıklarla temizle.
         async def reaper():
             while not stop.is_set():
                 try:
@@ -101,6 +106,7 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
     app.state.datasets = service
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '[::1]'])
 
+    # İsteklerin izin verilen yerel kökenden gelip gelmediğini kontrol et.
     @app.middleware('http')
     async def local_origin(request, call_next):
         origin = request.headers.get('origin')
@@ -113,7 +119,9 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
         response.headers['Cache-Control'] = 'no-store'
         return response
 
+    # Belirli hata türü için tutarlı HTTP hata yanıtı hazırlayan fonksiyonu üret.
     def error_handler(status, message=None, headers=None):
+        # Yakalanan hatayı güvenli ve beklenen HTTP yanıtına dönüştür.
         async def handler(request, exc):
             return JSONResponse({'detail': message or str(exc)}, status_code=status, headers=headers)
         return handler
@@ -133,25 +141,30 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
     app.add_exception_handler(sqlite3.Error, error_handler(503, 'Session storage is unavailable.'))
 
     bearer = HTTPBearer(auto_error=False)
+    # İstekten oturum belirtecini al ve geçerli oturum bağlamına çevir.
     def current(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
         if credentials is None or credentials.scheme.lower() != 'bearer':
             raise AuthenticationRequired('A valid local session is required.')
         return service.sessions.authenticate(credentials.credentials)
     Auth = Annotated[SessionContext, Depends(current)]
 
+    # Yerel API’nin çalıştığını bildiren durum yanıtını döndür.
     @app.get('/health')
     def health():
         return {'status': 'ok'}
 
+    # Yeni bir yerel API oturumu oluştur.
     @app.post('/v1/sessions', status_code=201, response_model=SessionCredentials)
     def session(body: EmptyBody = EmptyBody()):
         return service.sessions.issue()
 
+    # İsteği gönderen oturumu ve bağlı erişimlerini iptal et.
     @app.delete('/v1/session', status_code=204)
     def revoke(context: Auth):
         service.revoke_session(context)
         return Response(status_code=204)
 
+    # HTTP isteğindeki kaynak dosyayı geçerli oturum adına sakla.
     @app.post('/v1/datasets', status_code=201, response_model=DatasetInfo,
               openapi_extra={'requestBody': {'required': True, 'content': {
                   'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}}}})
@@ -167,43 +180,53 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
             temporary.seek(0)
             return await run_in_threadpool(service.upload, context, temporary, filename=filename)
 
+    # Oturumun erişebildiği veri kümesinin bilgilerini döndür.
     @app.get('/v1/datasets/{dataset_id}', response_model=DatasetDetail)
     def info(dataset_id: DatasetId, context: Auth):
         return service.describe(context, dataset_id)
 
+    # Onay öncesi veri örneğini göster.
     @app.post('/v1/datasets/{dataset_id}/preview', response_model=PreviewInfo)
     def preview(dataset_id: DatasetId, body: PreviewBody, context: Auth):
         return service.preview(context, dataset_id, options=body.options, rows=body.rows)
 
+    # Gözden geçirilmiş sütun eşlemesini yeni ayar sürümü olarak kaydet.
     @app.put('/v1/datasets/{dataset_id}/mapping', response_model=MappingInfo)
     def mapping(dataset_id: DatasetId, body: MappingBody, context: Auth):
         return service.approve_mapping(context, dataset_id, body)
 
+    # Seçilen ayar sürümüyle veri hazırlığını çalıştır.
     @app.post('/v1/datasets/{dataset_id}/prepare', response_model=PreparedInfo)
     def prepare(dataset_id: DatasetId, body: PrepareBody, context: Auth):
         return service.prepare(context, dataset_id, mapping_revision=body.mapping_revision)
 
+    # Veri kümesinin mevcut hazırlama sürümlerini listele.
     @app.get('/v1/datasets/{dataset_id}/preparations', response_model=list[PreparedInfo])
     def preparations(dataset_id: DatasetId, context: Auth):
         return service.list_preparations(context, dataset_id)
 
+    # Seçilen hazırlama sürümünde doğrulanmış analiz sorusunu çalıştır.
     @app.post('/v1/datasets/{dataset_id}/questions', response_model=PreparedAnswer)
     def question(dataset_id: DatasetId, body: QueryBody, context: Auth):
         return service.query(context, dataset_id, body.preparation_id, body.request)
 
+    # İndirilebilir dosya yanıtı için içerik türü ve dosya adı ekle.
     def attachment(name, content, media_type):
         return Response(content=content, media_type=media_type,
                         headers={'Content-Disposition': "attachment; filename*=UTF-8''" + quote(name, safe='')})
 
+    # Oturum sahibine kaynak dosyayı indirilebilir olarak sun.
     @app.get('/v1/datasets/{dataset_id}/source')
     def source(dataset_id: DatasetId, context: Auth):
         name, content = service.download_source(context, dataset_id)
         return attachment(name, content, 'application/octet-stream')
 
+    # Seçilen hazırlama sürümünden rapor oluştur.
     @app.post('/v1/datasets/{dataset_id}/reports', response_model=ReportInfo, status_code=201)
     def report(dataset_id: DatasetId, body: ReportBody, context: Auth):
         return service.create_report(context, dataset_id, body.preparation_id, body.request, format=body.format, theme=body.theme)
 
+    # Oturumun erişebildiği raporu indirilebilir olarak sun.
     @app.get('/v1/datasets/{dataset_id}/reports/{report_id}')
     def download_report(dataset_id: DatasetId, report_id: DatasetId, context: Auth):
         name, content = service.download_report(context, dataset_id, report_id)
@@ -213,6 +236,7 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
             response.headers['X-Content-Type-Options'] = 'nosniff'
         return response
 
+    # Veri kümesinin oturum sahibine ait olduğunu doğrulayıp silme işlemini başlat.
     @app.delete('/v1/datasets/{dataset_id}', response_model=None)
     def delete(dataset_id: DatasetId, context: Auth):
         if service.delete(context, dataset_id):
@@ -222,6 +246,7 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
     return app
 
 
+# HTTP uygulamasını yerel adres ve komut satırı seçenekleriyle başlat.
 def main():
     import argparse
     import uvicorn

@@ -1,7 +1,7 @@
-"""Single-writer prepared-data service; managed source files and durable metadata.
+"""Hazırlanmış veriyi, kaynak dosyaları ve kalıcı üst veriyi tek yazıcıyla yönetir.
 
-Frames stay private and in memory. A cold cache is reconstructed once from the
-immutable source; ordinary queries do not read, prepare or hash the source.
+Hazırlanmış tablolar bellekte ve servis içinde saklanır. Önbellek boşsa tablo
+değişmeyen kaynaktan bir kez üretilir. Sonraki sorular hazır tabloyu kullanır.
 """
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
@@ -28,6 +28,7 @@ from .question_io import answer_prepared_question
 from .resources import execute, ResourceLimit
 
 
+# Hazırlama kuralı değişirse eski ve yeni hazırlığı ayrı tutmak için sürüm etiketi.
 PREPARER_VERSION = 'sales-import-v1'
 _CHUNK_BYTES = 1024 * 1024
 _ID = re.compile(r'^[0-9a-f]{32}$')
@@ -49,14 +50,17 @@ class PreparationVersionMismatch(RuntimeError):
     pass
 
 
+# Aynı anlamdaki üst verinin her seferinde aynı bayt dizisine dönüşmesini sağla.
 def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
 
 
+# Önbellek kimliği ve bütünlük kontrolü için verinin özetini hesapla.
 def _fingerprint(value):
     return hashlib.sha256(_canonical(value).encode('utf-8')).hexdigest()
 
 
+# Kullanıcıdan gelen dosya adını güvenli ve desteklenen bir ada dönüştür.
 def _filename(value):
     if not isinstance(value, str) or not value.strip():
         raise ValueError('An original file name is required.')
@@ -66,6 +70,7 @@ def _filename(value):
     return name
 
 
+# İçe aktarma ayarlarını saklanacak doğrulanmış modele aktar.
 def _settings(config):
     if isinstance(config, ImportConfig):
         value = asdict(config)
@@ -78,10 +83,12 @@ def _settings(config):
     return ImportSettings.model_validate(value)
 
 
+# Hazırlık ayarlarından dosyayı okumaya yeterli seçenekleri ayır.
 def _reader_options(settings):
     return ReaderOptions(delimiter=settings.delimiter, encoding=settings.encoding, sheet=settings.sheet)
 
 
+# Önizleme hücresini güvenli ve JSON uyumlu biçime dönüştür.
 def _preview_cell(value):
     if value is None or pd.isna(value):
         return None
@@ -102,8 +109,9 @@ class _StoredDataset:
 
 
 class DatasetService:
-    """One service instance/writer per private storage root; no HTTP/auth layer."""
+    """Her özel depolama kökünü tek servis örneği yönetir. HTTP ve kimlik denetimi üst katmandadır."""
 
+    # Servisin depolama kökünü, bellekteki kayıtlarını ve başlangıç yüklemesini hazırla.
     def __init__(self, root, *, preparer_version=PREPARER_VERSION, clock=None, _deleted_check=None, limits=None):
         self._root = Path(root).resolve()
         self._root.mkdir(parents=True, exist_ok=True)
@@ -118,10 +126,12 @@ class DatasetService:
         self._frames: dict[str, pd.DataFrame] = {}
         self._load_existing()
 
+    # Kayıt için yönetilen kaynak dosyanın beklenen yerini bul.
     def _source_path(self, record):
         source = record.manifest.source
         return self._root / record.manifest.dataset_id / ('source' + Path(source.file).suffix.lower())
 
+    # Mevcut veri kümesini bul. Kayıp veya kaldırılmış kayıtlar için hata ver.
     def _get(self, dataset_id):
         if not isinstance(dataset_id, str) or not _ID.fullmatch(dataset_id):
             raise ValueError('dataset_id must be a server-generated identifier.')
@@ -133,6 +143,7 @@ class DatasetService:
             raise DatasetNotFound('Dataset not found.')
         return record
 
+    # Yönetilen kaynağın beklenen dosya ve bütünlük özetine sahip olduğunu doğrula.
     def _ensure_source(self, record):
         path = self._source_path(record)
         try:
@@ -142,6 +153,7 @@ class DatasetService:
         if path.is_symlink() or info.st_size != record.manifest.source.size_bytes or info.st_mtime_ns != record.manifest.source_mtime_ns:
             raise SourceIntegrityError('Managed source changed after upload; create a new upload.')
 
+    # Üst veriyi geçici dosyadan kalıcı konuma yayımlayarak yarım kayıt riskini azalt.
     def _persist(self, manifest):
         directory = self._root / manifest.dataset_id
         if self.storage_check is not None and not manifest.deletion_requested:
@@ -156,6 +168,7 @@ class DatasetService:
         finally:
             temporary.unlink(missing_ok=True)
 
+    # Depodan okunan üst verinin dizin, kaynak ve sürüm ilişkilerini doğrula.
     def _validate_manifest(self, manifest, directory):
         if manifest.dataset_id != directory.name or _filename(manifest.source.file) != manifest.source.file:
             raise ValueError('Invalid managed dataset identity.')
@@ -187,6 +200,7 @@ class DatasetService:
                 raise ValueError('Invalid report provenance.')
             report_ids.add(report.report_id)
 
+    # Servis yeniden başladığında kalıcı üst veriden mevcut kayıtları yükle.
     def _load_existing(self):
         for directory in sorted(self._root.iterdir()):
             if not directory.is_dir() or not _ID.fullmatch(directory.name):
@@ -199,6 +213,7 @@ class DatasetService:
             path = directory / 'metadata.json'
             if not path.exists():
                 continue  # Incomplete upload, never published; lifecycle cleanup is separate.
+            # Önce depodaki JSON üst verisinin beklenen şemaya uyduğunu doğrula.
             manifest = StoreManifest.model_validate_json(path.read_text(encoding='utf-8'))
             self._validate_manifest(manifest, directory)
             record = _StoredDataset(manifest)
@@ -211,13 +226,14 @@ class DatasetService:
                     raise ValueError('Duplicate preparation identifier in storage.')
                 self._preparations[prepared.preparation_id] = manifest.dataset_id
 
+    # Kaynak, eşleme ve hazırlayıcı sürümünden tek hazırlık kimliği oluştur.
     @staticmethod
     def _preparation_key(source, mapping, version):
         return _fingerprint({'source_sha256': source.sha256, 'config_sha256': mapping.config_sha256,
                              'preparer_version': version})
 
     def upload(self, stream, *, filename, _owner_session_id=None, _expires_at=None):
-        """Copy a binary upload and hash the same bytes incrementally, once."""
+        """Yüklenen dosyayı parça parça kopyalarken aynı baytlardan dosya özetini hesapla."""
         filename = _filename(filename)
         if not callable(getattr(stream, 'read', None)):
             raise ValueError('Upload requires a readable binary stream.')
@@ -249,6 +265,7 @@ class DatasetService:
                 raise ValueError('An empty source cannot be uploaded.')
             os.replace(staging, source_path)
             source_path.chmod(stat.S_IREAD)
+            # Yüklenen dosyanın adını, boyutunu ve bütünlük özetini hazırlık bilgilerine bağla.
             source = UploadedSource(file=filename, sha256=digest.hexdigest(), size_bytes=size)
             manifest = StoreManifest(schema_version=1, dataset_id=dataset_id, source=source,
                                      source_mtime_ns=source_path.stat().st_mtime_ns,
@@ -259,7 +276,7 @@ class DatasetService:
                 self._datasets[dataset_id] = _StoredDataset(manifest)
                 return self.get_dataset(dataset_id)
         except Exception:
-            # Only this newly allocated directory and known files are cleaned up.
+            # Temizliği yeni oluşturulan dizin ve bilinen dosyalarla sınırla.
             for path in (staging, source_path, directory / 'metadata.json'):
                 if path.exists():
                     path.chmod(stat.S_IREAD | stat.S_IWRITE)
@@ -268,11 +285,12 @@ class DatasetService:
             raise
 
     def upload_path(self, path):
-        """Local adapter; future HTTP clients provide streams, never server paths."""
+        """Yerelden dosya yolu alır. HTTP istemcileri sunucu yolu yerine dosya akışı gönderir."""
         path = Path(path)
         with path.open('rb') as stream:
             return self.upload(stream, filename=path.name)
 
+    # Veri kümesinin dahili depolama ayrıntılarından arındırılmış bilgilerini döndür.
     def get_dataset(self, dataset_id):
         with self._lock:
             record = self._get(dataset_id)
@@ -288,6 +306,7 @@ class DatasetService:
                                latest_preparation_revision=manifest.preparations[-1].revision if manifest.preparations else None,
                                expires_at=manifest.expires_at)
 
+    # Veri kümesinin kaynağını belirtilen okuma ayarlarıyla tabloya çevir.
     def _raw(self, record, options):
         self._ensure_source(record)
         key = _canonical(options.model_dump())
@@ -300,7 +319,7 @@ class DatasetService:
         return record.raw_cache[key]
 
     def describe(self, dataset_id):
-        """Inspect using approved reader options, without approving or preparing."""
+        """Onaylı okuma ayarlarıyla ön bilgi çıkar. Bu işlem eşleme onayı veya veri hazırlığı başlatmaz."""
         with self._lock:
             record = self._get(dataset_id)
             info = self.get_dataset(dataset_id)
@@ -317,6 +336,7 @@ class DatasetService:
                                  available_fields=fields,
                                  quality=prepared.quality.model_copy(deep=True) if prepared else None)
 
+    # Hazırlanan tabloların bellekte yaklaşık ne kadar yer kapladığını hesapla.
     def memory_usage(self, owner=None):
         total = 0
         frames = self._frames.copy()
@@ -327,6 +347,7 @@ class DatasetService:
                              for p in record.manifest.preparations if p.preparation_id in frames)
         return total
 
+    # Yeni tablo eklendiğinde ilgili bellek sınırlarının aşılmadığını doğrula.
     def _check_memory(self, record, frame):
         if self.limits is None:
             return
@@ -335,6 +356,7 @@ class DatasetService:
                 self.memory_usage(record.manifest.owner_session_id) + added > self.limits.session_memory_bytes):
             raise ResourceLimit('Prepared data memory quota exceeded.')
 
+    # Okuma ayarlarıyla sınırlı sayıda kaynak satırı ve sütun bilgisi döndür.
     def preview(self, dataset_id, *, options=None, rows=5):
         if type(rows) is not int or not 1 <= rows <= 50:
             raise ValueError('Preview rows must be an integer from 1 to 50.')
@@ -351,7 +373,7 @@ class DatasetService:
                                preview=preview, **suggest_mapping(raw.columns))
 
     def approve_mapping(self, dataset_id, config):
-        """Explicit reviewed settings; suggestions alone never approve a mapping."""
+        """Gözden geçirilmiş eşlemeyi açıkça onayla. Önerileri otomatik onay sayma."""
         settings = _settings(config)
         config_sha256 = _fingerprint(settings.model_dump())
         with self._lock:
@@ -370,6 +392,7 @@ class DatasetService:
             record.manifest = manifest
             return info.model_copy(deep=True)
 
+    # Belirtilen ya da son onaylı eşleme sürümünü seç.
     @staticmethod
     def _mapping(record, revision):
         if revision is None:
@@ -380,18 +403,22 @@ class DatasetService:
             raise MappingNotApproved('Mapping revision not found.')
         return record.manifest.mappings[revision - 1]
 
+    # Seçilen eşleme sürümünü çağırana döndür.
     def get_mapping(self, dataset_id, *, revision=None):
         with self._lock:
             return self._mapping(self._get(dataset_id), revision).model_copy(deep=True)
 
+    # Onaylı eşlemeyi okuyup tabloyu ve veri kalitesi sonucunu hazırla.
     def _compute(self, record, mapping):
         raw = self._raw(record, _reader_options(mapping.config))
         config = ImportConfig(**mapping.config.model_dump())
+        # Onaylı ayarı ham tablonun kopyasına uygula. Hazır tablo ve veri kalitesi bilgileri birlikte döner.
         quality = execute(prepare, raw.copy(deep=True), config)
         frame = quality.pop('frame')
         self._check_memory(record, frame)
         return frame, DataQuality.model_validate(quality)
 
+    # Önbellekte yoksa hazırlanmış tabloyu değişmeyen kaynaktan yeniden oluştur.
     def _materialize(self, record, info):
         if info.preparer_version != self._preparer_version:
             raise PreparationVersionMismatch('This preparation belongs to a different importer version; prepare a new revision.')
@@ -403,6 +430,7 @@ class DatasetService:
             self._frames[info.preparation_id] = frame
         return self._frames[info.preparation_id]
 
+    # Onaylı eşlemeyle bir hazırlık kaydet veya aynı hazırlık zaten varsa onu kullan.
     def prepare(self, dataset_id, *, mapping_revision=None):
         with self._lock:
             record = self._get(dataset_id)
@@ -429,12 +457,13 @@ class DatasetService:
             self._preparations[info.preparation_id] = dataset_id
             return info.model_copy(deep=True)
 
+    # Veri kümesi için kayıtlı hazırlama sürümlerini listele.
     def list_preparations(self, dataset_id):
         with self._lock:
             return [p.model_copy(deep=True) for p in self._get(dataset_id).manifest.preparations]
 
     def query(self, preparation_id, request):
-        """Execute a typed question against an explicitly pinned preparation."""
+        """Şeması doğrulanmış soruyu açıkça seçilen hazırlama sürümü üzerinde çalıştır."""
         request = parse_question_request(request)
         if not isinstance(preparation_id, str) or not _ID.fullmatch(preparation_id):
             raise ValueError('preparation_id must be a server-generated identifier.')
@@ -445,6 +474,7 @@ class DatasetService:
                 raise DatasetNotFound('Preparation not found.') from None
             record = self._get(dataset_id)
             info = next(p for p in record.manifest.preparations if p.preparation_id == preparation_id)
+            # Hazırlık sürümüne ait tabloyu önbellekten al ya da gerekirse tekrar kur.
             frame = self._materialize(record, info)
             mapping = self._mapping(record, info.mapping_revision)
             config = ImportConfig(**mapping.config.model_dump())
@@ -454,6 +484,7 @@ class DatasetService:
         return PreparedAnswer(dataset_id=dataset_id, preparation_id=preparation_id,
                               preparation_revision=info.revision, result=answer)
 
+    # Artık kullanılmayan hazırlık tablolarını bellek önbelleğinden çıkar.
     def _evict(self, record):
         record.raw_cache.clear()
         for prepared in record.manifest.preparations:
@@ -461,7 +492,7 @@ class DatasetService:
             self._preparations.pop(prepared.preparation_id, None)
 
     def _remove_directory(self, dataset_id):
-        """Delete only a verified direct child of the private store, never a link."""
+        """Silmeden önce yolun özel deponun doğrudan alt dizini olduğunu ve bağlantı olmadığını doğrula."""
         if not isinstance(dataset_id, str) or not _ID.fullmatch(dataset_id):
             raise SourceIntegrityError('Invalid deletion target.')
         target = self._root / dataset_id
@@ -471,6 +502,7 @@ class DatasetService:
         reparse = getattr(attributes, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
         if target.is_symlink() or reparse or target.resolve().parent != self._root:
             raise SourceIntegrityError('Deletion target must be a managed directory, not a link.')
+        # Salt okunur dosyada yazma iznini düzenleyip başarısız silmeyi yeniden dene.
         def writable_retry(function, path, error):
             info = os.lstat(path)
             if stat.S_ISLNK(info.st_mode) or (getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)):
@@ -479,6 +511,7 @@ class DatasetService:
             function(path)
         shutil.rmtree(target, onerror=writable_retry)
 
+    # Veri kümesinin bellek kaydını ve yönetilen dosyalarını kaldır.
     def _purge(self, record):
         if record.active_operations:
             return False
@@ -487,6 +520,7 @@ class DatasetService:
         self._datasets.pop(record.manifest.dataset_id, None)
         return True
 
+    # Veri kümesinin kaldırılmasını başlat ve erişim kaydını güncelle.
     def _request_deletion(self, record):
         if not record.manifest.deletion_requested:
             manifest = record.manifest.model_copy(update={'deletion_requested': True})

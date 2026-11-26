@@ -1,4 +1,4 @@
-"""Live semantic acceptance: twelve calls to the chosen provider; no sales data sent."""
+"""Live semantic acceptance: fourteen calls to the chosen provider; no sales data sent."""
 import argparse
 from pathlib import Path
 import sys
@@ -20,6 +20,8 @@ CASES = [
     ('Bu ayın bugüne kadarki satışını önceki ayın aynı günleriyle karşılaştır.', 'unsupported'),
     ('Son iki tamamlanmış ayın sadece mobilya kategorisinin kârını karşılaştır.', 'unsupported'),
     ('Satışlarım geçen aya göre nasıl?', 'needs_clarification'),
+    ('Son iki tamamlanmış ayda satış artışı sipariş sayısından mı, ortalama sipariş tutarından mı kaynaklandı?', 'ready'),
+    ('Satış değişimi sipariş adedinden mi geldi?', 'needs_clarification'),
 ]
 
 

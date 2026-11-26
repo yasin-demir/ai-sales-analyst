@@ -18,7 +18,7 @@ Kurulumdan sonra `start_app.cmd` dosyası veya aşağıdaki komut masaüstü ak�
 python -m src.app
 ```
 
-Dosya seçimi → tarih/sayı biçimi → sütun eşleştirme → gözden geçirme → HTML raporu. Aynı dosya yapısının ayarları kaydedilip yeniden kullanılabilir. Kâr/bölge/tarih yoksa yalnızca desteklenen analizler hazırlanır. Çoklu para birimleri birleştirilmez; sorunlu kayıtlar sessizce atılmaz.
+**Dosya seç ve raporu aç** düğmesiyle CSV veya Excel dosyanızı seçin. `Sales`, `Satış Tutarı` ve `Net Satış` gibi başlıklar tanındığında **Satış keşfi** açılır. İlk görünüm ürün listesini, satış toplamını ve dosyanın tarih kapsamını gösterir. Grafikler, tam tablolar ve veri kalitesi ayrıntıları rapordaki açılır bölümde bulunur. Belirsizlik olduğunda uygulama ilgili ayarı gösterir. Kaydedilmiş eşleştirmeler, dönem seçimi ve sipariş gideri ayarları **Gelişmiş ayarlar** bölümündedir.
 
 ```powershell
 python -m src.cli analyze examples/synthetic_sales.csv --config examples/synthetic_mapping.json --output work/demo.html
@@ -26,6 +26,8 @@ python -m src.cli inspect kendi_dosyam.csv --template work/taslak.json
 ```
 
 Örnek dosyalar tamamen sentetiktir. Ayrıntılı eşleştirme, Excel ve veri kuralları [genel veri rehberinde](docs/GENERAL_DATA_GUIDE.md), yaygın kullanıma açılma adımları [yayın planında](docs/PUBLIC_RELEASE_PLAN.md) açıklanır.
+
+Giderli pilot dosyalarında iki dönemin ürün katkısını karşılaştırabilir, farkı siparişlere kadar açabilir ve fiyat veya gider senaryosunu HTML raporunda hesaplayabilirsiniz. [Pilot örneği ve gider kontrolü](docs/GENERAL_DATA_GUIDE.md#pilotta-ürün-kârlılığı).
 
 Alternatif kurulum: `python -m pip install .` çekirdek aracı kurar; `python -m pip install ".[eda]"` notebook araçlarını da ekler. Kurulumdan sonra `sales-analyst` ve `sales-analyst-desktop` komutları bulunur. Bu Python paketidir; bağımsız Windows kurulum programı değildir.
 
@@ -99,7 +101,7 @@ Testler sentetik veri kullanır ve [CI](.github/workflows/tests.yml) içinde ça
 
 ## Devam planı
 
-Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Sınırlı ilk AI akışı, son iki tamamlanmış ay karşılaştırmasını doğrulanmış fonksiyonlarla çalıştırır; rakamlar kod şablonundan gelir. Gerçek model kabulü API anahtarı/model yapılandırması ve ayrı canlı kontrol gerektirir. Servis yayını yapılmamıştır.
+Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Sınırlı ilk AI akışı, son iki tamamlanmış ay karşılaştırmasını ve tam sipariş numaraları bulunduğunda satış değişiminin sipariş sayısı/ortalama sipariş tutarı ayrıştırmasını doğrulanmış fonksiyonlarla çalıştırır; rakamlar kod şablonundan gelir. Gerçek model kabulü API anahtarı/model yapılandırması ve ayrı canlı kontrol gerektirir. Servis yayını yapılmamıştır.
 
 
 ## Filtreli analiz ve soru fonksiyonları
