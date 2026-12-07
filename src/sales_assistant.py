@@ -150,9 +150,12 @@ def _aligned_table(table):
     return [lines[0], '─' * len(lines[0]), *lines[1:]]
 
 
-def render_period_dialogue(payload, question):
+def render_period_dialogue(payload, question, *, show_available_drivers=False):
     '''Terminal sohbetinde önce bulguyu, sonra hesap dayanağını göster.'''
-    entries = payload['analysis_result']['answer']['results']
+    analysis = payload['analysis_result']
+    entries = analysis['answer']['results']
+    source = analysis['source']['file']
+    mapping = analysis['import_config']['mapping']
     sections = []
     for entry in entries:
         if entry['status'] != 'ok':
@@ -167,6 +170,7 @@ def render_period_dialogue(payload, question):
         periods = entry['periods']
         rows = {row['metric']: row for row in entry['records']}
         shows_orders = 'sipariş' in question.casefold()
+        drivers = entry.get('sales_decomposition')
         baseline_label = _month_label(periods['baseline'])
         current_label = _month_label(periods['current'])
         months = (baseline_label.split()[0], current_label.split()[0])
@@ -177,18 +181,47 @@ def render_period_dialogue(payload, question):
             lines.extend(['Dosyada kullanılabilir kâr bilgisi bulunamadı.', ''])
         lines.append(_describe_change('Satış toplamın', rows['sales'], unit, months))
 
-        # Yüzdesel karşılaştırmayı ancak iki ölçüde de görülen düşüş destekliyorsa belirt.
+        rate_labels = (('sales', 'satış'), ('profit', 'kâr'))
+        rates = [f'{label} %{_number(rows[key]["relative_change_percent"])}'
+                 for key, label in rate_labels if key in rows and rows[key]['relative_change_percent'] is not None]
+        if rates:
+            lines.append('Önceki aya göre değişim: ' + ', '.join(rates) + '.')
+
+        columns = [mapping['sales']] + ([mapping['profit']] if 'profit' in rows else [])
+        headings = ' ve '.join(f'“{column}”' for column in columns)
+        baseline, current = periods['baseline'], periods['current']
+        lines.extend(['', f'Dayanak: {source} dosyasındaki {headings} tutarlarını iki dönem için ayrı topladım. '
+                      f'{baseline["start"]} – {baseline["end"]} arasında {baseline["records"]}, '
+                      f'{current["start"]} – {current["end"]} arasında {current["records"]} kayıt kullanıldı.'])
+
+        margin = rows.get('margin_percent', {})
+        margin_change = margin.get('margin_change_pp')
         profit_rate = rows.get('profit', {}).get('relative_change_percent')
         sales_rate = rows['sales']['relative_change_percent']
-        if profit_rate is not None and sales_rate is not None and profit_rate < sales_rate < 0:
-            lines.append('Oran olarak baktığımızda kârdaki düşüş daha belirgin.')
+        profit_change = rows.get('profit', {}).get('absolute_change')
+        sales_change = rows['sales']['absolute_change']
+        observations = []
+        if profit_change is not None and sales_change is not None and profit_change < 0 < sales_change:
+            observations.append('Satış artarken kâr düştü.')
+        if margin_change is not None and abs(margin_change) >= .005:
+            direction = 'düştü' if margin_change < 0 else 'yükseldi'
+            observations.append(f'Satıştan kâr olarak kalan pay %{_number(margin["baseline"])} '
+                                f'seviyesinden %{_number(margin["current"])} seviyesine {direction}.')
+        elif profit_rate is not None and sales_rate is not None and profit_rate < sales_rate < 0:
+            observations.append('Oran olarak baktığımızda kârdaki düşüş daha belirgin.')
+        if observations:
+            lines.append('Yorum: ' + ' '.join(observations))
         lines.extend(['', 'Dosyadaki aylık toplamlar', *_period_table(periods, rows, unit)])
-        if shows_orders:
-            drivers = entry.get('sales_decomposition')
+        if shows_orders or (show_available_drivers and drivers):
             if drivers:
-                lines.append(f"Sipariş sayısının katkısı {_signed_number(drivers['order_count_effect'])} {unit}, "
-                             f"ortalama sipariş tutarının katkısı "
-                             f"{_signed_number(drivers['average_order_value_effect'])} {unit}.")
+                lines.append(f"Sipariş sayısı: {drivers['baseline_orders']} → {drivers['current_orders']}. "
+                             f"Sipariş başına ortalama: "
+                             f"{_amount(drivers['baseline_average_order_value'], unit)} → "
+                             f"{_amount(drivers['current_average_order_value'], unit)}.")
+                lines.append(f"Sipariş sayısı katkısı: {_signed_number(drivers['order_count_effect'])} "
+                             f"{entry['units']['amount']}, ortalama sipariş tutarı katkısı: "
+                             f"{_signed_number(drivers['average_order_value_effect'])} {entry['units']['amount']}. "
+                             f"Toplam satış farkı: {_signed_number(drivers['total_sales_change'])} {unit}.")
             else:
                 lines.append('Sipariş sayısının katkısını hesaplamak için iki ayda da sipariş numaraları gerekli.')
         excluded = entry['scope'].get('explicitly_excluded_records', 0)

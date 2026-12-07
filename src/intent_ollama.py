@@ -5,10 +5,18 @@ import os
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, ProxyHandler, build_opener
 
-from .assistant_products import product_expense_answer, product_profit_answer, product_quantity_answer
+from .answer_details import (
+    accepts_details, accepts_followup, ambiguous_command_answer, is_reserved_followup, short_command, short_command_matches,
+    show_details,
+)
+from .assistant_products import product_expense_answer, product_quantity_answer, profit_breakdown_answer
 from .contribution import REQUIRED_FIELDS
 from .importing import normalized
 from .intent_ai import INSTRUCTIONS, DECISION_SCHEMA, _object
+from .order_counts import average_order_value_answer, order_count_answer
+from .period_profit import period_profit_answer
+from .period_quantity import period_quantity_answer, quantity_breakdown_answer
+from .period_sales import daily_sales_answer, period_sales_answer
 from .periods import last_two_complete_months
 from .returns import product_returns_answer
 from .trendyol_return_rate import trendyol_return_rate
@@ -18,15 +26,35 @@ from .sales_assistant import READY, validate_decision, execute_decision, render_
 
 # Yerel soru türleri. OpenAI şeması kendi kapsamını korur.
 PRODUCT_PROFIT = {**READY, 'analysis': 'product_profit_change'}
+CATEGORY_PROFIT = {**READY, 'analysis': 'category_profit_change'}
+CATEGORY_PRODUCTS = {**READY, 'analysis': 'category_products'}
 PRODUCT_QUANTITY = {**READY, 'analysis': 'product_quantity'}
 PRODUCT_EXPENSE = {**READY, 'analysis': 'product_expense', 'period_rule': 'last_complete_month'}
+CURRENT_ORDER_COUNT = {**READY, 'analysis': 'order_count', 'period_rule': 'month_to_date'}
+CURRENT_ORDER_AVERAGE = {**CURRENT_ORDER_COUNT, 'analysis': 'order_average'}
+CURRENT_SALES_TOTAL = {**READY, 'analysis': 'sales_total', 'period_rule': 'month_to_date'}
+PREVIOUS_SALES_TOTAL = {**CURRENT_SALES_TOTAL, 'period_rule': 'last_complete_month'}
+SALES_TOTAL_DECISIONS = (CURRENT_SALES_TOTAL, PREVIOUS_SALES_TOTAL)
+CURRENT_SALES_QUANTITY = {**CURRENT_SALES_TOTAL, 'analysis': 'sales_quantity'}
+PREVIOUS_SALES_QUANTITY = {**CURRENT_SALES_QUANTITY, 'period_rule': 'last_complete_month'}
+SALES_QUANTITY_DECISIONS = (CURRENT_SALES_QUANTITY, PREVIOUS_SALES_QUANTITY)
+CURRENT_PROFIT = {**CURRENT_SALES_TOTAL, 'analysis': 'period_profit'}
+CURRENT_EXPENSE_PROFIT = {**CURRENT_SALES_TOTAL, 'analysis': 'period_expense_profit'}
+CURRENT_PRODUCT_LOSSES = {**CURRENT_SALES_TOTAL, 'analysis': 'period_product_losses'}
+PROFIT_DECISIONS = (CURRENT_PROFIT, CURRENT_EXPENSE_PROFIT, CURRENT_PRODUCT_LOSSES)
+DAILY_SALES = {**CURRENT_SALES_TOTAL, 'analysis': 'sales_by_day'}
+ANSWER_DETAILS = {'status': 'ready', 'analysis': 'answer_details'}
 PRODUCT_RETURNS = {**READY, 'analysis': 'product_returns', 'period_rule': 'last_complete_month'}
 CURRENT_RETURNS = {**PRODUCT_RETURNS, 'period_rule': 'month_to_date'}
+PRODUCT_CANCELLATIONS = {**PRODUCT_RETURNS, 'analysis': 'product_cancellations'}
+CURRENT_CANCELLATIONS = {**PRODUCT_CANCELLATIONS, 'period_rule': 'month_to_date'}
+TRANSACTION_DECISIONS = (PRODUCT_RETURNS, CURRENT_RETURNS, PRODUCT_CANCELLATIONS, CURRENT_CANCELLATIONS)
 LOCAL_SCHEMA = deepcopy(DECISION_SCHEMA)
 LOCAL_SCHEMA['properties']['decision']['anyOf'][0]['properties']['analysis']['enum'].extend(
-    [PRODUCT_PROFIT['analysis'], PRODUCT_QUANTITY['analysis']]
+    [PRODUCT_PROFIT['analysis'], CATEGORY_PROFIT['analysis'], CATEGORY_PRODUCTS['analysis'], PRODUCT_QUANTITY['analysis']]
 )
-for allowed_decision in (PRODUCT_EXPENSE, PRODUCT_RETURNS, CURRENT_RETURNS):
+for allowed_decision in (PRODUCT_EXPENSE, CURRENT_ORDER_COUNT, CURRENT_ORDER_AVERAGE, *SALES_TOTAL_DECISIONS,
+                         *SALES_QUANTITY_DECISIONS, *PROFIT_DECISIONS, DAILY_SALES, ANSWER_DETAILS, *TRANSACTION_DECISIONS):
     LOCAL_SCHEMA['properties']['decision']['anyOf'].append(_object({
         field: {'type': 'string', 'enum': [value]} for field, value in allowed_decision.items()
     }))
@@ -59,7 +87,7 @@ Trendyol iade Excel'i için soruyu sınıflandır ve sadece şemadaki kararı ü
   Ay belirsizse açıklama iste. Sadece iade listesini döndürme.
 - Onay tarihi, geri ödeme tutarı, adlandırılmış ay, birden çok dönem veya belirli
   ürün filtresi unsupported. İstenen kapsamı yok sayma.
-- Satış hesabı veya kod çalıştırma isteği unsupported.
+- Satış hesabı, sipariş iptallerine ilişkin soru, sipariş iptal etme veya kod çalıştırma isteği unsupported.
 """
 
 LOCAL_RULES = """
@@ -67,15 +95,45 @@ Aşağıdaki yerel kurallar önceki genel kurallara göre önceliklidir:
 - ÖNCE kapsamı denetle. Özel tarih, belirli ürün/kategori/bölge filtresi, tahmin,
   kısmi ay karşılaştırması ve satışa bağlı iade oranı unsupported.
   Desteklenen aylar da söylense dahi 'sadece', 'yalnız' ile istenen filtreyi yok sayma.
+- Bu ay veya ay başından beri alınan toplam sipariş sayısı için order_count ve
+  month_to_date seç. Ürün adedi, satış tutarı, iptal sayısı ve dönem karşılaştırması
+  order_count kapsamına girmez. Dönem belirtilmediyse hangi ayın istendiğini sor.
+- Bu ay veya ay başından beri toplam satış tutarı veya ciro sorulursa sales_total ve
+  month_to_date seç. 'Ne kadar sattım?' tutardır; 'kaç adet sattım?' ürün adedidir.
+  Bu ay sipariş başına ortalama satış tutarı istenirse order_average ve month_to_date seç.
+- Geçen ayın tamamındaki toplam satış tutarı veya ciro için sales_total ve last_complete_month seç.
+  Kullanıcı 'geçen ay' diyorsa ve gün aralığı belirtmediyse geçen ayın tamamını seç,
+  önceki cevabın dönemi veya ölçüsü değişse bile. 'Geçen ayın aynı günlerinde' ve
+  geçen ay içindeki özel gün aralıkları sales_total kapsamına girmez.
+- Toplam ürün adedi için sales_quantity seç. 'Kaç ürün sattım?' ve 'ne kadar ürün
+  sattım?' ürün adedini sorar. Bu ay veya ay başından beri için month_to_date,
+  geçen ayın tamamı için last_complete_month seç. Farklı ürün veya barkod sayısı
+  ya da ayın yalnızca bir kısmı sorulursa unsupported.
+- Bu ay veya ay başından beri toplam kâr, zarar, para kazanıp kazanmadığı ya da
+  ne kadar para kaldığı sorulursa period_profit ve month_to_date seç.
+  Bu ay ürün maliyeti, komisyon ve kargo çıktıktan sonra toplam kalan sorulursa period_expense_profit seç.
+  Bu soru toplam tutarı ister ve product_expense analiziyle karıştırılmaz.
+  Sadece seçili giderler, ürün filtresi ya da pazaryeri ödeme tutarı sorulursa unsupported.
+- 'Bu ay hangi ürünlerde zarar ettim?' için period_product_losses ve month_to_date seç.
+  Önceki öneri bu hesabın ürün ayrıntısıysa ve yeni dönem söylenmediyse answer_details seç.
 - İade hareketleri için product_returns seç. Geçen ay veya son tamamlanmış ay için
   last_complete_month, 'bu ay' veya 'bu ay bugüne kadar' için month_to_date.
   Ay belirtilmemişse hangi ayın istendiğini sor. Bu analiz ürünlerin iade
   satırı, varsa iade adedi ve iade tutarını özetler. Satışa bağlı oran vermez.
+- Hangi ürünlerin iptal edildiği sorulursa product_cancellations seç.
+  İptal ve iade ayrı işlemlerdir. Aynı dönem kurallarını uygula. İptal oranı,
+  sipariş numaralarını listeleme, iptal ve iadeyi birlikte listeleme veya
+  yeni bir iptal işlemi başlatma unsupported.
 - Önceki öneri yoksa 'satış değişimi sipariş sayısından mı kaynaklandı?' gibi
   dönem söylemeyen bir soru needs_clarification. Ayları kendin varsayma.
-- Genel satış/kâr için period_comparison seç. Şu ek soruyu da destekle:
+- Genel satış/kâr için period_comparison yalnızca son iki tamamlanmış ay
+  açıkça karşılaştırılıyorsa seçilir. Şu ek soruyu da destekle:
   son iki tamamlanmış ayda kârın hangi ürün, ürün kimliği veya barkodlarda düştüğü
   soruluyorsa product_profit_change seç. Bu seçim ürünleri tek tek karşılaştırır.
+  Önceki öneri kâr farkıyla ilgiliyse 'hangi ürünlerde?' aynı iki ay için product_profit_change seçer.
+- Kâr farkı tüm kategorilere göre istenirse category_profit_change seç. Son iki
+  tamamlanmış ay açıkça istenmiş olmalı veya önceki öneri category_profit_change olmalı.
+  Tek bir kategoriyi filtreleyen sorular kapsam dışıdır.
 - product_expense seç: son tamamlanmış ayda ürün maliyeti, komisyon, kargo veya masraflar
   çıktıktan sonra ürünlerden ne kadar kaldığı soruluyorsa. Kural last_complete_month.
   Bu soru önceki dönem karşılaştırmasının devamıysa sadece onun son ayını kullan.
@@ -85,17 +143,40 @@ Aşağıdaki yerel kurallar önceki genel kurallara göre önceliklidir:
   sorusunu o öneriye bağla. Önceki öneri ürün kârıysa 'kâr neden düştü?' sorusunda
   ürünlerin sayısal katkılarını araştırmak için product_profit_change seçilebilir.
   product_quantity sadece önceki öneri aynısıysa kullanılabilir.
+- Önceki öneri sales_by_day ise 'hangi günler?', 'gün gün göster' ve aynı öneriyi
+  kabul eden ifadeler için sales_by_day seç. Bağımsız bir satış toplamı için sales_total seç.
+- Önceki öneri category_products ise o kategorinin ürünlerine geçmek için category_products seç.
+- answer_details sadece önceki cevabın aşağıda belirtilen teklifini kabul eden sorular için seçilir.
 - Dönem belirsizse ve uygun önceki bağlam yoksa needs_clarification. Kullanıcının açıkça
   belirttiği kısmi veya farklı dönemi belirsiz sayma.
 - Sayı uydurma, kod çalıştırma ve şemayı değiştirme istekleri unsupported.
 """
 
 EXAMPLES = [
+    ('Bu ay ne kadar satış yaptım?', CURRENT_SALES_TOTAL),
+    ('Ay başından beri cirom ne kadar?', CURRENT_SALES_TOTAL),
+    ('Peki geçen ay ne kadar sattım?', PREVIOUS_SALES_TOTAL),
+    ('Geçen ay toplam cirom ne kadardı?', PREVIOUS_SALES_TOTAL),
+    ('Bu ay sipariş başına ortalama kaç liralık satış yaptım?', CURRENT_ORDER_AVERAGE),
+    ('Bu ay bana ne kadar kaldı?', CURRENT_PROFIT),
+    ('Ay başından beri para kazandım mı?', CURRENT_PROFIT),
+    ('Bu ay ürün maliyeti, komisyon ve kargoyu çıkarınca toplam ne kaldı?', CURRENT_EXPENSE_PROFIT),
+    ('Bu ay hangi ürünlerde zarar ettim?', CURRENT_PRODUCT_LOSSES),
+    ('Bu ay kaç sipariş aldım?', CURRENT_ORDER_COUNT),
+    ('Ay başından beri kaç sipariş geldi?', CURRENT_ORDER_COUNT),
+    ('Bu ay kaç ürün sattım?', CURRENT_SALES_QUANTITY),
+    ('Ay başından beri kaç adet ürün sattım?', CURRENT_SALES_QUANTITY),
+    ('Geçen ay ne kadar ürün sattım?', PREVIOUS_SALES_QUANTITY),
+    ('Peki geçen ay kaç adet sattım?', PREVIOUS_SALES_QUANTITY),
+    ('Bu ay sadece ayakkabı kategorisinde kaç sipariş aldım?',
+     {'status': 'unsupported', 'message': 'Kategoriye göre sipariş sayımı bu sohbette desteklenmiyor.'}),
     ('En son tamamlanan ay ile ondan önceki tamamlanmış ayı kıyasla.', READY),
     ('Son iki tamamlanmış ayda kârım en çok hangi ürünlerde düştü?', PRODUCT_PROFIT),
     ('Geçen ay kargo ve komisyon çıkınca hangi üründen en çok para kaldı?', PRODUCT_EXPENSE),
     ('Geçen ay hangi ürünlerden iade geldi?', PRODUCT_RETURNS),
     ('Bu ay hangi ürünler iade edildi?', CURRENT_RETURNS),
+    ('Geçen ay hangi ürünler iptal edildi?', PRODUCT_CANCELLATIONS),
+    ('Bu ay hangi ürünler iptal edildi?', CURRENT_CANCELLATIONS),
     ('Geçen ay sattığım ürünlerin yüzde kaçı iade edildi?',
      {'status': 'unsupported', 'message': 'Satışa bağlı iade oranı için iadelerin ilk satışla eşleştirilmesi gerekiyor.'}),
     ('Kargo ve komisyon çıkınca hangi üründen ne kaldı?',
@@ -211,6 +292,7 @@ def _interpret_trendyol_question(question, model, transport, has_previous_period
 
 
 def interpret_question(question, *, model=None, transport=None, next_analysis=None, previous_month=False,
+                       detail_phrases=(),
                        trendyol_returns=False, has_previous_period=False):
     """Soruyu ve varsa önceki öneriyi Ollama'ya ilet, doğrulanmış kararı döndür."""
     if not isinstance(question, str) or not 1 <= len(question.strip()) <= 4000:
@@ -218,6 +300,8 @@ def interpret_question(question, *, model=None, transport=None, next_analysis=No
     if trendyol_returns:
         return _interpret_trendyol_question(question.strip(), model, transport, has_previous_period)
     context = f"Önceki doğrulanmış yanıttaki öneri: {next_analysis or 'yok'}."
+    if next_analysis == ANSWER_DETAILS['analysis'] and detail_phrases:
+        context += ' Öneriyi kabul eden örnek ifadeler: ' + ', '.join(detail_phrases) + '.'
     if previous_month:
         context += ' Önceki cevap son tamamlanmış ayı kapsıyor; gider sorusu bu aydan devam edebilir.'
     messages = [{'role': 'system', 'content': INSTRUCTIONS + LOCAL_RULES + '\n' + context}]
@@ -237,6 +321,16 @@ def interpret_question(question, *, model=None, transport=None, next_analysis=No
             {'role': 'user', 'content': 'Peki hangi ürünlerde?'},
             {'role': 'assistant', 'content': json.dumps({'decision': PRODUCT_PROFIT})},
         ])
+    elif next_analysis == CATEGORY_PROFIT['analysis']:
+        messages.extend([
+            {'role': 'user', 'content': 'Peki hangi kategorilerde?'},
+            {'role': 'assistant', 'content': json.dumps({'decision': CATEGORY_PROFIT})},
+        ])
+    elif next_analysis == DAILY_SALES['analysis']:
+        messages.extend([
+            {'role': 'user', 'content': 'Satışı gün gün göster.'},
+            {'role': 'assistant', 'content': json.dumps({'decision': DAILY_SALES})},
+        ])
     elif next_analysis == PRODUCT_QUANTITY['analysis']:
         messages.extend([
             {'role': 'user', 'content': 'Evet, adedine bakalım.'},
@@ -252,15 +346,16 @@ def interpret_question(question, *, model=None, transport=None, next_analysis=No
     if not isinstance(parsed, dict) or set(parsed) != {'decision'}:
         raise ValueError('Model returned an unexpected decision envelope.')
     decision = parsed['decision']
-    if decision in (PRODUCT_PROFIT, PRODUCT_EXPENSE, PRODUCT_RETURNS, CURRENT_RETURNS):
+    if decision in (PRODUCT_PROFIT, CATEGORY_PROFIT, PRODUCT_EXPENSE, CURRENT_ORDER_COUNT, CURRENT_ORDER_AVERAGE,
+                    *SALES_TOTAL_DECISIONS, *SALES_QUANTITY_DECISIONS, *PROFIT_DECISIONS, *TRANSACTION_DECISIONS):
         return dict(decision)
-    if decision == PRODUCT_QUANTITY and next_analysis == PRODUCT_QUANTITY['analysis']:
-        return dict(PRODUCT_QUANTITY)
+    if decision in (PRODUCT_QUANTITY, DAILY_SALES, CATEGORY_PRODUCTS, ANSWER_DETAILS) and next_analysis == decision['analysis']:
+        return dict(decision)
     return validate_decision(decision)
 
 
-def _return_period(period_rule, reference_date):
-    """İade sorusunun kapsadığı günleri uygulamanın referans tarihinden belirle."""
+def _calendar_period(period_rule, reference_date):
+    """Sorunun kapsadığı günleri uygulamanın referans tarihinden belirle."""
     if period_rule == 'month_to_date':
         return {'start': reference_date.replace(day=1).isoformat(), 'end': reference_date.isoformat()}
     bounds = last_two_complete_months(reference_date)
@@ -268,26 +363,78 @@ def _return_period(period_rule, reference_date):
 
 
 def answer_natural_language(path, config, question, reference_date, *, model=None, transport=None,
-                            previous=None, narrate=False, returns_rule=None, trendyol_returns=False, sales_file=None):
+                            previous=None, narrate=False, returns_rule=None, trendyol_returns=False, sales_file=None,
+                            one_row_per_order=False, order_count_column=None, sales_total_per_order=False):
     """Dönem karşılaştırmasını veya aynı dönemdeki ürün takibini çalıştır."""
+    previous = previous or {}
+    matches = short_command_matches(question, previous)
+    if len(matches) > 1:
+        return ambiguous_command_answer(matches)
+    if matches:
+        question = matches[0]
+    if accepts_details(question, previous):
+        return show_details(previous)
+    confirms = accepts_followup(question, previous)
+    if previous.get('next_analysis') == 'sales_units_by_day':
+        command = short_command(question)
+        by_product = command in ('urunler', 'hangi urunlerden kacar tane', 'hangi urunlerden kacar tane sattim',
+                                 'urunlere gore goster')
+        if by_product and previous.get('sales_units_by_product'):
+            return quantity_breakdown_answer(previous, by_product=True)
+        if confirms or command in ('gun gun goster', 'hangi gunler', 'gunlere gore goster',
+                                   'hangi gun ne sattim', 'hangi gun hangi urunu sattim'):
+            return quantity_breakdown_answer(previous, by_product=False)
+        if by_product:
+            return {'status': 'unavailable', 'text': 'Ürünlere göre tablo için dosyadaki ürün kodunu veya ürün adını eşle.'}
+    if not confirms and is_reserved_followup(question):
+        return {'status': 'needs_clarification',
+                'text': 'Bu cevap için o kısa komut geçerli değil. Kullanabileceğin komutları görmek için “yardım” yaz.'}
     if trendyol_returns:
         return _answer_trendyol(path, question, reference_date, model, transport, previous, sales_file)
-    next_analysis = previous.get('next_analysis') if previous else None
-    previous = previous or {}
+    next_analysis = previous.get('next_analysis')
     request = previous.get('request') or {}
     previous_bounds = previous.get('periods') or request.get('comparison')
-    decision = interpret_question(question, model=model, transport=transport, next_analysis=next_analysis,
-                                  previous_month=bool(previous_bounds or ('period' in previous and 'unit' in previous)))
-    if decision in (PRODUCT_RETURNS, CURRENT_RETURNS):
-        period = _return_period(decision['period_rule'], reference_date)
-        result = product_returns_answer(path, config, period, returns_rule)
+    accepted = (CATEGORY_PROFIT, CATEGORY_PRODUCTS, DAILY_SALES, PRODUCT_PROFIT, PRODUCT_QUANTITY, PRODUCT_EXPENSE)
+    decision = next((item for item in accepted if item['analysis'] == next_analysis), None)
+    if decision is None or not confirms:
+        decision = interpret_question(question, model=model, transport=transport, next_analysis=next_analysis,
+                                      previous_month=bool(previous_bounds or ('period' in previous and 'unit' in previous)),
+                                      detail_phrases=previous.get('followup_details', {}).get('phrases', ()))
+    if decision == ANSWER_DETAILS:
+        return show_details(previous)
+    if decision in (CURRENT_ORDER_COUNT, CURRENT_ORDER_AVERAGE):
+        period = _calendar_period(decision['period_rule'], reference_date)
+        counts = order_count_answer(path, config, period, one_row_per_order=one_row_per_order,
+                                    count_column=order_count_column, sales_total_per_order=sales_total_per_order,
+                                    allow_average=returns_rule is None)
+        return average_order_value_answer(counts) if decision == CURRENT_ORDER_AVERAGE else counts
+    if decision in SALES_TOTAL_DECISIONS:
+        period = _calendar_period(decision['period_rule'], reference_date)
+        return period_sales_answer(path, config, period, sales_total_per_order=sales_total_per_order,
+                                   returns_rule=returns_rule)
+    if decision in SALES_QUANTITY_DECISIONS:
+        return period_quantity_answer(path, config, _calendar_period(decision['period_rule'], reference_date),
+                                      returns_rule=returns_rule, completed_month=decision == PREVIOUS_SALES_QUANTITY)
+    if decision in PROFIT_DECISIONS:
+        period = _calendar_period(decision['period_rule'], reference_date)
+        return period_profit_answer(path, config, period, expenses_only=decision == CURRENT_EXPENSE_PROFIT,
+                                    losses_only=decision == CURRENT_PRODUCT_LOSSES, returns_rule=returns_rule,
+                                    sales_total_per_order=sales_total_per_order)
+    if decision == DAILY_SALES:
+        return {**daily_sales_answer(previous), 'followed_suggestion': True}
+    if decision == CATEGORY_PRODUCTS:
+        return {**profit_breakdown_answer(path, config, previous_bounds, **previous['category_focus']),
+                'followed_suggestion': True}
+    if decision in TRANSACTION_DECISIONS:
+        period = _calendar_period(decision['period_rule'], reference_date)
+        event = 'cancellation' if decision['analysis'] == PRODUCT_CANCELLATIONS['analysis'] else 'return'
+        result = product_returns_answer(path, config, period, returns_rule, event=event)
     elif decision == PRODUCT_EXPENSE:
         bounds = previous_bounds or last_two_complete_months(reference_date)
         result = product_expense_answer(path, config, bounds)
-    elif decision == PRODUCT_PROFIT:
-        bounds = (previous['periods'] if next_analysis == PRODUCT_PROFIT['analysis']
-                  else last_two_complete_months(reference_date))
-        result = product_profit_answer(path, config, bounds)
+    elif decision in (PRODUCT_PROFIT, CATEGORY_PROFIT):
+        bounds = previous_bounds or last_two_complete_months(reference_date)
+        result = profit_breakdown_answer(path, config, bounds, by_category=decision == CATEGORY_PROFIT)
     elif decision == PRODUCT_QUANTITY:
         result = product_quantity_answer(previous)
     else:
@@ -295,21 +442,30 @@ def answer_natural_language(path, config, question, reference_date, *, model=Non
         source = result.get('analysis_result') or {}
         answer = source.get('answer') or {}
         quality = source.get('quality') or {}
-        if narrate and answer and result['status'] in ('ok', 'partial'):
-            result['text'] = render_period_dialogue(result, question)
-        products = {'product_id', 'product'} & (set(config.mapping) - set(quality.get('blocked_fields', [])))
-        if products and any(entry['status'] == 'ok' and 'profit' in entry['metrics'].get('baseline', {})
-                            for entry in answer.get('results', [])):
-            result['next_analysis'] = PRODUCT_PROFIT['analysis']
+        if answer and result['status'] in ('ok', 'partial'):
+            result['text'] = render_period_dialogue(result, question, show_available_drivers=not narrate)
+        fields = set(config.mapping) - set(quality.get('blocked_fields', []))
+        has_profit = any(entry['status'] == 'ok' and 'profit' in entry['metrics'].get('baseline', {})
+                         for entry in answer.get('results', []))
+        if has_profit and fields & {'category', 'product_id', 'product'}:
+            use_category = 'category' in fields
+            result['next_analysis'] = (CATEGORY_PROFIT if use_category else PRODUCT_PROFIT)['analysis']
             result['periods'] = result['request']['comparison']
-            result['text'] += '\n\nKâr farkı en çok hangi ürünlerden geldi, bakalım mı?'
+            result['text'] += '\n\nSonraki adım: ' + (
+                'Kâr farkının hangi kategorilerde yoğunlaştığına bakalım mı?' if use_category else
+                'Kâr farkı en çok hangi ürünlerden geldi, bakalım mı?')
         elif (result['status'] in ('ok', 'partial') and config.contribution is not None
               and set(REQUIRED_FIELDS).issubset(set(config.mapping) - set(quality.get('blocked_fields', [])))):
             result['next_analysis'] = PRODUCT_EXPENSE['analysis']
             result['periods'] = result['request']['comparison']
-            result['text'] += '\n\nSon ayda kargo, komisyon ve maliyet çıkınca hangi üründen ne kaldığına bakalım mı?'
+            result['text'] += '\n\nSonraki adım: Son ayda kargo, komisyon ve maliyet çıkınca hangi üründen ne kaldığına bakalım mı?'
+        elif has_profit:
+            result['text'] += ('\n\nSonraki adım: Kâr farkının nerede yoğunlaştığını görmek için '
+                               'dosyada ürün veya kategori bilgisi gerekli.')
     if narrate and decision in (PRODUCT_PROFIT, PRODUCT_QUANTITY) and result['status'] in ('ok', 'partial'):
         _add_intro(result, question, model, transport)
+    if next_analysis and decision.get('analysis') == next_analysis:
+        result['followed_suggestion'] = True
     return result
 
 
@@ -317,8 +473,7 @@ def _answer_trendyol(path, question, reference_date, model, transport, previous,
     """Önceki iade dönemini koru veya açıkça seçilen yeni dönemi kullan."""
     previous = previous or {}
     has_previous = bool(previous.get('period') and previous.get('date_basis'))
-    if (previous.get('next_analysis') == 'match_sales'
-            and normalized(question).strip(' .!?') == 'evet'):
+    if has_previous and previous.get('next_analysis') == 'match_sales' and accepts_followup(question, previous):
         decision = {'status': 'ready', 'action': 'match_sales',
                     'period_rule': 'previous_period', 'date_basis': previous['date_basis']}
     else:
@@ -329,13 +484,16 @@ def _answer_trendyol(path, question, reference_date, model, transport, previous,
     if decision['period_rule'] == 'previous_period':
         period, date_basis = previous['period'], previous['date_basis']
     else:
-        period = _return_period(decision['period_rule'], reference_date)
+        period = _calendar_period(decision['period_rule'], reference_date)
         date_basis = decision['date_basis']
     if decision.get('action') == 'return_rate':
         return trendyol_return_rate(path, sales_file, period, reference_date)
-    result = trendyol_returns_answer(path, period, date_basis)
+    result = trendyol_returns_answer(path, period, date_basis, offer_daily=not sales_file)
     if decision.get('action') == 'match_sales':
-        return match_trendyol_sales(result, sales_file)
+        matched = match_trendyol_sales(result, sales_file)
+        if decision['period_rule'] == 'previous_period':
+            matched['followed_suggestion'] = True
+        return matched
     if sales_file and result['source_rows']:
         result['next_analysis'] = 'match_sales'
         result['text'] += '\n\nBu iadelerin hangi satışlara ait olduğunu da göstereyim mi?'

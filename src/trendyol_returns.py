@@ -1,7 +1,9 @@
 """Trendyol iade Excel'ini satış dosyasına gerek kalmadan okur."""
+from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 
+from .answer_details import offer_details
 from .importing import ImportConfig, normalized, parse_number, read_input
 from .sales_assistant import _aligned_table
 
@@ -37,7 +39,7 @@ def _quantity(value, config):
     return int(number) if number > 0 and number.is_integer() else None
 
 
-def trendyol_returns_answer(path, period, event):
+def trendyol_returns_answer(path, period, event, *, offer_daily=True):
     """İade Excel'inde seçilen aya ait teslimleri veya talepleri barkoda göre özetle."""
     path = Path(path)
     result = {'status': 'unavailable', 'period': period, 'date_basis': event,
@@ -120,7 +122,9 @@ def trendyol_returns_answer(path, period, event):
         quantities = [row['quantity'] for row in rows]
         products.append({'product_id': barcode, 'product': name, 'records': len(rows),
                          'quantity': sum(quantities) if None not in quantities else None})
-    products.sort(key=lambda row: (-row['records'], row['product_id']))
+    quantity_available = all(product['quantity'] is not None for product in products)
+    ranking = 'quantity' if quantity_available else 'records'
+    products.sort(key=lambda row: (-row[ranking], row['product_id']))
 
     has_quantity = any(row['quantity'] is not None for row in products)
     product_table = [('Ürün / barkod', 'İade kaydı', 'Adet') if has_quantity else ('Ürün / barkod', 'İade kaydı')]
@@ -139,6 +143,15 @@ def trendyol_returns_answer(path, period, event):
     summary = f"Bu dönemde {event_label} için dosyada {len(records)} kayıt var. "
     summary += (f"Bu kayıtlar {products[0]['product_id']} barkodlu ürüne ait." if len(products) == 1
                 else f'Bu kayıtlar {len(products)} farklı barkoda ait.')
+    leaders = [row for row in products if row[ranking] == products[0][ranking]]
+    measure = 'adet' if quantity_available else 'kayıt'
+    if len(products) > 1:
+        if len(leaders) == 1:
+            label = leaders[0]['product'] or leaders[0]['product_id']
+            summary += f" En çok iade {label} ürününde ({leaders[0][ranking]} {measure})."
+        else:
+            summary += f" En yüksek iade sayısında {len(leaders)} ürün eşit ({leaders[0][ranking]} {measure})."
+    summary += f" Ürünler {'iade adedine' if quantity_available else 'iade kaydı sayısına'} göre sıralandı."
     lines = [bounds, '', summary, '', *_aligned_table(product_table), '',
              'Dayanak olan dosya kayıtları', *_aligned_table(evidence)]
     if len(records) > len(evidence) - 1:
@@ -146,9 +159,17 @@ def trendyol_returns_answer(path, period, event):
     if any(product['quantity'] is None for product in products):
         lines.append('Adedi dosyada belli olmayan iadeler kayıt olarak sayıldı.')
     lines.extend(notes)
-    return {**result, 'status': 'partial' if invalid_rows else 'ok',
-            'products': products, 'source_rows': records, 'invalid_source_rows': invalid_rows,
-            'text': '\n'.join(lines)}
+    answer = {**result, 'status': 'partial' if invalid_rows else 'ok', 'ranking': ranking,
+              'products': products, 'source_rows': records, 'invalid_source_rows': invalid_rows,
+              'text': '\n'.join(lines)}
+    days = Counter(row['date'] for row in records)
+    if offer_daily and len(days) > 1:
+        return offer_details(answer, 'İade kayıtlarının günlere dağılımını göstereyim mi?',
+                             '\n'.join([f'{bounds} arasında gün gün {event_label} kayıtları.',
+                                        *_aligned_table([('Tarih', 'İade kaydı')] +
+                                        [(day, str(count)) for day, count in sorted(days.items())])]),
+                             'İade kayıtlarını gün gün göster', 'Gün gün göster', kind='event_days')
+    return answer
 
 
 
@@ -285,13 +306,38 @@ def match_trendyol_sales(returns, sales_path):
     if other:
         summary += f' {other} kayıtta sipariş bilgisi veya tarih doğrulanamadı.'
     date_label = 'Teslim tarihi' if returns['date_basis'] == 'received' else 'Talep tarihi'
+    period = returns['period']
+    bounds = f"{period['start']} – {period['end']}"
+    basis = ('Dayanak: İade ve satış dosyalarını sipariş numarası ve barkodla, '
+             'iki dosyada da kalem kimliği varsa kalem kimliğiyle karşılaştırdım.')
+    lines = [bounds, '', summary, '', basis, *_matches_table(matches, date_label, limit=10),
+             'Kayıt numaralarında Excel başlığı sayılmaz.']
+    if len(matches) > 10:
+        lines.append(f'İlk 10 kayıt gösteriliyor. JSON çıktısında {len(matches)} kaydın tamamı var.')
+    if returns.get('invalid_source_rows'):
+        lines.append(f"İade dosyasındaki {len(returns['invalid_source_rows'])} kayıt okunamadığı için hesaba girmedi.")
+    answer = {**result, 'status': returns['status'], 'matches': matches, 'matched_count': matched,
+              'text': '\n'.join(lines)}
+    unresolved = [row for row in matches if row['status'] != 'matched']
+    if unresolved:
+        details = [f'{bounds} arasında eşleşmeyen {len(unresolved)} iade kaydı.', basis,
+                   *_matches_table(unresolved, date_label, limit=20)]
+        if len(unresolved) > 20:
+            details.append('İlk 20 kayıt gösteriliyor. Önceki eşleştirme çıktısında tüm kayıtlar yer alıyor.')
+        return offer_details(answer, 'Eşleşmeyen kayıtları ve nedenlerini ayrı göstereyim mi?',
+                             '\n'.join(details), 'Eşleşmeyen kayıtları göster', 'Eşleşmeyenleri göster',
+                             kind='unmatched_returns')
+    return answer
+
+
+def _matches_table(matches, date_label, *, limit):
     table = [('Sipariş no', 'Barkod', 'Satış tarihi', date_label, 'Satış kaydı / aday', 'İade kaydı', 'Sonuç')]
     status_names = {'matched': 'Eşleşti', 'not_found': 'Satış bulunamadı',
                     'ambiguous': 'Birden fazla aday', 'missing_order': 'Sipariş no eksik',
                     'identity_conflict': 'Kimlik bilgileri uyuşmuyor',
                     'date_conflict': 'Satış tarihi iadeden sonra',
                     'invalid_sale_date': 'Satış tarihi okunamadı'}
-    for row in matches[:10]:
+    for row in matches[:limit]:
         sale_records = str(row['sale_record'] or '—')
         if row['status'] == 'ambiguous':
             candidates = row['candidate_records']
@@ -300,12 +346,4 @@ def match_trendyol_sales(returns, sales_path):
                 sale_records += f' +{len(candidates) - 3}'
         table.append((row['order_id'] or '—', row['barcode'], row['sale_date'] or '—', row['return_date'],
                       sale_records, str(row['return_record']), status_names[row['status']]))
-    period = returns['period']
-    lines = [f"{period['start']} – {period['end']}", '', summary, '', *_aligned_table(table),
-             'Kayıt numaralarında Excel başlığı sayılmaz.']
-    if len(matches) > 10:
-        lines.append(f'İlk 10 kayıt gösteriliyor. JSON çıktısında {len(matches)} kaydın tamamı var.')
-    if returns.get('invalid_source_rows'):
-        lines.append(f"İade dosyasındaki {len(returns['invalid_source_rows'])} kayıt okunamadığı için hesaba girmedi.")
-    return {**result, 'status': returns['status'], 'matches': matches, 'matched_count': matched,
-            'text': '\n'.join(lines)}
+    return _aligned_table(table)

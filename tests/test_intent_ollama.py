@@ -82,7 +82,7 @@ class OllamaTests(unittest.TestCase):
             intro = {'done': True, 'message': {'content': json.dumps({'intro': 'İşte hesabın dayanağı.'})}}
             with patch('src.intent_ollama._send', side_effect=[
                 response(), response(PRODUCT_PROFIT), intro, response(PRODUCT_QUANTITY), intro,
-            ]) as ollama, patch('builtins.input', side_effect=['Peki hangi ürünlerde?', 'Evet', '']), \
+            ]) as ollama, patch('builtins.input', side_effect=['Peki hangi ürünlerde?', 'Evet, adedine bakalım', '']), \
                     contextlib.redirect_stdout(io.StringIO()) as stdout:
                 status = main(['ask-ai', str(source), '--config', str(config), '--provider', 'ollama',
                                '--reference-date', '2026-11-06', '--interactive',
@@ -114,6 +114,36 @@ class OllamaTests(unittest.TestCase):
                           ollama.call_args_list[3].args[0]['messages'][0]['content'])
             self.assertNotIn('Babet yeni', ollama.call_args_list[2].args[0]['messages'][-1]['content'])
 
+    def test_category_profit_followup_explains_differences_in_the_same_period(self):
+        from src.importing import ImportConfig
+
+        config = ImportConfig(mapping={'date': 'date', 'sales': 'sales', 'profit': 'Profit', 'category': 'category',
+                                       'product': 'product'},
+                              mapping_reviewed=True, currency='TRY')
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'sales.csv'
+            source.write_text('date,sales,Profit,category,product\n2026-09-01,40000,10000,A,A1\n2026-09-02,60000,2000,B,B1\n'
+                              '2026-10-01,50000,1000,A,A1\n2026-10-02,70000,3000,B,B1\n'
+                              '2026-11-01,99999,99999,A,A2\n', encoding='utf-8')
+            initial = answer_natural_language(source, config, 'Son iki tamamlanmış ayda kâr nasıl değişti?',
+                                              date(2026, 11, 28), transport=lambda _: response())
+            followup = answer_natural_language(source, config, 'kategoriler', date(2026, 11, 28), previous=initial)
+            products = answer_natural_language(source, config, 'ürünler', date(2026, 11, 28), previous=followup)
+        self.assertIn('8.000 TL azaldı', initial['text'])
+        self.assertIn('“Profit” tutarlarını', initial['text'])
+        self.assertIn('Yorum: Satış artarken kâr düştü.', initial['text'])
+        self.assertIn('%12,00 seviyesinden %3,33 seviyesine düştü', initial['text'])
+        self.assertIn('Sonraki adım: Kâr farkının hangi kategorilerde', initial['text'])
+        self.assertEqual(followup['periods'], initial['periods'])
+        self.assertEqual(followup['results'][0]['change'], -8000)
+        self.assertEqual(followup['results'][0]['categories'][0]['category'], 'A')
+        self.assertEqual(followup['results'][0]['categories'][0]['change'], -9000)
+        self.assertEqual(followup['results'][0]['remaining_change'], 1000)
+        self.assertEqual(products['category'], 'A')
+        self.assertEqual(products['periods'], initial['periods'])
+        self.assertEqual([row['product'] for row in products['results'][0]['products']], ['A1'])
+        self.assertIn('En büyük kâr düşüşü A1 ürününde', products['text'])
+
     def test_product_answer_explains_missing_product_mapping(self):
         from src.importing import ImportConfig
         examples = Path(__file__).resolve().parents[1] / 'examples'
@@ -142,6 +172,7 @@ class OllamaTests(unittest.TestCase):
                                   contribution={name: 'line' for name in columns[-3:]})
             result = answer_natural_language(path, config, 'Geçen ay masraflar çıkınca üründen ne kaldı?',
                                              date(2026, 3, 5), transport=lambda _: response(PRODUCT_EXPENSE))
+            detail = answer_natural_language(path, config, 'giderler', date(2026, 3, 5), previous=result)
         self.assertEqual(result['status'], 'ok')
         self.assertEqual(result['period'], {'start': '2026-02-01', 'end': '2026-02-28'})
         self.assertEqual([row['result'] for row in result['products']], [8000, 6840])
@@ -150,6 +181,9 @@ class OllamaTests(unittest.TestCase):
         self.assertIn('Satış parasının %28,50 kadarı sende kaldı. A ürününde bu pay %20.', result['text'])
         self.assertRegex(result['text'], r'B +24.000 TL +12.000 TL +2.400 TL +2.760 TL +6.840 TL +%28,50')
         self.assertNotIn('100 TL', result['text'])
+        self.assertNotIn('İki ürün de', result['text'])
+        self.assertEqual(detail['period'], result['period'])
+        self.assertRegex(detail['text'], r'Ürün maliyeti +38.000 TL')
 
     def test_expense_followup_keeps_period_and_allocates_shared_shipping_once(self):
         from src.importing import ImportConfig
@@ -169,6 +203,9 @@ class OllamaTests(unittest.TestCase):
         self.assertEqual(result['products'][0]['result'], 6840)
         self.assertIn('SKU-B ürününden giderler çıktıktan sonra 6.840 TL kaldı. '
                       'Satıştan kalan payı da %28,50 ile en yüksek.', result['text'])
+        self.assertIn('İki ürün de 24.000 TL satış yaptı. SKU-B ürününden, SKU-A ürününe göre '
+                      '4.440 TL daha fazla kaldı. SKU-B için ürün maliyeti 3.840 TL ve komisyon 600 TL daha düşük.',
+                      result['text'])
         self.assertNotIn('Satışına göre daha çok para bırakan ürün', result['text'])
         self.assertIn('Önceki cevap son tamamlanmış ayı kapsıyor', prompts[0]['messages'][0]['content'])
         self.assertEqual(answer_natural_language(
@@ -201,6 +238,28 @@ class OllamaTests(unittest.TestCase):
             self.assertEqual(data['source_rows'], [{
                 'record': 4, 'date': '2026-02-02', 'product': 'B', 'sales': -100.0, 'currency': 'TRY',
             }])
+
+    def test_returns_and_cancellations_highlight_the_leader_and_offer_daily_records(self):
+        from src.importing import ImportConfig
+        from src.returns import product_returns_answer
+
+        config = ImportConfig(mapping={'date': 'date', 'sales': 'sales', 'product': 'product', 'quantity': 'quantity'},
+                             mapping_reviewed=True, currency='TRY')
+        period = {'start': '2026-11-01', 'end': '2026-11-02'}
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'records.csv'
+            source.write_text('date,sales,product,quantity\n2026-11-01,30,A,3\n2026-11-02,10,B,1\n',
+                              encoding='utf-8')
+            for event, label in (('return', 'iade'), ('cancellation', 'iptal')):
+                with self.subTest(event=event):
+                    listing = product_returns_answer(source, config, period, {'method': 'all_rows', 'event': event},
+                                                     event=event)
+                    detail = answer_natural_language(source, config, 'günlük', date(2026, 11, 2),
+                                                     previous=listing)
+                    self.assertIn(f'En yüksek {label} sayısı A ürününde (3 adet)', listing['text'])
+                    self.assertEqual(detail['period'], period)
+                    self.assertIn(f'gün gün {label} kayıtları', detail['text'])
+                    self.assertRegex(detail['text'], r'2026-11-01 +TL +1 +30 TL')
 
     def test_status_marker_keeps_alignment_after_row_exclusion_and_respects_reference_day(self):
         from src.importing import ImportConfig
@@ -240,6 +299,49 @@ class OllamaTests(unittest.TestCase):
             self.assertEqual(result['status'], 'unavailable')
             self.assertIn('--returns-rule', result['text'])
 
+    def test_cancellation_rule_keeps_cancellations_separate_from_returns(self):
+        from src.cli import main
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            path = folder / 'transactions.csv'
+            path.write_text(
+                'date,sales,product_id,quantity,status\n'
+                '2026-02-01,-20,A,-2,C\n'
+                '2026-02-02,-30,B,-3,İade\n'
+                '2026-03-02,-5,A,-1,C\n',
+                encoding='utf-8',
+            )
+            config = folder / 'mapping.json'
+            config.write_text(json.dumps({
+                'mapping': {field: field for field in ('date', 'sales', 'product_id', 'quantity')},
+                'mapping_reviewed': True, 'allow_returns': True, 'currency': 'TRY',
+            }), encoding='utf-8')
+            rule = folder / 'cancellations.json'
+            rule.write_text(json.dumps({'method': 'status', 'column': 'status', 'values': ['C'],
+                                        'event': 'cancellation'}), encoding='utf-8')
+            output = folder / 'answer.json'
+            command = ['ask-ai', str(path), '--config', str(config), '--returns-rule', str(rule),
+                       '--output', str(output), '--provider', 'ollama', '--reference-date', '2026-03-05', '--question']
+            responses = [
+                response({**PRODUCT_RETURNS, 'analysis': 'product_cancellations'}),
+                response(PRODUCT_RETURNS),
+            ]
+            with patch('src.intent_ollama._send', side_effect=responses), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main([*command, 'Geçen ay hangi ürünler iptal edildi?']), 0)
+                cancellations = json.loads(output.read_text(encoding='utf-8'))
+                self.assertEqual(main([*command, 'Geçen ay hangi ürünlerden iade geldi?']), 2)
+                returns = json.loads(output.read_text(encoding='utf-8'))
+            self.assertEqual(cancellations['event'], 'cancellation')
+            self.assertIn('iptal kayıtlarında 2 adet', cancellations['text'])
+            self.assertIn('İptal kaydının dayanağı', cancellations['text'])
+            self.assertNotIn('iade', cancellations['text'])
+            self.assertEqual([row['product'] for row in cancellations['products']], ['A'])
+            self.assertEqual(cancellations['source_rows'][0]['marker'], 'C')
+            self.assertEqual(returns['status'], 'unavailable')
+            self.assertEqual(returns['products'], [])
+            self.assertIn('iade bilgisi gerekli', returns['text'])
+
     def test_trendyol_xlsx_alone_counts_deliveries_and_requests_in_different_months(self):
         from datetime import datetime
         from openpyxl import Workbook
@@ -277,6 +379,33 @@ class OllamaTests(unittest.TestCase):
             self.assertEqual([row['order_id'] for row in requested['source_rows']], ['00045', '00046'])
             self.assertIn('Adedi dosyada belli olmayan iadeler kayıt olarak sayıldı.', stdout.getvalue())
             self.assertNotIn('İade tutarı', stdout.getvalue())
+
+    def test_trendyol_return_list_uses_quantity_only_when_every_record_has_it(self):
+        from openpyxl import Workbook
+        from src.trendyol_returns import trendyol_returns_answer
+
+        period = {'start': '2026-03-01', 'end': '2026-03-05'}
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'returns.xlsx'
+            book = Workbook()
+            sheet = book.active
+            sheet.append(['Barkod', 'Sipariş Numarası', 'İade Satıcıya Teslim Edilme Tarihi', 'İade Adedi'])
+            sheet.append(['A', 'O1', '01.03.2026', 1])
+            sheet.append(['A', 'O2', '02.03.2026', 1])
+            sheet.append(['B', 'O3', '03.03.2026', 5])
+            book.save(source)
+            quantities = trendyol_returns_answer(source, period, 'received')
+            sheet['D4'] = None
+            book.save(source)
+            records = trendyol_returns_answer(source, period, 'received')
+            details = answer_natural_language(source, None, 'Evet', date(2026, 3, 5),
+                                             previous=records, trendyol_returns=True)
+        self.assertEqual(quantities['ranking'], 'quantity')
+        self.assertIn('En çok iade B ürününde (5 adet)', quantities['text'])
+        self.assertEqual(records['ranking'], 'records')
+        self.assertIn('En çok iade A ürününde (2 kayıt)', records['text'])
+        self.assertEqual(details['date_basis'], 'received')
+        self.assertIn('2026-03-03', details['text'])
 
     def test_trendyol_matches_previous_period_to_only_unambiguous_sales(self):
         from openpyxl import Workbook
@@ -322,6 +451,11 @@ class OllamaTests(unittest.TestCase):
             self.assertEqual([row['status'] for row in result['matches']], ['matched', 'not_found', 'ambiguous'])
             self.assertEqual(result['matches'][0]['sale_date'], '2026-02-24')
             self.assertEqual(result['matches'][2]['candidate_records'], [2, 3])
+            issues = answer_natural_language(returns, None, 'eşleşmeyenler', date(2026, 4, 5),
+                                             previous=result, trendyol_returns=True, sales_file=sales)
+            self.assertEqual(issues['period'], result['period'])
+            self.assertIn('eşleşmeyen 2 iade kaydı', issues['text'])
+            self.assertNotIn('00045', issues['text'])
 
     def test_trendyol_line_identity_disambiguates_a_duplicate_order_barcode(self):
         from openpyxl import Workbook
@@ -399,6 +533,12 @@ class OllamaTests(unittest.TestCase):
             self.assertEqual(result['as_of'], '2026-04-05')
             self.assertEqual([row['return_date'] for row in result['source_rows']], ['2026-03-12', '2026-04-03'])
             self.assertIn('1 iptal kaydı', stdout.getvalue())
+            self.assertIn('En çok iade BAB38 barkodunda (2/20 adet, %10)', stdout.getvalue())
+            details = answer_natural_language(returns, None, 'siparişler', date(2026, 4, 5), previous=result,
+                                               trendyol_returns=True, sales_file=sales)
+            self.assertEqual(details['as_of'], result['as_of'])
+            self.assertIn('2 eşleşmiş iade kaydı', details['text'])
+            self.assertNotIn('S2', details['text'])
 
     def test_trendyol_return_rate_explains_missing_quantities_and_unsafe_matches(self):
         from openpyxl import Workbook

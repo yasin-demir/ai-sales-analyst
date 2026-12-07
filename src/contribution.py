@@ -51,11 +51,18 @@ def _shared_fee(frame, field, mode):
     return allocated
 
 
-def prepare_contribution(frame, config, quality):
+def prepare_contribution(frame, config, quality, *, for_period_total=False):
     """Rapor filtresi siparişi bölmeden önce giderleri tüm dosya üzerinden dağıt."""
     if config.contribution is None:
         return frame, None
-    missing = [field for field in REQUIRED_FIELDS
+    required = REQUIRED_FIELDS
+    if for_period_total:
+        required = ('date', 'sales', *EXPENSE_FIELDS)
+        if config.contribution['product_cost'] == 'unit':
+            required += ('quantity',)
+        if any(config.contribution[field].startswith('order_') for field in EXPENSE_FIELDS):
+            required += tuple(field for field in ('order_id', 'quantity') if field not in required)
+    missing = [field for field in required
                if field not in frame or field in quality['blocked_fields']]
     if missing:
         return frame, 'Eksik veya geçersiz alanlar: ' + ', '.join(missing)

@@ -36,16 +36,32 @@ def main(argv=None):
         command.add_argument('--reference-date',required=name!='ask-ai',help='Explicit business-local date: YYYY-MM-DD')
         command.add_argument('--output',type=Path,help='Optional scoped JSON answer (includes source and warnings)')
         if name=='ask-ai':
-            command.add_argument('--question',required=True)
+            command.add_argument('--question',help='Initial question; optional with --interactive')
             command.add_argument('--provider',choices=['openai','ollama'],default='openai',help='Use ollama for local inference without an API key')
             command.add_argument('--model',help='Model name; defaults to the selected provider setting')
             command.add_argument('--interactive',action='store_true',help='Continue the conversation with local Ollama')
             command.add_argument('--returns-rule',type=Path,help='Reviewed return marker rule for this file format')
             command.add_argument('--trendyol-returns',action='store_true',help='Read a Trendyol return XLSX without mapping settings')
             command.add_argument('--sales-file',type=Path,help='Sales XLSX for matching Trendyol returns to original orders')
+            order_format = command.add_mutually_exclusive_group()
+            order_format.add_argument('--one-row-per-order', action='store_true',
+                                      help='Confirm that each data row represents one order')
+            order_format.add_argument('--order-count-column',
+                                      help='Daily summary column containing a single order total per date')
+            command.add_argument('--sales-total-per-order', action='store_true',
+                                 help='Count a confirmed order total repeated on item rows only once')
     # Terminalden gelen dosya, sağlayıcı ve çıktı seçeneklerini işlenecek değerlere çevir.
     args=parser.parse_args(argv)
     if args.command=='ask-ai':
+        if args.question is None and not args.interactive:
+            parser.error('ask-ai requires --question unless --interactive is set.')
+        if args.sales_total_per_order and (args.provider != 'ollama' or args.trendyol_returns):
+            parser.error('--sales-total-per-order requires --provider ollama with a sales file.')
+        if args.one_row_per_order or args.order_count_column is not None:
+            if args.provider != 'ollama' or args.trendyol_returns:
+                parser.error('Order count format options require --provider ollama with an order or daily summary file.')
+            if args.order_count_column is not None and not args.order_count_column.strip():
+                parser.error('--order-count-column requires a nonempty source column name.')
         if args.trendyol_returns:
             if args.config or args.returns_rule:
                 parser.error('--trendyol-returns reads the XLSX directly. Omit --config and --returns-rule.')
@@ -84,6 +100,12 @@ def main(argv=None):
                 if (args.interactive or args.returns_rule) and args.provider!='ollama':
                     raise ValueError('--interactive and --returns-rule require --provider ollama.')
                 options = {'model': args.model}
+                if args.one_row_per_order:
+                    options['one_row_per_order'] = True
+                if args.order_count_column is not None:
+                    options['order_count_column'] = args.order_count_column
+                if args.sales_total_per_order:
+                    options['sales_total_per_order'] = True
                 if args.trendyol_returns:
                     options['trendyol_returns'] = True
                     options['sales_file'] = args.sales_file
@@ -96,20 +118,15 @@ def main(argv=None):
                     from .intent_ai import answer_natural_language
                 # Modelin yorumladığı soruyu çalıştır ve metinle birlikte sayısal cevabı al.
                 if args.interactive:
-                    # Aynı komut içinde sonraki soru, önceki başarılı cevabın kapsamını kullanır.
-                    question, previous = args.question, None
-                    while True:
-                        result=answer_natural_language(args.file,config,question,reference_date,
-                                                       previous=previous,narrate=True,**options)
-                        print(result['text'])
-                        if result['status'] in ('ok','partial'):
-                            previous=result
-                        try:
-                            question=input('\nDevam sorusu (çıkmak için Enter): ').strip()
-                        except EOFError:
-                            break
-                        if not question:
-                            break
+                    from .conversation import run_conversation
+
+                    def answer_turn(question, previous):
+                        return answer_natural_language(args.file, config, question, reference_date,
+                                                       previous=previous, narrate=True, **options)
+
+                    result = run_conversation(args.question or 'yardım', answer_turn,
+                                              trendyol_returns=args.trendyol_returns,
+                                              has_sales_file=args.sales_file is not None)
                 else:
                     result=answer_natural_language(args.file,config,args.question,reference_date,**options)
             else:

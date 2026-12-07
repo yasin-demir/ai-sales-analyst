@@ -2,6 +2,7 @@
 from collections import Counter
 from pathlib import Path
 
+from .answer_details import offer_details
 from .sales_assistant import _aligned_table, _number
 from .trendyol_returns import _excel_day, match_return_records, read_trendyol_sales, trendyol_returns_answer
 
@@ -56,7 +57,7 @@ def trendyol_return_rate(path, sales_file, sale_period, reference_date):
         return {**result, 'status': 'insufficient_data', 'text': f'{start} – {end} arasında geçerli satış bulunamadı.'}
 
     # Mart satışının Nisan teslimini de saymak için iade aralığı hesap gününe kadar açık kalır.
-    returns = trendyol_returns_answer(path, {'start': start, 'end': as_of}, 'received')
+    returns = trendyol_returns_answer(path, {'start': start, 'end': as_of}, 'received', offer_daily=False)
     if returns['status'] == 'unavailable':
         return {**result, 'text': returns['text']}
     if not returns['has_return_quantity']:
@@ -123,8 +124,9 @@ def trendyol_return_rate(path, sales_file, sale_period, reference_date):
     products = [
         {'product_id': barcode, 'sold': sold, 'returned': returned_by_product[barcode],
          'rate_percent': returned_by_product[barcode] / sold * 100}
-        for barcode, sold in sorted(sold_by_product.items())
+        for barcode, sold in sold_by_product.items()
     ]
+    products.sort(key=lambda row: (-row['returned'], -row['rate_percent'], row['product_id']))
     total_sold, total_returned = sum(sold_by_product.values()), sum(returned_per_sale.values())
     rate = total_returned / total_sold * 100
     table = [('Ürün / barkod', 'Satılan adet', 'İade edilen adet', 'İade oranı')]
@@ -134,21 +136,49 @@ def trendyol_return_rate(path, sales_file, sale_period, reference_date):
         f'Satış dönemi: {start} – {end}',
         f'Dosyalara göre {start} – {end} arasında sattığın {total_sold} üründen {total_returned} adedi '
         f'{as_of} tarihine kadar sana geri ulaştı. İade oranı {_format_rate(rate)}.',
-        '', *_aligned_table(table),
+        'Dayanak: Satış ve iade Excel’lerinde eşleşen, satıcıya ulaşmış iade adetlerini dönemin satış adedine böldüm.',
     ]
+    if total_returned:
+        lead = products[0]
+        volume_leaders = [row for row in products if row['returned'] == lead['returned']]
+        if len(volume_leaders) == 1:
+            lines.append(f'Yorum: En çok iade {lead["product_id"]} barkodunda '
+                         f'({lead["returned"]}/{lead["sold"]} adet, {_format_rate(lead["rate_percent"])}).')
+        else:
+            lines.append(f'Yorum: En yüksek iade adedinde {len(volume_leaders)} ürün eşit ({lead["returned"]} adet).')
+        rate_lead = max(products, key=lambda row: row['rate_percent'])
+        if rate_lead['rate_percent'] > lead['rate_percent']:
+            lines.append(f'En yüksek oran {rate_lead["product_id"]} barkodunda '
+                         f'({rate_lead["returned"]}/{rate_lead["sold"]} adet, {_format_rate(rate_lead["rate_percent"])}).')
+    lines.extend(['', *_aligned_table(table)])
     if cancelled_count:
         lines.append(f'Satış tablosundaki {cancelled_count} iptal kaydı hesaba katılmadı.')
     if included:
-        evidence = [('İade kaydı', 'Satış kaydı', 'Sipariş no', 'Satış tarihi', 'Teslim tarihi', 'İade adedi')]
-        for row in included[:5]:
-            evidence.append((str(row['return_record']), str(row['sale_record']), row['order_id'],
-                             row['sale_date'], row['return_date'], str(row['quantity'])))
-        lines.extend(['', 'Hesabın dayanağı', *_aligned_table(evidence)])
+        lines.extend(['', 'Hesabın dayanağı', *_return_evidence(included[:5])])
         if len(included) > 5:
             lines.append(f'{len(included)} eşleşmenin ilk 5’i gösteriliyor.')
-    return {**result, 'status': 'ok', 'products': products, 'sold': total_sold,
-            'returned': total_returned, 'rate_percent': rate, 'source_rows': included,
-            'text': '\n'.join(lines)}
+    answer = {**result, 'status': 'ok', 'products': products, 'sold': total_sold,
+              'returned': total_returned, 'rate_percent': rate, 'source_rows': included,
+              'text': '\n'.join(lines)}
+    if total_returned:
+        focus = {row['product_id'] for row in volume_leaders}
+        matches = [row for row in included if row['barcode'] in focus]
+        details = [f'{start} – {end} satışlarından {as_of} tarihine kadar en çok iade görülen ürünlerin kayıtları.',
+                   f'Dayanak: {len(matches)} eşleşmiş iade kaydı.', *_return_evidence(matches[:20])]
+        if len(matches) > 20:
+            details.append('İlk 20 kayıt gösteriliyor.')
+        return offer_details(answer, 'En çok iade gelen ürünlerin bağlı siparişlerini göstereyim mi?',
+                             '\n'.join(details), 'Bağlı siparişleri göster', 'En çok iade gelen ürünlerin siparişlerini göster',
+                             kind='return_orders')
+    return answer
+
+
+def _return_evidence(rows):
+    headers = ('Barkod', 'İade kaydı', 'Satış kaydı', 'Sipariş no', 'Satış tarihi', 'Teslim tarihi', 'İade adedi')
+    return _aligned_table([headers] + [
+        (row['barcode'], str(row['return_record']), str(row['sale_record']), row['order_id'],
+         row['sale_date'], row['return_date'], str(row['quantity'])) for row in rows
+    ])
 
 
 def _format_rate(value):

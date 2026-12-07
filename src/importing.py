@@ -27,7 +27,7 @@ ALIASES = {
  'product': ('product name','product','ürün','ürün adı'),
  'product_id': ('product id','sku','ürün kodu','ürün kimliği'),
  'category': ('category','kategori'), 'region': ('region','bölge'),
- 'order_id': ('order id','sipariş no','sipariş numarası'),
+ 'order_id': ('order id','order number','orderid','ordernumber','sipariş no','sipariş numarası','sipariş kodu'),
  'quantity': ('quantity','adet','miktar'), 'discount': ('discount','discount rate','indirim','indirim oranı'),
  'currency': ('currency','currency code','para birimi'),
  'product_cost': ('product cost','unit cost','ürün maliyeti','birim maliyet','alış fiyatı'),
@@ -399,11 +399,24 @@ def capabilities(frame,blocked=()):
         result[name]={'available':not missing,'missing_or_invalid_fields':missing}
     return result
 
+def parse_source_date(value, date_format):
+    """Tarih hücresini Excel değeri veya dosyanın belirttiği metin biçimiyle oku."""
+    if value is None or pd.isna(value) or not str(value).strip():
+        raise ValueError('Missing date.')
+    if isinstance(value, (pd.Timestamp, datetime, date, np.datetime64)):
+        parsed = pd.Timestamp(value)
+    else:
+        parsed = pd.to_datetime(str(value).strip(), format=date_format, errors='raise')
+    if pd.isna(parsed):
+        raise ValueError('Missing date.')
+    return parsed
+
+
 # Ham sütunları ortak alanlara dönüştür ve geçerli kayıtlarla veri kalitesi sonucunu üret.
-def prepare(raw,config):
+def prepare(raw,config,*,require_sales=True):
     if not config.mapping_reviewed:raise ValueError('Mapping review is required before analysis. Confirm field meanings in the configuration or interface.')
     raw=raw.reset_index(drop=True)
-    if 'sales' not in config.mapping:raise ValueError('A reviewed mapping for sales is required.')
+    if require_sales and 'sales' not in config.mapping:raise ValueError('A reviewed mapping for sales is required.')
     missing=set(config.mapping.values())-set(raw.columns)
     if missing:raise ValueError(f'Mapped source columns not found: {sorted(missing)}')
     # Standart sütunlarla yeni tablo kurarken ham satırların konumunu koru. Sorun olduğunda kaynak satır bulunabilir.
@@ -443,12 +456,7 @@ def prepare(raw,config):
             values=[]
             for index,value in enumerate(series):
                 try:
-                    if value is None or pd.isna(value) or not str(value).strip():raise ValueError('Missing date.')
-                    # Excel tarihleri zaten belirli bir tarih-saat değeri olarak gelebilir.
-                    if isinstance(value,(pd.Timestamp,datetime,date,np.datetime64)):parsed_date=pd.Timestamp(value)
-                    else:parsed_date=pd.to_datetime(str(value).strip(),format=config.date_format,errors='raise')
-                    if pd.isna(parsed_date):raise ValueError('Missing date.')
-                    values.append(parsed_date)
+                    values.append(parse_source_date(value, config.date_format))
                 except (ValueError,TypeError) as exc:
                     values.append(pd.NaT);invalid.add(index);issue('error',name,index,'Date does not match the explicit date format.')
             frame[name]=pd.to_datetime(values)
@@ -469,9 +477,9 @@ def prepare(raw,config):
             status='needs_attention';issue('error','currency',None,'Currency labels may not be blank when a currency column is mapped.')
         if config.currency and frame.currency.dropna().nunique()>0 and not frame.currency.dropna().eq(config.currency).all():
             status='needs_attention';issue('error','currency',None,'Configured currency conflicts with the source currency column.')
-    elif not config.currency:
+    elif 'sales' in frame and not config.currency:
         issue('warning','currency',None,'Currency is unspecified; amounts are labelled as source units, not dollars.')
-    if config.allow_returns and frame.sales.lt(0).any():
+    if config.allow_returns and 'sales' in frame and frame.sales.lt(0).any():
         issue('warning','sales',None,'Returns are included as signed sales; negative values are retained and net totals can be zero or negative.')
     if 'order_id' in frame and 'order_id' not in blocked:
         keys=[c for c in ('date','region','currency') if c in frame and c not in blocked]
