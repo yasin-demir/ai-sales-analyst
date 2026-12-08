@@ -20,3 +20,6 @@ build/
 dist/
 
 *.egg-info/
+
+# Değerlendirme seti çıktıları (python -m eval)
+eval/reports/

@@ -99,6 +99,29 @@ python -m pip check
 
 Testler sentetik veri kullanır ve [CI](.github/workflows/tests.yml) içinde çalışır. Gerçek CSV gerektiren notebook kontrolü yereldir. Kontrol; iki çalışma dizininden sıfır kernel ile çalıştırmayı, metrik uzlaşmalarını ve bölüm bağlantılarını doğrular.
 
+## Model değerlendirmesi
+
+Birim testler Python hesabını model çağırmadan doğrular. Değerlendirme seti ise soruyu gerçek modele sorar ve sonucu baştan sona kontrol eder. Set 62 Türkçe sorudan oluşur. Gruplar şunlardır: dönem, karşılaştırma, sıralama, trend, filtre, oran ve davranış. Her soru için üç şey kontrol edilir:
+
+- Model `query` tool'una doğru argument'leri yazdı mı?
+- Sonuçtaki rakam, sabit bir test dosyası üzerinde bağımsız pandas hesabıyla aynı mı?
+- Hesap yapılmaması gereken sorularda kullanıcıya soruyor mu?
+
+```powershell
+python -m eval
+python -m eval --only 39,45
+python -m eval --group Oran
+python -m eval --model z-ai/glm-5.3-flash --quant fp4
+```
+
+Güncel sonuç: varsayılan model `deepseek/deepseek-v4-flash` (yalnızca fp8/bf16 sağlayıcılar) ile 62/62. Bir çalıştırma yaklaşık $0.006 tutar.
+
+- Sorular ve beklenen çağrılar: [eval/cases.py](eval/cases.py)
+- Bağımsız hesap: [eval/data.py](eval/data.py)
+- Model seçiminin gerekçesi ve karşılaştırma: [docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md)
+
+Her çalıştırma `eval/reports/` altına HTML ve JSON raporu yazar ve önceki çalıştırmaya göre bozulan ya da düzelen soruları listeler. Set OpenRouter anahtarı ister ve ücretli API çağrısı yaptığı için CI'da çalışmaz. Model, prompt veya `query` şeması değiştiğinde elle çalıştırılır.
+
 ## Devam planı
 
 Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Sınırlı ilk AI akışı, son iki tamamlanmış ay karşılaştırmasını ve tam sipariş numaraları bulunduğunda satış değişiminin sipariş sayısı/ortalama sipariş tutarı ayrıştırmasını doğrulanmış fonksiyonlarla çalıştırır; rakamlar kod şablonundan gelir. Gerçek model kabulü API anahtarı/model yapılandırması ve ayrı canlı kontrol gerektirir. Servis yayını yapılmamıştır.

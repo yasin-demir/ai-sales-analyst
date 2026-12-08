@@ -27,11 +27,15 @@ class PayloadTests(unittest.TestCase):
             os.environ.pop('OPENROUTER_MODEL', None)
             payload = build_payload('Geçen ay ne kadar sattım?')
         self.assertEqual(payload['model'], DEFAULT_OPENROUTER_MODEL)
+        self.assertEqual(DEFAULT_OPENROUTER_MODEL, 'deepseek/deepseek-v4-flash')
+        self.assertEqual(payload['max_tokens'], 2048)  # düşünme token'ları da bu sınıra dahil
         self.assertEqual(payload['messages'][1], {'role': 'user', 'content': 'Geçen ay ne kadar sattım?'})
         self.assertEqual([tool['function']['name'] for tool in payload['tools']], ['query'])
         self.assertEqual(payload['tool_choice'], 'auto')
+        # fp4'e sıkıştıran sağlayıcılar dışarıda: değerlendirmede doğruluğu düşürdüler.
         self.assertEqual(payload['provider'], {'data_collection': 'deny',
-                                               'sort': {'by': 'price', 'partition': 'none'}})
+                                               'sort': {'by': 'price', 'partition': 'none'},
+                                               'quantizations': ['fp8', 'bf16']})
         self.assertNotIn('allow_fallbacks', payload['provider'])  # en ucuz yoksa bir üstüne geçebilsin
         for ollama_only in ('options', 'think', 'stream', 'num_ctx'):
             self.assertNotIn(ollama_only, payload)

@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 
 API_URL = 'https://openrouter.ai/api/v1/chat/completions'
 # Türkçe değerlendirmeden önceki aday: τ²-Bench'te iyi, 1000 soru ≈ $0.23.
-DEFAULT_OPENROUTER_MODEL = 'z-ai/glm-5.3-flash'
+DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4-flash'
 ENV_FILE = Path(__file__).resolve().parent.parent / '.env'
 
 
@@ -34,7 +34,7 @@ def load_env_file(path=ENV_FILE):
 def openrouter_model(model=None):
     model = model if model is not None else os.environ.get('OPENROUTER_MODEL', DEFAULT_OPENROUTER_MODEL)
     if not isinstance(model, str) or not model.strip():
-        raise ValueError('Use a nonempty OpenRouter model name, e.g. z-ai/glm-5.3-flash.')
+        raise ValueError('Use a nonempty OpenRouter model name, e.g. deepseek/deepseek-v4-flash.')
     return model.strip()
 
 
@@ -44,12 +44,19 @@ def build_payload(system_prompt, question, tools, model=None):
         'messages': [{'role': 'system', 'content': system_prompt},
                      {'role': 'user', 'content': question.strip()}],
         'tools': tools, 'tool_choice': 'auto',
-        'temperature': 0, 'max_tokens': 512,
+        # max_tokens düşünme (reasoning) token'larını da kapsar. DeepSeek V4 Flash araç çağırmadan önce düşünür;
+        # 512 sınırında 8 denemenin 2'si düşünürken kesildi (finish_reason=length). Ücret kullanılan token kadar
+        # olduğundan tavanı yükseltmek normal soruyu pahalılaştırmaz; takılan bir soru en fazla ~$0.0004 tutar.
+        'temperature': 0, 'max_tokens': 2048,
         # data_collection: soruyu eğitimde kullanan sağlayıcılara gönderme.
         # sort: aynı modeli çalıştıran sağlayıcılardan önce en ucuzunu dene; o yoksa bir sonraki en ucuza geç.
         # Düz 'price' yazımı 8 Aralık 2026 denemesinde istekleri yine 9 sağlayıcıya dağıttı; nesne biçimi
         # 3/3 en ucuza (Relace) gitti. Yedeğe geçiş (allow_fallbacks) varsayılan olarak açık kalır.
-        'provider': {'data_collection': 'deny', 'sort': {'by': 'price', 'partition': 'none'}},
+        # quantizations: yalnızca fp8/bf16 çalıştıran sağlayıcılar. En ucuz sağlayıcılar modeli fp4'e sıkıştırıyor;
+        # 8 Aralık 2026 değerlendirmesinde (python -m eval, 62 soru) fp4 ile 58/62, fp8 ile 62/62 çıktı. fp4'te
+        # model filtreyle birlikte group_by yazmayı unutuyordu ve temperature=0 iken cevaplar değişiyordu.
+        'provider': {'data_collection': 'deny', 'sort': {'by': 'price', 'partition': 'none'},
+                     'quantizations': ['fp8', 'bf16']},
     }
 
 
