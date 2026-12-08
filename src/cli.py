@@ -37,11 +37,14 @@ def main(argv=None):
         command.add_argument('--output',type=Path,help='Optional scoped JSON answer (includes source and warnings)')
         if name=='ask-ai':
             command.add_argument('--question',help='Initial question; optional with --interactive')
-            command.add_argument('--provider',choices=['openai','ollama'],default='openai',help='Use ollama for local inference without an API key')
+            command.add_argument('--provider',choices=['openai','ollama','openrouter'],
+                                 help='Default: openrouter with --tools, otherwise openai. '
+                                      'openrouter reads OPENROUTER_API_KEY from .env and works only with --tools; '
+                                      'ollama serves the older non-tool flow')
             command.add_argument('--model',help='Model name; defaults to the selected provider setting')
             command.add_argument('--interactive',action='store_true',help='Continue the conversation with local Ollama')
             command.add_argument('--tools',action='store_true',
-                                 help='Use native tool calling (sales_tools): structured periods and comparisons; ollama only')
+                                 help='Use native tool calling (sales_tools) through OpenRouter: structured periods and comparisons')
             command.add_argument('--returns-rule',type=Path,help='Reviewed return marker rule for this file format')
             command.add_argument('--trendyol-returns',action='store_true',help='Read a Trendyol return XLSX without mapping settings')
             command.add_argument('--sales-file',type=Path,help='Sales XLSX for matching Trendyol returns to original orders')
@@ -55,6 +58,8 @@ def main(argv=None):
     # Terminalden gelen dosya, sağlayıcı ve çıktı seçeneklerini işlenecek değerlere çevir.
     args=parser.parse_args(argv)
     if args.command=='ask-ai':
+        if args.provider is None:
+            args.provider = 'openrouter' if args.tools else 'openai'
         if args.question is None and not args.interactive:
             parser.error('ask-ai requires --question unless --interactive is set.')
         if args.sales_total_per_order and (args.provider != 'ollama' or args.trendyol_returns):
@@ -73,9 +78,11 @@ def main(argv=None):
             parser.error('--sales-file requires --trendyol-returns.')
         elif not args.config or not args.reference_date:
             parser.error('ask-ai requires --config and --reference-date unless --trendyol-returns is set.')
+        if args.provider == 'openrouter' and not args.tools:
+            parser.error('--provider openrouter currently works only with --tools.')
         if args.tools:
-            if args.provider != 'ollama':
-                parser.error('--tools requires --provider ollama.')
+            if args.provider != 'openrouter':
+                parser.error('--tools runs on OpenRouter; omit --provider or use --provider openrouter.')
             if (args.interactive or args.trendyol_returns or args.sales_total_per_order
                     or args.one_row_per_order or args.order_count_column is not None):
                 parser.error('--tools cannot be combined with --interactive, --trendyol-returns or order format options yet.')
@@ -105,7 +112,7 @@ def main(argv=None):
             if args.reference_date and reference_date.isoformat()!=args.reference_date:
                 raise ValueError('Reference date must use YYYY-MM-DD.')
             if args.command=='ask-ai':
-                if (args.interactive or args.returns_rule) and args.provider!='ollama':
+                if (args.interactive or args.returns_rule) and args.provider=='openai':
                     raise ValueError('--interactive and --returns-rule require --provider ollama.')
                 options = {'model': args.model}
                 if args.one_row_per_order:

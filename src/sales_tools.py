@@ -1,12 +1,15 @@
-"""Yerel Ollama için native tool calling katmanı.
+"""Native tool calling katmanı. Model OpenRouter üzerinden çağrılır; mesajlar OpenAI formatındadır.
 
 Model yalnızca aşağıdaki kayıtlı araçlardan birini (veya birkaçını) seçer ve kullanıcının
 söylediği dönemi bir forma yazar. Formu tarihe çevirmeyi ve bütün hesapları Python yapar; model
 sayı üretmez, kod çalıştırmaz, kayıt dışı fonksiyon çağıramaz.
 """
+from dataclasses import replace
+from datetime import date
 import json
 
-from .intent_ollama import _local_model, _send
+from .importing import parse_source_date, read_input
+from .llm_openrouter import build_payload as _openrouter_payload, send
 from .order_counts import order_count_answer
 from .period_comparison import compare_answers
 from .period_profit import period_profit_answer
@@ -113,32 +116,34 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
 
 
 def tool_schemas():
-    """Ollama /api/chat 'tools' alanı için OpenAI uyumlu fonksiyon tanımları."""
+    """/chat/completions 'tools' alanı için OpenAI formatında fonksiyon tanımları."""
     return [{'type': 'function', 'function': {'name': name, 'description': description,
                                               'parameters': PERIOD_PARAMETER}}
             for name, (description, _handler) in TOOLS.items()]
 
 
 def build_payload(question, model=None):
-    return {
-        'model': _local_model(model), 'stream': False, 'think': False, 'tools': tool_schemas(),
-        'options': {'temperature': 0, 'num_ctx': 8192, 'num_predict': 256},  # 5 araç × 2 dönem formu ≈ 5100 token
-        'messages': [{'role': 'system', 'content': SYSTEM_PROMPT},
-                     {'role': 'user', 'content': question.strip()}],
-    }
+    return _openrouter_payload(SYSTEM_PROMPT, question, tool_schemas(), model)
 
 
 def parse_tool_calls(response):
-    """Model yanıtını doğrula. Araç çağrıları veya araçsız metin cevabı döndür.
+    """OpenAI formatındaki model yanıtını doğrula. Araç çağrıları veya araçsız metin cevabı döndür.
 
+    Okunan kısım: choices[0].finish_reason ve choices[0].message.{content, tool_calls}.
     Dönen sözlük: {'calls': [{'name', 'period'[, 'compare_to']}...], 'text': str}. Kayıt dışı araç, eksik ya da
     geçersiz argüman ValueError yükseltir; böylece hiçbir hesap yanlış girdiyle çalışmaz.
     """
-    if not isinstance(response, dict) or response.get('done') is not True or response.get('done_reason') not in (None, 'stop'):
-        raise ValueError('Local model response is incomplete; no tool was executed.')
-    message = response.get('message')
+    if not isinstance(response, dict) or 'error' in response:
+        raise ValueError('Model service returned an error instead of an answer; no tool was executed.')
+    choices = response.get('choices')
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise ValueError('Model response has no choices; no tool was executed.')
+    # 'stop' = metin cevabı, 'tool_calls' = araç seçimi. 'length' gibi yarım kalan cevaplar reddedilir.
+    if choices[0].get('finish_reason') not in ('stop', 'tool_calls'):
+        raise ValueError('Model response is incomplete; no tool was executed.')
+    message = choices[0].get('message')
     if not isinstance(message, dict):
-        raise ValueError('Local model response has no message.')
+        raise ValueError('Model response has no message.')
     calls, seen = [], set()
     for raw in message.get('tool_calls') or []:
         function = raw.get('function') if isinstance(raw, dict) else None
@@ -178,13 +183,19 @@ def _json_object(value):
 
 
 def choose_tools(question, *, model=None, transport=None):
-    """Soruyu yerel modele gönder ve doğrulanmış araç seçimini döndür.
+    """Soruyu modele gönder ve doğrulanmış araç seçimini döndür. transport testlerde sahte cevap verir.
 
     Modelin yazdığı yıllar sorudaki yıllarla karşılaştırılır; yerleştirilemeyen bir yıl PeriodError yükseltir.
     """
     if not isinstance(question, str) or not 1 <= len(question.strip()) <= 4000:
         raise ValueError('Question must contain 1–4000 characters.')
-    choice = parse_tool_calls((transport or _send)(build_payload(question, model)))
+    payload, transport = build_payload(question, model), transport or send
+    try:
+        choice = parse_tool_calls(transport(payload))
+    except ValueError:
+        # Bozuk argüman JSON'u gibi hatalar genelde tek seferlik (bir sağlayıcının parser'ı). Bir kez daha sor;
+        # ikinci cevap da geçersizse hata kullanıcıya gider ve hiçbir araç çalışmaz.
+        choice = parse_tool_calls(transport(payload))
     for call in choice['calls']:
         for field in ('period', 'compare_to'):
             if field in call:
@@ -228,6 +239,7 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
         context = {'path': path, 'config': config, 'returns_rule': returns_rule, 'period_rule': period['rule']}
         return TOOLS[name][1](context, {'start': period['start'], 'end': period['end']})
 
+    record_months = _months_with_records(path, config)
     results, seen = [], set()
     for call, (period, previous) in zip(calls, periods):
         key = (call['name'], period['start'], period['end'], previous and (previous['start'], previous['end']))
@@ -240,15 +252,91 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
             previous_answer = run(call['name'], previous)
             comparison = compare_answers(call['name'], answer, previous_answer, period, previous)
             item.update(compare_to=previous, previous_answer=previous_answer, comparison=comparison)
+        # Yalnızca gerçekten hesaplanan dönemler için: sonuç yoksa "hesaplandı" demek yanlış olur.
+        checked = [(period, answer)] + ([(previous, item['previous_answer'])] if previous else [])
+        missing = [month for span, result in checked if result.get('status') == 'ok'
+                   for month in _missing_months(span, record_months)]
+        if missing:
+            item['missing_months'] = sorted(set(missing))
         results.append(item)
     return results
 
 
+MONTH_NAMES = ('Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
+               'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık')
+
+
+def _months_with_records(path, config):
+    """Dosyada en az bir kaydı olan (yıl, ay) çiftleri. Tarih sütunu okunamazsa None: uyarı atlanır."""
+    column = config.mapping.get('date')
+    if not column:
+        return None
+    try:
+        raw = read_input(path, replace(config, mapping={'date': column}))
+    except (OSError, ValueError):
+        return None
+    if column not in raw:
+        return None
+    months = set()
+    for value in raw[column]:
+        try:
+            parsed = parse_source_date(value, config.date_format)
+        except (ValueError, TypeError):
+            continue  # okunamayan tarihleri tool'un kendi kalite kontrolü bildirir
+        months.add((parsed.year, parsed.month))
+    return months
+
+
+def _missing_months(period, record_months):
+    """Dönemin içindeki kaydı olmayan aylar ('2026-08'). Yalnızca dönemin bir kısmı kayıtlıysa döner;
+    hiç kaydı olmayan dönemi tool zaten 'kayıt yok' diye bildirir."""
+    if not record_months:
+        return []
+    start, end = date.fromisoformat(period['start']), date.fromisoformat(period['end'])
+    months, year, month = [], start.year, start.month
+    while (year, month) <= (end.year, end.month):
+        months.append((year, month))
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    missing = [m for m in months if m not in record_months]
+    if not missing or len(missing) == len(months):
+        return []
+    return [f'{y}-{m:02d}' for y, m in missing]
+
+
+def _month_runs(months):
+    """['2026-01', '2026-02', '2026-03', '2026-06'] → ['Ocak – Mart 2026', 'Haziran 2026']."""
+    runs = []
+    for text in months:
+        year, month = int(text[:4]), int(text[5:])
+        index = year * 12 + month - 1
+        if runs and runs[-1][1] == index - 1:
+            runs[-1][1] = index
+        else:
+            runs.append([index, index])
+
+    def name(index, with_year=True):
+        return MONTH_NAMES[index % 12] + (f' {index // 12}' if with_year else '')
+
+    return [name(first) if first == last else
+            f'{name(first, first // 12 != last // 12)} – {name(last)}' for first, last in runs]
+
+
+def _missing_note(months):
+    names = _month_runs(months)
+    listed = ', '.join(names[:-1]) + ' ve ' + names[-1] if len(names) > 1 else names[0]
+    return (f'⚠ Dikkat: {listed} için dosyada hiç kayıt yok. Bu sonuç yalnızca kaydı olan aylardan hesaplandı; '
+            f'eksik ayların verisi varsa o dosyayı da yükle.')
+
+
 def _result_text(item):
-    """Karşılaştırma varsa önce farkı, sonra iki dönemin ayrıntılarını göster."""
+    """Karşılaştırma varsa önce farkı, sonra iki dönemin ayrıntılarını göster. Eksik ay uyarısı ilk paragraftan sonra."""
     parts = [item['comparison']['text']] if 'comparison' in item else []
     parts += [answer.get('text', '') for answer in (item['answer'], item.get('previous_answer') or {})]
-    return '\n\n'.join(dict.fromkeys(part for part in parts if part))  # aynı uyarı iki kez yazılmasın
+    parts = list(dict.fromkeys(part for part in parts if part))  # aynı uyarı iki kez yazılmasın
+    if item.get('missing_months') and parts:
+        head, _, rest = parts[0].partition('\n\n')
+        parts[0] = '\n\n'.join(piece for piece in (head, _missing_note(item['missing_months']), rest) if piece)
+    return '\n\n'.join(parts)
 
 
 def answer_with_tools(question, path, config, reference_date, *, model=None, transport=None, returns_rule=None):

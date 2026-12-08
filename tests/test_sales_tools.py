@@ -1,4 +1,4 @@
-"""Native tool calling katmanını sahte model cevaplarıyla sınar. Ollama çağrılmaz."""
+"""Native tool calling katmanını sahte model cevaplarıyla sınar. OpenRouter çağrılmaz."""
 from datetime import date
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from src.cli import main as cli_main
 from src.importing import ImportConfig
-from src.sales_tools import TOOLS, answer_with_tools, build_payload, parse_tool_calls, tool_schemas
+from src.sales_tools import TOOLS, answer_with_tools, build_payload, choose_tools, parse_tool_calls, tool_schemas
 
 
 TODAY = date(2026, 11, 15)
@@ -18,11 +18,13 @@ LAST_MONTH = {'type': 'relative_month', 'months_ago': 1}
 
 
 def model_reply(*calls, content=''):
-    """Ollama /api/chat cevabının bu katmanın okuduğu kısmı."""
-    return {'done': True, 'done_reason': 'stop', 'message': {
+    """OpenAI /chat/completions cevabının bu katmanın okuduğu kısmı."""
+    return {'choices': [{'finish_reason': 'tool_calls' if calls else 'stop', 'message': {
         'role': 'assistant', 'content': content,
-        'tool_calls': [{'function': {'name': name, 'arguments': arguments}} for name, arguments in calls],
-    }}
+        'tool_calls': [{'id': f'call_{index}', 'type': 'function',
+                        'function': {'name': name, 'arguments': arguments}}
+                       for index, (name, arguments) in enumerate(calls)],
+    }}]}
 
 
 class ToolSchemaTests(unittest.TestCase):
@@ -35,8 +37,8 @@ class ToolSchemaTests(unittest.TestCase):
         self.assertIn('unspecified', period['description'])
 
     def test_payload_carries_rules_question_and_tools(self):
-        payload = build_payload('  Mart ayında ne sattım?  ', model='qwen3:4b-instruct')
-        self.assertEqual(payload['model'], 'qwen3:4b-instruct')
+        payload = build_payload('  Mart ayında ne sattım?  ', model='z-ai/glm-5.3-flash')
+        self.assertEqual(payload['model'], 'z-ai/glm-5.3-flash')
         self.assertEqual(payload['messages'][-1], {'role': 'user', 'content': 'Mart ayında ne sattım?'})
         self.assertIn('unspecified', payload['messages'][0]['content'])
         self.assertEqual(len(payload['tools']), len(TOOLS))
@@ -61,7 +63,9 @@ class ParseToolCallsTests(unittest.TestCase):
             model_reply(('get_total_sales', {'period': 'last_month'})),
             model_reply(('get_total_sales', {'period': {'type': 'next_week'}})),
             model_reply(('get_total_sales', {'period': LAST_MONTH, 'category': 'Mobilya'})),
-            {'done': True, 'done_reason': 'length', 'message': {'content': ''}},
+            {'choices': [{'finish_reason': 'length', 'message': {'content': 'yarım'}}]},
+            {'choices': []},
+            {'error': {'code': 402, 'message': 'no credits'}},
         ]
         for reply in bad_replies:
             with self.subTest(reply=reply), self.assertRaises(ValueError):
@@ -81,6 +85,35 @@ class ParseToolCallsTests(unittest.TestCase):
             parse_tool_calls(model_reply(('get_total_sales', {'period': LAST_MONTH, 'compare_to': 'dün'})))
         with self.assertRaises(ValueError):
             parse_tool_calls(model_reply(('get_total_sales', {'compare_to': LAST_MONTH})))
+
+
+class RetryTests(unittest.TestCase):
+    BROKEN = model_reply(('get_total_sales', '{"period": {"type": "month", "month": 1'))  # yarım JSON
+    GOOD = model_reply(('get_total_sales', {'period': {'type': 'month', 'month': 1}}))
+
+    def ask(self, *replies):
+        sent = []
+
+        def transport(payload):
+            sent.append(payload)
+            return replies[len(sent) - 1]
+        return sent, lambda: choose_tools('Ocak ayında ne sattım?', transport=transport)
+
+    def test_broken_arguments_are_asked_once_more(self):
+        sent, run = self.ask(self.BROKEN, self.GOOD)
+        self.assertEqual(run()['calls'], [{'name': 'get_total_sales', 'period': {'type': 'month', 'month': 1}}])
+        self.assertEqual(len(sent), 2)
+
+    def test_second_broken_reply_stops_without_a_third_call(self):
+        sent, run = self.ask(self.BROKEN, self.BROKEN, self.GOOD)
+        with self.assertRaises(ValueError):
+            run()
+        self.assertEqual(len(sent), 2)
+
+    def test_good_reply_is_not_repeated(self):
+        sent, run = self.ask(self.GOOD)
+        run()
+        self.assertEqual(len(sent), 1)
 
 
 class AnswerWithToolsTests(unittest.TestCase):
@@ -195,9 +228,46 @@ class AnswerWithToolsTests(unittest.TestCase):
         self.assertIn('ayı', result['text'])
         self.assertNotIn('results', result)
 
+    def test_month_without_records_inside_the_period_is_flagged(self):
+        # Son 3 ay = Ağustos–Ekim; dosyada Ağustos yok.
+        result = self.ask(model_reply(('get_total_sales', {'period': {'type': 'last_n', 'n': 3, 'unit': 'month'}})),
+                          question='Son 3 ayda ne kadar sattım?')
+        self.assertEqual(result['results'][0]['missing_months'], ['2026-08'])
+        first, second = result['text'].split('\n\n')[:2]
+        self.assertIn('160.000', first)  # cevap önce gelir (Eylül 40.000 + Ekim 120.000)
+        self.assertTrue(second.startswith('⚠ Dikkat: Ağustos 2026 için dosyada hiç kayıt yok.'))
+
+    def test_fully_covered_or_fully_empty_periods_get_no_note(self):
+        for period in ({'type': 'month', 'month': 10}, {'type': 'month', 'month': 8}):
+            with self.subTest(period=period):
+                result = self.ask(model_reply(('get_total_sales', {'period': period})))
+                self.assertNotIn('missing_months', result['results'][0])
+                self.assertNotIn('Dikkat', result['text'])
+
+    def test_missing_months_in_either_compared_period_are_flagged(self):
+        reply = model_reply(('get_net_profit', {'period': {'type': 'last_n', 'n': 2, 'unit': 'month'},
+                                                'compare_to': {'type': 'range', 'start': {'month': 6, 'day': 1},
+                                                               'end': {'month': 9, 'day': 30}}}))
+        result = self.ask(reply)
+        self.assertEqual(result['results'][0]['missing_months'], ['2026-06', '2026-07', '2026-08'])
+        self.assertIn('Haziran – Ağustos 2026 için', result['text'])
+        self.assertTrue(result['text'].startswith('Karşılaştırma'))
+
+    def test_no_note_when_the_tool_could_not_calculate(self):
+        # Bu dosyada sipariş kimliği yok: sipariş sayısı hesaplanamaz, "hesaplandı" uyarısı da çıkmamalı.
+        result = self.ask(model_reply(('get_order_count', {'period': {'type': 'year_to_date'}})))
+        self.assertNotEqual(result['results'][0]['answer']['status'], 'ok')
+        self.assertNotIn('missing_months', result['results'][0])
+        self.assertNotIn('Dikkat', result['text'])
+
+    def test_month_runs_are_written_compactly(self):
+        from src.sales_tools import _month_runs
+        self.assertEqual(_month_runs(['2025-11', '2025-12', '2026-01', '2026-03']),
+                         ['Kasım 2025 – Ocak 2026', 'Mart 2026'])
+
     def test_text_reply_without_tools_is_returned_as_clarification(self):
         reply = model_reply(content='Ürün filtresi desteklenmiyor.')
-        reply['message']['tool_calls'] = []
+        reply['choices'][0]['message']['tool_calls'] = None  # OpenAI araçsız cevapta null gönderir
         result = self.ask(reply)
         self.assertEqual(result, {'status': 'needs_clarification', 'tool_calls': [],
                                   'text': 'Ürün filtresi desteklenmiyor.'})
@@ -214,9 +284,9 @@ class CliToolsTests(unittest.TestCase):
 
     def run_cli(self, *extra, reply=None):
         args = ['ask-ai', str(self.folder / 'sales.csv'), '--config', str(self.folder / 'mapping.json'),
-                '--reference-date', '2026-11-15', '--provider', 'ollama', '--question', 'Ekim Eylül farkı?', *extra]
+                '--reference-date', '2026-11-15', '--question', 'Ekim Eylül farkı?', *extra]
         stdout = StringIO()
-        with patch('src.sales_tools._send', return_value=reply) as send, redirect_stdout(stdout):
+        with patch('src.sales_tools.send', return_value=reply) as send, redirect_stdout(stdout):
             code = cli_main(args)
         return code, stdout.getvalue(), send
 
@@ -231,7 +301,8 @@ class CliToolsTests(unittest.TestCase):
         self.assertEqual(json.loads(output.read_text(encoding='utf-8'))['status'], 'ok')
 
     def test_tools_flag_rejects_unsupported_combinations(self):
-        for extra in (['--tools', '--interactive'], ['--tools', '--one-row-per-order']):
+        for extra in (['--tools', '--interactive'], ['--tools', '--one-row-per-order'],
+                      ['--tools', '--provider', 'ollama'], ['--provider', 'openrouter']):
             with self.subTest(extra=extra), self.assertRaises(SystemExit), redirect_stdout(StringIO()), \
                     patch('sys.stderr', StringIO()):
                 self.run_cli(*extra)
