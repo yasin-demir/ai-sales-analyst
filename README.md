@@ -101,7 +101,7 @@ Testler sentetik veri kullanır ve [CI](.github/workflows/tests.yml) içinde ça
 
 ## Model değerlendirmesi
 
-Birim testler Python hesabını model çağırmadan doğrular. Değerlendirme seti ise soruyu gerçek modele sorar ve sonucu baştan sona kontrol eder. Set 62 Türkçe sorudan oluşur. Gruplar şunlardır: dönem, karşılaştırma, sıralama, trend, filtre, oran ve davranış. Her soru için üç şey kontrol edilir:
+Birim testler Python hesabını model çağırmadan doğrular. Değerlendirme seti ise soruyu gerçek modele sorar ve sonucu baştan sona kontrol eder. Set 71 Türkçe sorudan oluşur. Gruplar şunlardır: dönem, karşılaştırma, sıralama, trend, filtre, oran, kırılım ve davranış. Her soru için üç şey kontrol edilir:
 
 - Model `query` tool'una doğru argument'leri yazdı mı?
 - Sonuçtaki rakam, sabit bir test dosyası üzerinde bağımsız pandas hesabıyla aynı mı?
@@ -114,7 +114,7 @@ python -m eval --group Oran
 python -m eval --model z-ai/glm-5.3-flash --quant fp4
 ```
 
-Güncel sonuç: varsayılan model `deepseek/deepseek-v4-flash` (yalnızca fp8/bf16 sağlayıcılar) ile 62/62. Bir çalıştırma yaklaşık $0.006 tutar.
+Güncel sonuç: varsayılan model `deepseek/deepseek-v4-flash` (yalnızca fp8/bf16 sağlayıcılar) ile 71/71. Bir çalıştırma yaklaşık $0.007 tutar.
 
 - Sorular ve beklenen çağrılar: [eval/cases.py](eval/cases.py)
 - Bağımsız hesap: [eval/data.py](eval/data.py)

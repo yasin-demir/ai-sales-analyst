@@ -17,6 +17,7 @@ from .period_quantity import period_quantity_answer
 from .period_resolver import (PERIOD_TYPES, UNITS, PeriodError, align_period_years, ensure_question_months_used,
                               ensure_question_years_used, is_complete_month, resolve_period_spec)
 from .period_sales import period_sales_answer
+from .query_breakdown import BREAKDOWN_LIMIT, MAX_BREAKDOWN, breakdown_trend_answer, grouped_compare_answer
 from .query_filters import FILTER_FIELDS, FilterError, filter_note, resolve_filters
 from .query_rank import ranked_answer
 from .query_ratios import RATIOS, compare_ratios, ratio_answer, ratio_ranked_answer, ratio_trend_answer
@@ -89,6 +90,7 @@ for _ratio in RATIOS:
     METRICS[_ratio] = (None, lambda ctx, period, metric=_ratio: ratio_answer(
         ctx['path'], ctx['config'], period, metric, returns_rule=ctx.get('returns_rule')))
 GROUP_BY = ('product', 'category', 'region', 'month')
+BREAKDOWNS = ('product', 'category', 'region')
 ORDERS = ('desc', 'asc')
 MAX_LIMIT = 50
 
@@ -106,7 +108,15 @@ GROUP_BY_DESCRIPTION = (
     "Yalnızca kullanıcı ürün, kategori, bölge veya ay BAZINDA döküm/sıralama isterse yaz: "
     "'en çok satan ürünler' → product, 'kategorilere göre satış' → category, 'bölgelere göre' → region, "
     "'aylık satış trendi', 'ay ay kâr', 'satışlarım aylara göre nasıl gidiyor' → month. "
-    "Tek bir toplam soruluyorsa hiç yazma."
+    "Tek bir toplam soruluyorsa hiç yazma. Ürün/kategori bazında iki dönem karşılaştırması ('ürünlerin satışı geçen "
+    "aya göre nasıl değişti') için group_by=product ve compare_to birlikte yazılır."
+)
+BREAKDOWN_DESCRIPTION = (
+    "Yalnızca group_by=month ile: aylık seyir her ürün/kategori/bölge için AYRI AYRI isteniyorsa yaz. "
+    "'Ürün bazında aylık satış', 'kategorilerin ay ay kârı', 'her bölgenin aylık sipariş sayısı' → "
+    "group_by=month, breakdown=product/category/region. 'En çok satan 3 ürünün aylık trendi' → group_by=month, "
+    "breakdown=product, limit=3 (sıralama değil: her ürünün ay ay değeri istenir). "
+    "Tek bir ürünün trendi için breakdown değil filters kullan."
 )
 FILTERS_DESCRIPTION = (
     "Yalnızca kullanıcı belirli bir ürün, kategori veya bölgeyi (şehir) sorarsa yaz; adı kullanıcının yazdığı gibi, "
@@ -115,10 +125,13 @@ FILTERS_DESCRIPTION = (
     "'İstanbul ve İzmir' → region: ['İstanbul', 'İzmir']. Filtre yoksa bu alanı hiç yazma."
 )
 ORDER_DESCRIPTION = (
-    "Yalnızca group_by ile: desc = en çok / en yüksek (varsayılan), asc = en az / en düşük. "
+    "Yalnızca group_by (ay hariç) veya breakdown ile: desc = en çok / en yüksek (varsayılan), asc = en az / en düşük. "
     "'En az satan ürünler' → asc. 'En çok zarar ettiren ürünler' → metric=profit, order=asc."
 )
-LIMIT_DESCRIPTION = "Yalnızca group_by ile, kaç satır: 'en çok satan 5 ürün' → 5. Sayı söylenmediyse yazma (10 gösterilir)."
+LIMIT_DESCRIPTION = (
+    "Yalnızca group_by (ay hariç) veya breakdown ile, kaç ürün/grup: 'en çok satan 5 ürün' → 5. Sayı söylenmediyse "
+    "yazma (sıralamada 10, breakdown'da 5 gösterilir)."
+)
 
 QUERY_PARAMETERS = {
     'type': 'object',
@@ -129,6 +142,7 @@ QUERY_PARAMETERS = {
         'compare_to': {'type': 'object', 'description': COMPARE_DESCRIPTION,
                        'properties': _PERIOD_FIELDS, 'required': ['type']},
         'group_by': {'type': 'string', 'enum': list(GROUP_BY), 'description': GROUP_BY_DESCRIPTION},
+        'breakdown': {'type': 'string', 'enum': list(BREAKDOWNS), 'description': BREAKDOWN_DESCRIPTION},
         'order': {'type': 'string', 'enum': list(ORDERS), 'description': ORDER_DESCRIPTION},
         'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_LIMIT, 'description': LIMIT_DESCRIPTION},
         'filters': {'type': 'object', 'description': FILTERS_DESCRIPTION,
@@ -140,7 +154,8 @@ QUERY_DESCRIPTION = (
     "Kullanıcının satış dosyasından bir ölçüyü (satış, adet, kâr, iade, sipariş) veya oranı (kâr marjı, "
     "ortalama sipariş tutarı, iade oranı) seçilen dönem için hesaplar. "
     "İsteğe bağlı olarak iki dönemi karşılaştırır (compare_to), ürün/kategori/bölge bazında sıralar veya aylık "
-    "trend çıkarır (group_by) ve belirli bir ürün/kategori/bölgeyle sınırlar (filters)."
+    "trend çıkarır (group_by), aylık trendi ürün/kategori/bölge bazında ayırır (breakdown) ve belirli bir "
+    "ürün/kategori/bölgeyle sınırlar (filters)."
 )
 
 SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusunu cevaplamak için yalnızca query aracını çağır.
@@ -152,6 +167,9 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
   Ölçü söylenmemişse ('geçen aya göre nasılım?') metric=sales kullan.
 - 'En çok satan ürünler', 'kategorilere göre kâr' gibi dökümlerde group_by kullan; aylık seyir/trend için
   group_by=month. Trend sorusunda dönem söylenmediyse period.type=unspecified yaz (bütün dosya kullanılır).
+- Aylık seyir ürün/kategori/bölge bazında ayrı ayrı isteniyorsa group_by=month ve breakdown kullan
+  ('en çok satan 3 ürünün aylık trendi' dahil: group_by=month, breakdown=product, limit=3).
+- Ürün/kategori/bölge bazında iki dönem karşılaştırmasında group_by ile compare_to'yu aynı çağrıda yaz.
 - Belirli bir ürün, kategori veya bölge (şehir) sorulursa filters kullan; adı kullanıcının yazdığı gibi yaz,
   dosyadaki karşılığını araç bulur.
 - Oran sorularında oran ölçüsünü seç: kâr marjı → margin, ortalama sipariş/sepet tutarı → avg_order_value,
@@ -175,7 +193,7 @@ def parse_tool_calls(response):
     """OpenAI formatındaki model yanıtını doğrula. Araç çağrıları veya araçsız metin cevabı döndür.
 
     Okunan kısım: choices[0].finish_reason ve choices[0].message.{content, tool_calls}.
-    Dönen sözlük: {'calls': [{'metric', 'period'[, 'compare_to', 'group_by', 'order', 'limit']}...], 'text': str}.
+    Dönen sözlük: {'calls': [{'metric', 'period'[, 'compare_to', 'group_by', 'breakdown', 'order', 'limit', 'filters']}...], 'text': str}.
     Kayıt dışı araç, eksik ya da geçersiz argüman ValueError yükseltir; böylece hiçbir hesap yanlış girdiyle çalışmaz.
     """
     if not isinstance(response, dict) or 'error' in response:
@@ -203,7 +221,7 @@ def parse_tool_calls(response):
     return {'calls': calls, 'text': text.strip()}
 
 
-QUERY_FIELDS = {'metric', 'period', 'compare_to', 'group_by', 'order', 'limit', 'filters'}
+QUERY_FIELDS = {'metric', 'period', 'compare_to', 'group_by', 'breakdown', 'order', 'limit', 'filters'}
 
 
 def _query_call(arguments):
@@ -232,21 +250,32 @@ def _query_call(arguments):
         if group_by not in GROUP_BY:
             raise invalid()
         call['group_by'] = group_by
+    breakdown = arguments.get('breakdown')
+    if breakdown not in (None, '') and breakdown not in BREAKDOWNS:
+        raise invalid()
+    if group_by == 'month' and breakdown not in (None, ''):
+        call['breakdown'] = breakdown
+        call.update(_order_limit(arguments, invalid, default=BREAKDOWN_LIMIT, maximum=MAX_BREAKDOWN))
+    # breakdown yalnızca aylık trendde anlamlı; başka bir group_by ile gelirse sıralama zaten o grubu kullanır.
     if group_by not in (None, '', 'month'):
-        order, limit = arguments.get('order') or 'desc', arguments.get('limit')
-        if order not in ORDERS:
-            raise invalid()
-        if isinstance(limit, str) and limit.strip().isdigit():
-            limit = int(limit)  # bazı modeller sayıyı metin olarak yollar
-        if limit is None:
-            limit = 10
-        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
-            raise invalid()
-        call.update(order=order, limit=limit)
+        call.update(_order_limit(arguments, invalid, default=10, maximum=MAX_LIMIT))
     filters = _filters(_json_object(arguments.get('filters')), invalid)
     if filters:
         call['filters'] = filters
     return call
+
+
+def _order_limit(arguments, invalid, *, default, maximum):
+    order, limit = arguments.get('order') or 'desc', arguments.get('limit')
+    if order not in ORDERS:
+        raise invalid()
+    if isinstance(limit, str) and limit.strip().isdigit():
+        limit = int(limit)  # bazı modeller sayıyı metin olarak yollar
+    if limit is None:
+        limit = default
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
+        raise invalid()
+    return {'order': order, 'limit': min(limit, maximum)}
 
 
 def _filters(value, invalid):
@@ -338,6 +367,10 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
 
     def run(call, period, config):
         bounds = {'start': period['start'], 'end': period['end']}
+        if call.get('breakdown'):
+            return breakdown_trend_answer(path, config, bounds, call['metric'], call['breakdown'],
+                                          order=call['order'], limit=call['limit'], returns_rule=returns_rule,
+                                          whole_file=period['rule'] == 'whole_file')
         if call['metric'] in RATIOS:
             if call.get('group_by') == 'month':
                 return ratio_trend_answer(path, config, bounds, call['metric'], returns_rule=returns_rule,
@@ -367,18 +400,28 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
         item = {'metric': call['metric'], 'period': period}
         if _is_ranking(call):
             item['group_by'] = call['group_by']
+        if call.get('breakdown'):
+            item['breakdown'] = call['breakdown']
         if applied:
             item['filters'] = applied
-        if previous is not None and _is_ranking(call):
-            # Grup bazında iki dönem karşılaştırması henüz yok: yanlış bir tablo yerine bunu açıkça söyle.
+        if previous is not None and call.get('group_by') == 'month':
+            # İki dönemin aylık trendini yan yana koymak henüz yok: yanlış bir tablo yerine bunu açıkça söyle.
             item['answer'] = {'status': 'unavailable', 'text': (
-                'Ürün/kategori/ay bazında iki dönemi karşılaştırmayı henüz yapamıyorum. '
-                'İki dönemi ayrı ayrı sorabilirsin; örneğin "Ekim\'de en çok satan ürünler" ve '
-                '"Eylül\'de en çok satan ürünler".')}
+                'İki dönemin aylık trendini karşılaştırmayı henüz yapamıyorum. Dönemleri ayrı ayrı sorabilirsin; '
+                'örneğin "bu yıl aylık satış" ve "geçen yıl aylık satış". Ürün bazında iki ayı karşılaştırmak '
+                'için "Kasım\'da ürünlerin satışı Ekim\'e göre" diye sorabilirsin.')}
             results.append(item)
             continue
-        answer = item['answer'] = run(call, period, scoped)
-        if previous is not None:
+        if previous is not None and _is_ranking(call):
+            # Ürün/kategori/bölge bazında iki dönem: her grubun iki değeri ve farkı tek tabloda.
+            answer = item['answer'] = grouped_compare_answer(
+                path, scoped, {'start': period['start'], 'end': period['end']},
+                {'start': previous['start'], 'end': previous['end']}, call['metric'], call['group_by'],
+                order=call['order'], limit=call['limit'], returns_rule=returns_rule)
+            item['compare_to'] = previous
+        else:
+            answer = item['answer'] = run(call, period, scoped)
+        if previous is not None and 'compare_to' not in item:
             previous_answer = run(call, previous, scoped)
             if call['metric'] in RATIOS:
                 comparison = compare_ratios(call['metric'], answer, previous_answer, period, previous)
@@ -386,7 +429,7 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
                 comparison = compare_answers(METRICS[call['metric']][0], answer, previous_answer, period, previous)
             item.update(compare_to=previous, previous_answer=previous_answer, comparison=comparison)
         # Yalnızca gerçekten hesaplanan dönemler için: sonuç yoksa "hesaplandı" demek yanlış olur.
-        checked = [(period, answer)] + ([(previous, item['previous_answer'])] if previous else [])
+        checked = [(period, answer)] + ([(previous, item.get('previous_answer', answer))] if previous else [])
         missing = [month for span, result in checked if result.get('status') == 'ok'
                    and call.get('group_by') != 'month'  # trend tablosu boş ayları kendisi gösterir
                    for month in _missing_months(span, record_months)]

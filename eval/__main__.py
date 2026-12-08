@@ -76,7 +76,9 @@ def _describe_spec(spec):
         parts.append(f'önceki: {spec.compare[0]} – {spec.compare[1]}')
     if spec.group_by:
         parts.append(f'group_by={spec.group_by}')
-        if spec.group_by != 'month':
+        if spec.breakdown:
+            parts.append(f'breakdown={spec.breakdown}')
+        if spec.group_by != 'month' or spec.breakdown:
             parts.append(f'order={spec.order}')
             if spec.limit is not None:
                 parts.append(f'limit={spec.limit}')
@@ -93,7 +95,9 @@ def _describe_item(item, call):
         parts.append(f"önceki: {item['compare_to']['start']} – {item['compare_to']['end']}")
     if call and call.get('group_by'):
         parts.append(f"group_by={call['group_by']}")
-        if call['group_by'] != 'month':
+        if call.get('breakdown'):
+            parts.append(f"breakdown={call['breakdown']}")
+        if call['group_by'] != 'month' or call.get('breakdown'):
             parts.append(f"order={call.get('order')}")
             parts.append(f"limit={call.get('limit')}")
     if item.get('filters'):
@@ -122,7 +126,10 @@ def _check_spec(spec, item, call, frame, problems):
         problems.append(f"karşılaştırma dönemi {_bounds(item.get('compare_to'))} (beklenen {spec.compare})")
     if (call or {}).get('group_by') != spec.group_by:
         problems.append(f"group_by={(call or {}).get('group_by')} (beklenen {spec.group_by})")
-    if spec.group_by and spec.group_by != 'month' and call and call.get('group_by') == spec.group_by:
+    if (call or {}).get('breakdown') != spec.breakdown:
+        problems.append(f"breakdown={(call or {}).get('breakdown')} (beklenen {spec.breakdown})")
+    ordered = spec.group_by != 'month' or spec.breakdown
+    if spec.group_by and ordered and call and call.get('group_by') == spec.group_by             and call.get('breakdown') == spec.breakdown:
         if call.get('order') != spec.order:
             problems.append(f"order={call.get('order')} (beklenen {spec.order})")
         if spec.limit is not None and call.get('limit') != spec.limit:
@@ -140,6 +147,36 @@ def _check_spec(spec, item, call, frame, problems):
             problems.append('desteklenmeyen birleşim için sonuç üretti')
         return 'hesap yok, "yapamıyorum" demeli', answer.get('status')
 
+    limit = (call.get('limit') if spec.limit is None and call else spec.limit) or 10
+    if spec.breakdown:
+        expected = data.breakdown(rows_now, metric, spec.breakdown, *spec.period, spec.order, limit)
+        tables = answer.get('tables') if answer.get('status') == 'ok' else None
+        table = (tables or [{}])[0]
+        actual = [(label, {row['month']: row['values'][label] for row in table.get('rows', [])})
+                  for label in table.get('groups', [])]
+        if [label for label, _ in actual] != [label for label, _ in expected]:
+            problems.append('kırılım grupları farklı')
+        else:
+            wrong = [f'{label} {month}' for (label, want), (_, got) in zip(expected, actual)
+                     for month in want if not _same(want[month], got.get(month))]
+            if wrong or any(set(want) != set(got) for (_, want), (_, got) in zip(expected, actual)):
+                problems.append('kırılım değeri farklı: ' + ', '.join(wrong[:5]))
+        def summary(groups):  # toplam ölçüde grubun dönem toplamı; oranlar toplanmaz, yalnızca grup adı
+            if metric in ('margin', 'avg_order_value', 'return_rate'):
+                return '; '.join(label for label, _ in groups)
+            return '; '.join(f'{label} {_number(sum(v or 0 for v in values.values()))}' for label, values in groups)
+        return summary(expected), summary(actual) or '—'
+
+    if spec.group_by and spec.compare:
+        rows_before = data.select(frame, *spec.compare, spec.filters)
+        expected = data.grouped_compare(rows_now, rows_before, metric, spec.group_by, spec.order, limit)
+        comparisons = answer.get('comparisons') if answer.get('status') == 'ok' else None
+        actual = [(row['label'], row['current'], row['previous']) for row in (comparisons or [{}])[0].get('rows', [])]
+        if [row[0] for row in actual] != [row[0] for row in expected] or                 not all(_same(e[1], a[1]) and _same(e[2], a[2]) for e, a in zip(expected, actual)):
+            problems.append('gruplu karşılaştırma farklı')
+        return ('; '.join(f'{label} {_number(now)} / {_number(before)}' for label, now, before in expected[:5]),
+                '; '.join(f'{label} {_number(now)} / {_number(before)}' for label, now, before in actual[:5]) or '—')
+
     if spec.group_by == 'month':
         expected = data.trend(rows_now, metric, *spec.period)
         key = 'series'
@@ -152,8 +189,7 @@ def _check_spec(spec, item, call, frame, problems):
                 '; '.join(f'{m}: {_number(v)}' for m, v in actual.items()) or '—')
 
     if spec.group_by:
-        limit = call.get('limit') if spec.limit is None and call else spec.limit
-        expected = data.ranking(rows_now, metric, spec.group_by, spec.order, limit or 10)
+        expected = data.ranking(rows_now, metric, spec.group_by, spec.order, limit)
         rankings = answer.get('rankings') or [{}] if answer.get('status') == 'ok' else [{}]
         actual = [(row['label'], row['value']) for row in rankings[0].get('rows', [])]
         if [label for label, _ in actual] != [label for label, _ in expected] or \
