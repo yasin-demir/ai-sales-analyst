@@ -1,4 +1,4 @@
-"""Typed metadata for managed uploads, reviewed mappings and prepared snapshots."""
+"""Yüklenen dosya, onaylı eşleme ve hazırlanmış veri için türü doğrulanan üst veri şemaları."""
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, StrictBool, StrictInt
@@ -48,7 +48,7 @@ class PreviewInfo(ContractModel):
 
 
 class DatasetDetail(DatasetInfo):
-    """Source preview and fields validated by the current approved preparation."""
+    """Kaynak önizlemesi ve geçerli onaylı hazırlığın doğruladığı alanlar."""
     preview: PreviewInfo
     preparation_id: DatasetId | None
     available_fields: list[SourceField]
@@ -95,7 +95,7 @@ class ReportInfo(ContractModel):
 
 
 class StoreManifest(ContractModel):
-    """Private server metadata. No pickle or executable frame serialization."""
+    """Sunucuya özel üst veri. Depolama biçimi yalnızca veri alanlarından oluşur."""
     schema_version: Literal[1]
     dataset_id: DatasetId
     source: UploadedSource

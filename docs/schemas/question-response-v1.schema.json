@@ -252,6 +252,17 @@
             }
           ],
           "default": null
+        },
+        "sales_decomposition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SalesDecomposition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -297,6 +308,383 @@
         "share_denominator"
       ],
       "title": "Definitions",
+      "type": "object"
+    },
+    "DiscountProfitabilityMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "records": {
+          "minimum": 0,
+          "title": "Records",
+          "type": "integer"
+        },
+        "sales": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sales"
+        },
+        "profit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Profit"
+        },
+        "gross_loss": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gross Loss"
+        },
+        "positive_profit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Positive Profit"
+        },
+        "loss_records": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Loss Records"
+        },
+        "loss_record_rate_percent": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Loss Record Rate Percent"
+        },
+        "margin_percent": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Margin Percent"
+        },
+        "unique_order_ids": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unique Order Ids"
+        },
+        "average_order_value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Average Order Value"
+        }
+      },
+      "required": [
+        "records",
+        "sales"
+      ],
+      "title": "DiscountProfitabilityMetrics",
+      "type": "object"
+    },
+    "DiscountProfitabilityRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "discount_band": {
+          "enum": [
+            "0%",
+            ">0–10%",
+            ">10–20%",
+            ">20–30%",
+            ">30–40%",
+            ">40–50%",
+            ">50–60%",
+            ">60–70%",
+            ">70–80%",
+            ">80–90%",
+            ">90–100%"
+          ],
+          "title": "Discount Band",
+          "type": "string"
+        },
+        "records": {
+          "exclusiveMinimum": 0,
+          "title": "Records",
+          "type": "integer"
+        },
+        "sales": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Sales"
+        },
+        "profit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Profit"
+        },
+        "margin_percent": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Margin Percent"
+        },
+        "gross_loss": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Gross Loss"
+        },
+        "loss_records": {
+          "minimum": 0,
+          "title": "Loss Records",
+          "type": "integer"
+        },
+        "loss_record_rate_percent": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Loss Record Rate Percent"
+        }
+      },
+      "required": [
+        "discount_band",
+        "records",
+        "sales",
+        "profit",
+        "margin_percent",
+        "gross_loss",
+        "loss_records",
+        "loss_record_rate_percent"
+      ],
+      "title": "DiscountProfitabilityRecord",
+      "type": "object"
+    },
+    "DiscountProfitabilityResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "question": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Question",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "partial",
+            "empty",
+            "empty_ranking",
+            "unavailable",
+            "insufficient_data"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "analysis": {
+          "const": "discount_profitability",
+          "title": "Analysis",
+          "type": "string"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/DiscountProfitabilityResult"
+          },
+          "minItems": 1,
+          "title": "Results",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "question",
+        "status",
+        "analysis",
+        "results"
+      ],
+      "title": "DiscountProfitabilityResponse",
+      "type": "object"
+    },
+    "DiscountProfitabilityResult": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "empty",
+            "empty_ranking",
+            "unavailable",
+            "insufficient_data"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "filters": {
+          "$ref": "#/$defs/ResolvedFilters"
+        },
+        "units": {
+          "$ref": "#/$defs/Units"
+        },
+        "warnings": {
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "definitions": {
+          "$ref": "#/$defs/Definitions"
+        },
+        "analysis": {
+          "const": "discount_profitability",
+          "title": "Analysis",
+          "type": "string"
+        },
+        "metrics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiscountProfitabilityMetrics"
+            },
+            {
+              "$ref": "#/$defs/EmptyMetrics"
+            }
+          ],
+          "title": "Metrics"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/DiscountProfitabilityRecord"
+          },
+          "title": "Records",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "status",
+        "scope",
+        "filters",
+        "units",
+        "warnings",
+        "definitions",
+        "analysis",
+        "metrics",
+        "records"
+      ],
+      "title": "DiscountProfitabilityResult",
       "type": "object"
     },
     "DiscountRecord": {
@@ -1278,6 +1666,93 @@
       "title": "ResponseDates",
       "type": "object"
     },
+    "SalesDecomposition": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline_orders": {
+          "exclusiveMinimum": 0,
+          "title": "Baseline Orders",
+          "type": "integer"
+        },
+        "current_orders": {
+          "exclusiveMinimum": 0,
+          "title": "Current Orders",
+          "type": "integer"
+        },
+        "baseline_average_order_value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Baseline Average Order Value"
+        },
+        "current_average_order_value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Current Average Order Value"
+        },
+        "order_count_effect": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Order Count Effect"
+        },
+        "average_order_value_effect": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Average Order Value Effect"
+        },
+        "total_sales_change": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Total Sales Change"
+        },
+        "method": {
+          "const": "symmetric",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "baseline_orders",
+        "current_orders",
+        "baseline_average_order_value",
+        "current_average_order_value",
+        "order_count_effect",
+        "average_order_value_effect",
+        "total_sales_change",
+        "method"
+      ],
+      "title": "SalesDecomposition",
+      "type": "object"
+    },
     "Scope": {
       "additionalProperties": false,
       "properties": {
@@ -2022,6 +2497,7 @@
   "discriminator": {
     "mapping": {
       "discount_comparison": "#/$defs/DiscountResponse",
+      "discount_profitability": "#/$defs/DiscountProfitabilityResponse",
       "loss_concentration": "#/$defs/LossResponse",
       "monthly_trend": "#/$defs/MonthlyResponse",
       "period_comparison": "#/$defs/ComparisonResponse",
@@ -2048,6 +2524,9 @@
     },
     {
       "$ref": "#/$defs/DiscountResponse"
+    },
+    {
+      "$ref": "#/$defs/DiscountProfitabilityResponse"
     }
   ]
 }

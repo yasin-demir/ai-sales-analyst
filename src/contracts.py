@@ -1,22 +1,24 @@
-"""Version-one question contracts, shared by the file bridge and a future API.
+"""Dosya ve API akışlarının paylaştığı birinci sürüm soru ve yanıt şemaları.
 
-Strict Python/JSON scalar types, closed objects, explicit analysis variants and
-finite numbers. These models do not perform analysis or define HTTP behavior.
+Python ve JSON temel türlerini, izin verilen alanları, analiz türünü ve
+sayıların sonlu olmasını doğrular. Analiz hesabı ve HTTP işlemleri başka katmanlardadır.
 """
 from datetime import date
 import re
 from typing import Annotated, Literal, Union
 
 from pydantic import (AfterValidator, BaseModel, ConfigDict, Field, StrictBool,
-                      StrictInt, TypeAdapter, field_validator, model_validator)
+                      StrictInt, TypeAdapter, field_validator, model_serializer, model_validator)
 
 
 Analysis = Literal['summary', 'segment_performance', 'period_comparison',
-                   'monthly_trend', 'loss_concentration', 'discount_comparison']
+                   'monthly_trend', 'loss_concentration', 'discount_comparison',
+                   'discount_profitability']
 Dimension = Literal['category', 'region', 'product_id', 'product', 'order_id', 'currency']
 GroupDimension = Literal['category', 'region', 'product_id', 'product', 'order_id']
 SourceField = Literal['sales', 'profit', 'date', 'product', 'product_id', 'category',
-                      'region', 'order_id', 'quantity', 'discount', 'currency']
+                      'region', 'order_id', 'quantity', 'discount', 'currency',
+                      'product_cost', 'commission', 'shipping_cost', 'list_price', 'discount_amount']
 Metric = Literal['sales', 'records', 'sales_share_percent', 'profit', 'gross_loss',
                  'positive_profit', 'loss_records', 'margin_percent',
                  'loss_record_rate_percent', 'gross_loss_share_percent']
@@ -27,12 +29,14 @@ Count = Annotated[int, Field(strict=True, ge=0)]
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]
 
 
+# Zorunlu metin alanlarında boş veya yalnızca boşluk içeren değerleri reddet.
 def _nonblank(value):
     if not value.strip():
         raise ValueError('A nonblank string is required.')
     return value
 
 
+# Değerin ISO takvim tarihi olup olmadığını denetle.
 def _iso_date(value):
     if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
         raise ValueError('Date bounds must use YYYY-MM-DD.')
@@ -40,6 +44,7 @@ def _iso_date(value):
     return value
 
 
+# Ay etiketinin geçerli bir yıl ve ayı temsil ettiğini doğrula.
 def _month(value):
     if not re.fullmatch(r'\d{4}-\d{2}', value):
         raise ValueError('Month must use YYYY-MM.')
@@ -57,6 +62,7 @@ class ContractModel(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False,
                               validate_default=True)
 
+    # Yanıt ve istek sürümü türünü ve değerini kesin kurallarla denetle.
     @field_validator('schema_version', mode='before', check_fields=False)
     @classmethod
     def strict_version(cls, value):
@@ -69,6 +75,7 @@ class DateRange(ContractModel):
     start: ISODate | None = None
     end: ISODate | None = None
 
+    # Tarih sınırlarının veya dönemlerin doğru sırada olduğunu kontrol et.
     @model_validator(mode='after')
     def ordered(self):
         if self.start and self.end and self.start > self.end:
@@ -97,6 +104,7 @@ class ComparisonWindows(ContractModel):
     current_start: ISODate
     current_end: ISODate
 
+    # Tarih sınırlarının veya dönemlerin doğru sırada olduğunu kontrol et.
     @model_validator(mode='after')
     def ordered(self):
         if not self.baseline_start <= self.baseline_end < self.current_start <= self.current_end:
@@ -120,6 +128,7 @@ class SegmentRequest(BaseRequest):
     limit: PositiveInt = 10
     min_records: PositiveInt = 1
 
+    # Gruplama sütunlarının benzersiz olduğunu doğrula.
     @field_validator('by')
     @classmethod
     def unique_dimensions(cls, value):
@@ -132,6 +141,7 @@ class ComparisonRequest(BaseRequest):
     analysis: Literal['period_comparison']
     comparison: ComparisonWindows
 
+    # Dönem karşılaştırmasında tarih pencerelerinin çakışmadığını kontrol et.
     @model_validator(mode='after')
     def separate_windows(self):
         if self.filters and (self.filters.start or self.filters.end):
@@ -152,12 +162,19 @@ class DiscountRequest(BaseRequest):
     analysis: Literal['discount_comparison']
 
 
+class DiscountProfitabilityRequest(BaseRequest):
+    analysis: Literal['discount_profitability']
+
+
 QuestionRequest = Annotated[Union[SummaryRequest, SegmentRequest, ComparisonRequest,
-                                 MonthlyRequest, LossRequest, DiscountRequest],
+                                 MonthlyRequest, LossRequest, DiscountRequest,
+                                 DiscountProfitabilityRequest],
                             Field(discriminator='analysis')]
+# Ortak Pydantic doğrulayıcısı. Analiz türüne göre uygun istek şemasını seçer.
 REQUEST_ADAPTER = TypeAdapter(QuestionRequest)
 
 
+# Gelen isteği analiz türüne uygun Pydantic şemasıyla doğrula.
 def parse_question_request(value):
     return REQUEST_ADAPTER.validate_python(value)
 
@@ -172,6 +189,7 @@ class Scope(ContractModel):
     raw_input_records: Count | None = None
     explicitly_excluded_records: Count | None = None
 
+    # İlişkili sayaçların birbiriyle tutarlı olmasını zorunlu kıl.
     @model_validator(mode='after')
     def counts(self):
         if self.selected_records > self.input_records:
@@ -210,6 +228,7 @@ class SummaryMetrics(ContractModel):
     unique_order_ids: Count | None = None
     average_order_value: Number | None = None
 
+    # Birlikte üretilmesi gereken özet metriklerin tutarlılığını doğrula.
     @model_validator(mode='after')
     def available_metric_groups(self):
         groups = [
@@ -255,6 +274,7 @@ class Ranking(ContractModel):
     eligible_groups: Count
     returned_groups: Count
 
+    # İlişkili sayaçların birbiriyle tutarlı olmasını zorunlu kıl.
     @model_validator(mode='after')
     def counts(self):
         if not self.returned_groups <= self.eligible_groups <= self.total_groups or self.returned_groups > self.limit:
@@ -274,6 +294,7 @@ class PeriodInfo(DateRange):
     calendar_days: PositiveInt
     records: Count
 
+    # Gösterilen gün sayısının tarih aralığıyla uyumlu olduğunu doğrula.
     @model_validator(mode='after')
     def days(self):
         if self.calendar_days != (date.fromisoformat(self.end) - date.fromisoformat(self.start)).days + 1:
@@ -285,6 +306,7 @@ class Periods(ContractModel):
     baseline: PeriodInfo
     current: PeriodInfo
 
+    # Tarih sınırlarının veya dönemlerin doğru sırada olduğunu kontrol et.
     @model_validator(mode='after')
     def ordered(self):
         if self.baseline.end >= self.current.start:
@@ -297,6 +319,25 @@ class ComparisonMetrics(ContractModel):
     current: SummaryMetrics
 
 
+class SalesDecomposition(ContractModel):
+    baseline_orders: PositiveInt
+    current_orders: PositiveInt
+    baseline_average_order_value: Number
+    current_average_order_value: Number
+    order_count_effect: Number
+    average_order_value_effect: Number
+    total_sales_change: Number
+    method: Literal['symmetric']
+
+    # Satışa etki eden bileşenlerin toplam farkla uzlaştığını doğrula.
+    @model_validator(mode='after')
+    def effects_reconcile(self):
+        total = self.order_count_effect + self.average_order_value_effect
+        if abs(total - self.total_sales_change) > 1e-8:
+            raise ValueError('Sales-driver effects must reconcile to total sales change.')
+        return self
+
+
 class ComparisonRecord(ContractModel):
     metric: Literal['sales', 'profit', 'gross_loss', 'records', 'unique_order_ids',
                     'average_order_value', 'margin_percent']
@@ -307,6 +348,7 @@ class ComparisonRecord(ContractModel):
     margin_change_pp: Number | None
     relative_change_note: Text | None
 
+    # Göreli değişim ve yüzde puan ölçümlerinin doğru alanlarda olduğunu denetle.
     @model_validator(mode='after')
     def rate_units(self):
         if self.metric == 'margin_percent':
@@ -335,6 +377,7 @@ class LossRecord(ContractModel):
     share_percent: Number
     cumulative_share_percent: Number
 
+    # Ürün kayıtlarında kimlik veya ürün adı koşulunu denetle.
     @model_validator(mode='after')
     def product_key(self):
         if self.product_id is None and self.product is None:
@@ -351,6 +394,34 @@ class DiscountRecord(ContractModel):
     q3_discount_percent: Number
 
 
+class DiscountProfitabilityMetrics(SummaryMetrics):
+    pass
+
+
+class DiscountProfitabilityRecord(ContractModel):
+    discount_band: Literal['0%', '>0–10%', '>10–20%', '>20–30%', '>30–40%',
+                           '>40–50%', '>50–60%', '>60–70%', '>70–80%',
+                           '>80–90%', '>90–100%']
+    records: PositiveInt
+    sales: Number
+    profit: Number
+    margin_percent: Number | None
+    gross_loss: Number
+    loss_records: Count
+    loss_record_rate_percent: Number
+
+    # İndirim bandındaki metriklerin ortak ölçüm kurallarına uyduğunu doğrula.
+    @model_validator(mode='after')
+    def band_metrics(self):
+        if self.loss_records > self.records:
+            raise ValueError('Loss record count cannot exceed discount-band records.')
+        if self.margin_percent is not None and self.sales <= 0:
+            raise ValueError('Discount-band margin requires positive sales.')
+        if self.margin_percent is not None and abs(self.margin_percent - self.profit / self.sales * 100) > 1e-9:
+            raise ValueError('Discount-band margin must equal total profit / total sales.')
+        return self
+
+
 class BaseResult(ContractModel):
     schema_version: Literal[1]
     status: PartitionStatus
@@ -360,6 +431,7 @@ class BaseResult(ContractModel):
     warnings: list[Text]
     definitions: Definitions
 
+    # Sonuç alanlarının bildirilen durumla uyumlu olduğunu kontrol et.
     @model_validator(mode='after')
     def status_shape(self):
         if self.status == 'empty_ranking' and self.analysis != 'segment_performance':
@@ -392,6 +464,7 @@ class SegmentResult(BaseResult):
     records: list[SegmentRecord]
     ranking: Ranking | None = None
 
+    # Gruplama alanlarını ve dönen segment kayıtlarının yapısını karşılaştır.
     @model_validator(mode='after')
     def grouping(self):
         if self.status in ('ok', 'empty_ranking'):
@@ -413,7 +486,9 @@ class ComparisonResult(BaseResult):
     metrics: ComparisonMetrics | EmptyMetrics
     records: list[ComparisonRecord]
     periods: Periods | None = None
+    sales_decomposition: SalesDecomposition | None = None
 
+    # Dönem, ölçü ve değişim kayıtlarının aynı karşılaştırmayı tanımladığını doğrula.
     @model_validator(mode='after')
     def comparison_shape(self):
         if self.status in ('ok', 'insufficient_data') and self.periods is None:
@@ -422,6 +497,22 @@ class ComparisonResult(BaseResult):
             raise ValueError('Comparison metrics cannot be repeated.')
         if self.status == 'ok' and not self.records:
             raise ValueError('A successful comparison needs metric records.')
+        if self.sales_decomposition is not None:
+            if not isinstance(self.metrics, ComparisonMetrics):
+                raise ValueError('Sales decomposition requires period comparison metrics.')
+            baseline, current = self.metrics.baseline, self.metrics.current
+            values=(baseline.unique_order_ids,current.unique_order_ids,
+                    baseline.average_order_value,current.average_order_value)
+            if any(value is None for value in values):
+                raise ValueError('Sales decomposition requires complete order counts and average order values.')
+            if (self.sales_decomposition.baseline_orders != baseline.unique_order_ids or
+                    self.sales_decomposition.current_orders != current.unique_order_ids or
+                    abs(self.sales_decomposition.baseline_average_order_value - baseline.average_order_value) > 1e-8 or
+                    abs(self.sales_decomposition.current_average_order_value - current.average_order_value) > 1e-8):
+                raise ValueError('Sales decomposition inputs must match period metrics.')
+            sales_change=next((record.absolute_change for record in self.records if record.metric=='sales'),None)
+            if sales_change is None or abs(self.sales_decomposition.total_sales_change - sales_change) > 1e-8:
+                raise ValueError('Sales decomposition total must match the reported sales change.')
         return self
 
 
@@ -430,6 +521,7 @@ class MonthlyResult(BaseResult):
     metrics: SummaryMetrics | EmptyMetrics
     records: list[MonthlyRecord]
 
+    # Aylık sonuçların beklenen sırada ve benzersiz olduğunu doğrula.
     @model_validator(mode='after')
     def month_order(self):
         months = [record.month for record in self.records]
@@ -445,6 +537,7 @@ class LossResult(BaseResult):
     metrics: LossMetrics | EmptyMetrics
     records: list[LossRecord]
 
+    # Brüt zarar kayıtlarının sıralama kapsamıyla uyumlu olmasını sağla.
     @model_validator(mode='after')
     def record_count(self):
         if isinstance(self.metrics, LossMetrics) and self.metrics.top_groups_returned != len(self.records):
@@ -457,6 +550,7 @@ class DiscountResult(BaseResult):
     metrics: EmptyMetrics
     records: list[DiscountRecord]
 
+    # İndirim sonucu türlerinin tekrarlanmasını engelle.
     @model_validator(mode='after')
     def unique_outcomes(self):
         outcomes = [record.profit_status for record in self.records]
@@ -467,11 +561,36 @@ class DiscountResult(BaseResult):
         return self
 
 
+class DiscountProfitabilityResult(BaseResult):
+    analysis: Literal['discount_profitability']
+    metrics: DiscountProfitabilityMetrics | EmptyMetrics
+    records: list[DiscountProfitabilityRecord]
+
+    # İndirim bantlarının sırasını ve toplam ölçülerle uyumunu doğrula.
+    @model_validator(mode='after')
+    def band_order_and_totals(self):
+        bands = [record.discount_band for record in self.records]
+        expected_order = ['0%', '>0–10%', '>10–20%', '>20–30%', '>30–40%',
+                          '>40–50%', '>50–60%', '>60–70%', '>70–80%',
+                          '>80–90%', '>90–100%']
+        if bands != sorted(set(bands), key=expected_order.index):
+            raise ValueError('Discount bands must be unique and in ascending order.')
+        if isinstance(self.metrics, DiscountProfitabilityMetrics):
+            if self.metrics.records != sum(record.records for record in self.records):
+                raise ValueError('Discount band record counts must match the selected-scope total.')
+            if self.metrics.records != self.scope.selected_records:
+                raise ValueError('Discount profitability record count must match the selected scope.')
+        if self.status == 'ok' and not self.records:
+            raise ValueError('A successful discount-profitability analysis needs records.')
+        return self
+
+
 class BaseResponse(ContractModel):
     schema_version: Literal[1]
     question: Text
     status: Status
 
+    # Tek tek analiz sonuçlarını kullanarak genel durumun tutarlılığını denetle.
     @model_validator(mode='after')
     def overall_status(self):
         statuses = {result.status for result in self.results}
@@ -515,12 +634,20 @@ class DiscountResponse(BaseResponse):
     results: Annotated[list[DiscountResult], Field(min_length=1)]
 
 
+class DiscountProfitabilityResponse(BaseResponse):
+    analysis: Literal['discount_profitability']
+    results: Annotated[list[DiscountProfitabilityResult], Field(min_length=1)]
+
+
 QuestionResponse = Annotated[Union[SummaryResponse, SegmentResponse, ComparisonResponse,
-                                  MonthlyResponse, LossResponse, DiscountResponse],
+                                  MonthlyResponse, LossResponse, DiscountResponse,
+                                  DiscountProfitabilityResponse],
                              Field(discriminator='analysis')]
+# Analiz türüne göre doğru yanıt şemasını seçen ortak Pydantic doğrulayıcısı.
 RESPONSE_ADAPTER = TypeAdapter(QuestionResponse)
 
 
+# Hesaplanan cevabı analiz türüne uygun çıktı şemasıyla doğrula.
 def parse_question_response(value):
     return RESPONSE_ADAPTER.validate_python(value)
 
@@ -528,6 +655,21 @@ def parse_question_response(value):
 class Source(ContractModel):
     file: Text
     sha256: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
+
+
+class ContributionSettings(ContractModel):
+    product_cost: Literal['unit', 'line']
+    commission: Literal['line', 'order_repeated', 'order_single']
+    shipping_cost: Literal['line', 'order_repeated', 'order_single']
+    compare_reported_profit: StrictBool | None = None
+
+    # Kullanılmayan karşılaştırma seçeneğini kaydedilen ayarlardan çıkar.
+    @model_serializer(mode='wrap')
+    def omit_unused_comparison(self, handler):
+        value = handler(self)
+        if self.compare_reported_profit is None:
+            value.pop('compare_reported_profit', None)
+        return value
 
 
 class ImportSettings(ContractModel):
@@ -543,7 +685,17 @@ class ImportSettings(ContractModel):
     allow_returns: StrictBool
     invalid_rows: Literal['stop', 'exclude']
     sheet: StrictInt | Text
+    contribution: ContributionSettings | None = None
 
+    # Kullanılmayan katkı ayarını kaydedilen veriye ekleme.
+    @model_serializer(mode='wrap')
+    def omit_unused_contribution(self, handler):
+        value = handler(self)
+        if self.contribution is None:
+            value.pop('contribution', None)
+        return value
+
+    # Onaylı sütun eşlemesinin alanlarını ve seçilen kaynak başlıklarını denetle.
     @model_validator(mode='after')
     def reviewed_mapping(self):
         if not self.mapping_reviewed or 'sales' not in self.mapping:
@@ -576,6 +728,7 @@ class Capabilities(ContractModel):
     profitability: Capability
     product_losses: Capability
     discount_comparison: Capability
+    discount_profitability: Capability
 
 
 class DataQuality(ContractModel):
@@ -588,6 +741,7 @@ class DataQuality(ContractModel):
     duplicate_records_retained: Count
     blocked_fields: list[SourceField]
 
+    # İlişkili sayaçların birbiriyle tutarlı olmasını zorunlu kıl.
     @model_validator(mode='after')
     def counts(self):
         excluded = self.excluded_records
@@ -608,6 +762,7 @@ class FileQuestionResponse(ContractModel):
                     'insufficient_data', 'needs_attention']
     answer: QuestionResponse | None
 
+    # Veri hazırlığının durumu ile analiz yanıtının varlığını karşılaştır.
     @model_validator(mode='after')
     def readiness(self):
         if self.quality.status == 'needs_attention':
@@ -619,4 +774,4 @@ class FileQuestionResponse(ContractModel):
 
 
 class ContractViolation(RuntimeError):
-    """An internally generated response failed its contract, not a bad request."""
+    """Projenin ürettiği yanıtın kendi veri şemasına uymadığını bildirir."""

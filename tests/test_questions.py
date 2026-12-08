@@ -8,7 +8,8 @@ import unittest
 import pandas as pd
 from pandas.testing import assert_frame_equal
 from src.questions import (AnalysisFilters,apply_filters,summarize_sales,rank_segments,compare_periods,
-    compare_previous_period,previous_period_bounds,monthly_trend,rank_product_losses,compare_discounts,run_question)
+    compare_previous_period,previous_period_bounds,monthly_trend,rank_product_losses,compare_discounts,
+    discount_profitability,run_question)
 from src.importing import ImportConfig
 from src.question_io import answer_file_question
 from src.general_reports import build_analysis,write_report,render_html
@@ -114,6 +115,27 @@ class SummaryAndRankingTests(unittest.TestCase):
                     self.assertIn(key,entry)
 
 class ComparisonTests(unittest.TestCase):
+    def test_sales_change_decomposition_reconciles_orders_and_average_order_value(self):
+        dates=['2026-01-15']*10+['2026-02-15']*8
+        frame=pd.DataFrame({'date':pd.to_datetime(dates),'sales':[100.]*10+[150.]*8,
+            'profit':[10.]*10+[15.]*8,'order_id':[f'A{i}' for i in range(10)]+[f'B{i}' for i in range(8)]})
+        result=compare_periods(frame,{'baseline_start':'2026-01-01','baseline_end':'2026-01-31',
+            'current_start':'2026-02-01','current_end':'2026-02-28'})['results'][0]
+        drivers=result['sales_decomposition']
+        self.assertEqual(drivers['baseline_orders'],10);self.assertEqual(drivers['current_orders'],8)
+        self.assertEqual(drivers['baseline_average_order_value'],100.)
+        self.assertEqual(drivers['current_average_order_value'],150.)
+        self.assertEqual(drivers['order_count_effect'],-250.)
+        self.assertEqual(drivers['average_order_value_effect'],450.)
+        self.assertEqual(drivers['total_sales_change'],200.)
+        self.assertEqual(drivers['order_count_effect']+drivers['average_order_value_effect'],drivers['total_sales_change'])
+
+    def test_sales_change_decomposition_requires_complete_order_ids(self):
+        frame=fixture().drop(columns='order_id')
+        result=compare_periods(frame,WINDOWS)['results'][0]
+        self.assertNotIn('sales_decomposition',result)
+        self.assertTrue(any('complete order IDs' in warning for warning in result['warnings']))
+
     def test_absolute_growth_and_margin_pp_hand_calculated(self):
         result=compare_periods(fixture(),WINDOWS,unit='USD')['results'][0]
         rows={r['metric']:r for r in result['records']}
@@ -168,6 +190,27 @@ class OtherQuestionTests(unittest.TestCase):
         loss=next(r for r in result['records'] if r['profit_status']=='Loss')
         self.assertAlmostEqual(loss['mean_discount_percent'],(40+50+50)/3)
         self.assertEqual(rank_product_losses(fixture().drop(columns=['product','product_id']))['status'],'unavailable')
+    def test_discount_profitability_uses_weighted_margin_and_fixed_band_edges(self):
+        frame=pd.DataFrame({'sales':[100.,900.,100.,100.,100.],
+            'profit':[30.,90.,-10.,20.,80.],'discount':[0.,0.,.1,.1001,1.]})
+        original=frame.copy(deep=True)
+        result=discount_profitability(frame)['results'][0]
+        rows={row['discount_band']:row for row in result['records']}
+        self.assertEqual(list(rows),['0%','>0–10%','>10–20%','>90–100%'])
+        self.assertEqual(rows['0%']['records'],2)
+        self.assertEqual(rows['0%']['sales'],1000.)
+        self.assertEqual(rows['0%']['profit'],120.)
+        self.assertAlmostEqual(rows['0%']['margin_percent'],12.)
+        self.assertEqual(rows['>0–10%']['loss_records'],1)
+        self.assertEqual(rows['>0–10%']['margin_percent'],-10.)
+        self.assertEqual(rows['>90–100%']['margin_percent'],80.)
+        self.assertEqual(result['metrics']['records'],len(frame))
+        assert_frame_equal(frame,original)
+    def test_discount_profitability_requires_mapped_fields_and_fraction_values(self):
+        frame=fixture()
+        self.assertEqual(discount_profitability(frame.drop(columns='profit'))['status'],'unavailable')
+        frame.loc[0,'discount']=1.01
+        self.assertEqual(discount_profitability(frame)['status'],'unavailable')
     def test_unsupported_intent_and_unused_parameters_rejected(self):
         for call in [lambda:run_question(fixture(),'predict'),lambda:summarize_sales(fixture(),by='region'),
                      lambda:rank_segments(fixture(),'currency'),lambda:rank_segments(fixture(),'region',limit=0),
@@ -175,7 +218,7 @@ class OtherQuestionTests(unittest.TestCase):
             with self.assertRaises(ValueError):call()
     def test_question_functions_do_not_mutate_input(self):
         frame=fixture();original=frame.copy(deep=True)
-        for call in [summarize_sales,monthly_trend,rank_product_losses,compare_discounts]:call(frame,filters=YEAR)
+        for call in [summarize_sales,monthly_trend,rank_product_losses,compare_discounts,discount_profitability]:call(frame,filters=YEAR)
         rank_segments(frame,'region');compare_periods(frame,WINDOWS);assert_frame_equal(frame,original)
 
 class IntegrationTests(unittest.TestCase):
@@ -196,6 +239,7 @@ class IntegrationTests(unittest.TestCase):
         result=build_analysis(self.path,self.config,comparison=WINDOWS)
         self.assertIn('period_comparison',result['partitions'][0]['tables'])
         self.assertIn('margin_change_pp',render_html(result))
+        self.assertIn('Sales change drivers',render_html(result))
     def test_invalid_comparison_is_rejected_even_if_selection_is_empty(self):
         with self.assertRaises(ValueError):build_analysis(self.path,self.config,filters={'segments':{'region':'Absent'}},comparison={})
 

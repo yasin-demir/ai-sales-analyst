@@ -10,7 +10,7 @@ Bu paket hizmet yol haritasının 1 ve 2. maddelerini uygular: çekirdek tür ha
 
 `src/questions.py` içindeki açık Python girişleri yanlış türleri kontrollü `ValueError` ile reddeder. `analysis=[]`, `sort_by=[]`, iç içe gruplama listeleri ve geçersiz doğrudan `segment_table` girdileri için regresyon testleri vardır. Geçerli Python çağrılarındaki tuple gruplama desteği korunur.
 
-`src/contracts.py` altı ayrı istek modeli tanımlar:
+`src/contracts.py` yedi ayrı istek modeli tanımlar:
 
 | analysis | Model | Analize özel alanlar |
 |---|---|---|
@@ -20,6 +20,7 @@ Bu paket hizmet yol haritasının 1 ve 2. maddelerini uygular: çekirdek tür ha
 | monthly_trend | MonthlyRequest | Yok |
 | loss_concentration | LossRequest | limit |
 | discount_comparison | DiscountRequest | Yok |
+| discount_profitability | DiscountProfitabilityRequest | Yok |
 
 Her istekte isteğe bağlı tarih/segment filtreleri vardır. Karşılaştırma isteği yalnızca segment filtrelerini kabul eder; tarih sınırları comparison alanından gelir. `analysis` ayırt edici alanıyla `QuestionRequest` birliği doğru modeli seçer.
 
@@ -44,7 +45,7 @@ parameters = request.model_dump(exclude_none=True)
 
 ## Yanıt doğrulaması
 
-Altı analiz için ayrı yanıt ve para birimi sonucu modelleri vardır: `SummaryResponse`, `SegmentResponse`, `ComparisonResponse`, `MonthlyResponse`, `LossResponse`, `DiscountResponse`. Metrikler ve kayıtlar da analize özel modellerdir; serbest `dict[str, Any]` kullanılmaz. Dosya kaynağı, onaylanmış eşleştirme, kalite raporu ve analitik cevabı `FileQuestionResponse` birleştirir.
+Yedi analiz için ayrı yanıt ve para birimi sonucu modelleri vardır: `SummaryResponse`, `SegmentResponse`, `ComparisonResponse`, `MonthlyResponse`, `LossResponse`, `DiscountResponse` ve `DiscountProfitabilityResponse`. Metrikler ve kayıtlar da analize özel modellerdir; serbest `dict[str, Any]` kullanılmaz. Dosya kaynağı, onaylanmış eşleştirme, kalite raporu ve analitik cevabı `FileQuestionResponse` birleştirir.
 
 Doğrulama; alan türleri ve bilinmeyen alanlara ek olarak durum/sonuç tutarlılığını, dönem meta verisini, sıralama boyutlarını/sayılarını, metrik birimlerini, farklı para birimi etiketlerini ve kaynak parmak izini kontrol eder. NaN/Infinity ve sayı yerine boolean/string reddedilir. Marj değişimi yüzde puan cinsindedir; önceki değer pozitif değilse göreli değişim tanımsız kalır.
 

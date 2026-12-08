@@ -1,5 +1,6 @@
 """First API acceptance: inspect, approve, prepare, reuse, semantic results, delete."""
 from pathlib import Path
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -96,6 +97,18 @@ class FirstAPIFlowTests(unittest.TestCase):
         self.assertEqual(self.client.get(path, headers=self.headers).status_code, 404)
         self.assertEqual(self.client.post(path + '/questions', headers=self.headers,
                          json={'preparation_id': prepared, 'request': {'analysis': 'summary'}}).status_code, 404)
+
+    def test_period_comparison_api_returns_sales_driver_decomposition(self):
+        examples=Path(__file__).resolve().parents[1]/'examples'
+        path=self.upload((examples/'order_change_sales.csv').read_bytes())
+        mapping=json.loads((examples/'order_change_mapping.json').read_text(encoding='utf-8'))
+        self.approve(path,mapping)
+        preparation=self.prepare(path)
+        request=json.loads((examples/'question_sales_change_drivers.json').read_text(encoding='utf-8'))
+        result=self.query(path,preparation,request)
+        drivers=result['answer']['results'][0]['sales_decomposition']
+        self.assertEqual((drivers['order_count_effect'],drivers['average_order_value_effect'],drivers['total_sales_change']),
+                         (-250.,450.,200.))
 
     def test_empty_and_insufficient_data_are_http_200_and_match_existing_analysis(self):
         path = self.upload()

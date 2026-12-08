@@ -1,0 +1,211 @@
+"""Onaylı dosya kuralıyla bir dönem içindeki iade veya iptal hareketlerini özetler."""
+import json
+from pathlib import Path
+
+from .answer_details import offer_details
+from .importing import normalized, prepare, read_input
+from .questions import AnalysisFilters, apply_filters
+from .sales_assistant import _aligned_table, _amount, _number
+
+
+def load_return_rule(path):
+    """Aynı rapor biçimindeki dosyalar için kaydedilen iade kuralını oku."""
+    return _validate_rule(json.loads(Path(path).read_text(encoding='utf-8-sig')))
+
+
+def _validate_rule(rule):
+    """Yönteme göre gerekli ayarları doğrula."""
+    if isinstance(rule, dict):
+        method = rule.get('method')
+        fields = set(rule) - {'event'}
+        if rule.get('event', 'return') in ('return', 'cancellation'):
+            if method in ('negative_sales', 'negative_quantity', 'all_rows') and fields == {'method'}:
+                return rule
+            if method == 'status' and fields == {'method', 'column', 'values'}:
+                column, values = rule['column'], rule['values']
+                if (isinstance(column, str) and column.strip() and isinstance(values, list) and values
+                        and all(isinstance(value, str) and value.strip() for value in values)):
+                    return rule
+    raise ValueError('İşlem kuralında geçerli bir yöntem, işlem türü ve gerekiyorsa durum sütunu ile değerleri belirtilmeli.')
+
+
+def _returned_rows(raw, frame, quality, rule):
+    """Dosyada tanımlanan işareti doğrulanmış satış satırlarıyla eşleştir."""
+    method = rule['method']
+    if method == 'negative_sales':
+        return frame.loc[frame['sales'].lt(0)]
+    if method == 'negative_quantity':
+        if 'quantity' not in frame:
+            raise ValueError('Eksi adedi işlem işareti olarak kullanmak için adet sütunu eşlenmeli.')
+        return frame.loc[frame['quantity'].lt(0)]
+    if method == 'all_rows':
+        return frame
+    column = rule['column']
+    if column not in raw:
+        raise ValueError(f'İşlem kuralında belirtilen sütun dosyada yok: {column}')
+    values = {normalized(value) for value in rule['values']}
+    status = raw.reset_index(drop=True)[column]
+    flags = status.notna() & status.map(normalized).isin(values)
+    # İçe aktarma dışlanan satırları kaldırıp dizini sıfırlar. İşaretler aynı sırayı izlemeli.
+    excluded = quality['excluded_records']
+    if excluded:
+        flags = flags.drop([row_number - 1 for row_number in excluded]).reset_index(drop=True)
+    return frame.loc[flags]
+
+
+def _source_evidence(selected, raw, config, excluded, product_key, rule, label):
+    """Özeti oluşturan ilk beş kaydın dosyadaki sırasını ve işaretli tutarını göster."""
+    if excluded:
+        # Hazırlama sonrası sırası değişen kayıtları dosyadaki özgün konuma bağla.
+        source_positions = [number for number in range(1, len(raw) + 1) if number not in excluded]
+    status_column = rule.get('column')
+    headings = ['Dosya kaydı', 'Tarih', 'Ürün', 'Dosyadaki tutar']
+    if 'quantity' in selected:
+        headings.append('Dosyadaki adet')
+    if status_column:
+        headings.append(status_column)
+    table = [headings]
+    records = []
+    for index, row in selected.head(5).iterrows():
+        position = source_positions[index] if excluded else index + 1
+        currency = row.get('currency', config.currency) or 'kaynak birimi'
+        unit = 'TL' if currency == 'TRY' else currency
+        record = {'record': int(position), 'date': row['date'].date().isoformat(),
+                  'product': str(row[product_key]), 'sales': float(row['sales']), 'currency': currency}
+        display = [str(position), record['date'], record['product'], _amount(record['sales'], unit)]
+        if 'quantity' in selected:
+            record['quantity'] = int(row['quantity'])
+            display.append(str(record['quantity']))
+        if status_column:
+            record['marker'] = str(raw.iloc[position - 1][status_column])
+            display.append(record['marker'])
+        table.append(display)
+        records.append(record)
+
+    if label == 'iptal':
+        title = 'İptal kaydının dayanağı' if len(selected) == 1 else 'İptal kayıtlarının dayanağı'
+    else:
+        title = 'İadenin dayandığı dosya kaydı' if len(selected) == 1 else 'İadeye dayanak olan dosya kayıtları'
+    lines = [title,
+             *_aligned_table(table)]
+    lines.append('Dosya kaydı numarasında başlık satırı sayılmaz.')
+    if len(selected) > len(records):
+        lines.append(f'Toplam {len(selected)} {label} kaydının ilk {len(records)} tanesi gösteriliyor.')
+    return records, '\n'.join(lines)
+
+
+def product_returns_answer(path, config, period, rule, *, event='return'):
+    """İade veya iptal satırlarını ürün ve para birimine göre topla."""
+    result = {'status': 'unavailable', 'period': period, 'products': []}
+    label = 'iptal' if event == 'cancellation' else 'iade'
+    heading = 'İ' + label[1:]
+    if rule is None:
+        return {**result, 'text': (
+            f'Bu dosyada {label} kayıtlarını tanımak için bir dosya kuralı gerekli. '
+            'Bu rapor biçimi için kaydettiğin kuralı --returns-rule ile verebilirsin.'
+        )}
+
+    rule = _validate_rule(rule)
+    source_event = rule.get('event', 'return')
+    if source_event != event:
+        explanation = {
+            'return': 'Bu dosyanın kuralı iptal kayıtlarını tanımlıyor. Hangi ürünlerin iade edildiğini söyleyebilmem için iade bilgisi gerekli. İptal edilen ürünleri listeleyebilirim.',
+            'cancellation': 'Bu dosyanın kuralı iade kayıtlarını tanımlıyor. Hangi ürünlerin iptal edildiğini söyleyebilmem için iptal bilgisi gerekli. İade edilen ürünleri listeleyebilirim.',
+        }
+        return {**result, 'event': source_event, 'text': explanation[event]}
+    if event == 'cancellation':
+        result['event'] = event
+    raw = read_input(path, config)
+    quality = prepare(raw, config)
+    if quality['status'] != 'ready':
+        return {**result, 'text': f'Dosyada okunamayan satırlar var. Bunlar düzeltilince {label} özetini çıkarabilirim.'}
+    frame = quality['frame'].drop(columns=quality['blocked_fields'], errors='ignore')
+    product_key = 'product_id' if 'product_id' in frame else 'product'
+    if 'date' not in frame or product_key not in frame:
+        return {**result, 'text': f'{heading} kayıtlarını ürün bazında göstermek için tarih ve ürün adı veya barkod gerekli.'}
+    try:
+        returned = _returned_rows(raw, frame, quality, rule)
+    except ValueError as exc:
+        return {**result, 'text': str(exc)}
+
+    window = AnalysisFilters(**period)
+    bounds = f"{period['start']} – {period['end']}"
+    marker = {
+        'negative_sales': f'Eksi satış tutarı olan satırlar {label} sayıldı.',
+        'negative_quantity': f'Eksi adet yazan satırlar {label} sayıldı.',
+        'all_rows': f'Dosyanın tamamı {label} kayıtları olarak işlendi.',
+        'status': f"{rule.get('column')} sütunundaki {', '.join(rule.get('values', []))} değerleri {label} sayıldı.",
+    }
+    notes = [marker[rule['method']]]
+    if quality['excluded_records']:
+        notes.append(f"Veri kontrolünden geçemeyen {len(quality['excluded_records'])} dosya satırı hesaba katılmadı.")
+    if apply_filters(frame, window).empty:
+        text = '\n'.join([f'{bounds} arasında dosyada işlem satırı bulunmuyor.', *notes])
+        return {**result, 'status': 'insufficient_data', 'text': text}
+    selected = apply_filters(returned, window)
+    if selected.empty:
+        text = '\n'.join([f'{bounds} arasında dosyada {label} olarak işaretlenmiş satır bulunmuyor.', *notes])
+        return {**result, 'status': 'ok', 'text': text}
+
+    by_currency = (selected.groupby('currency', sort=True) if 'currency' in selected
+                   else [(config.currency or 'kaynak birimi', selected)])
+    knows_quantity = 'quantity' in selected
+    products, sections = [], []
+    days = [('Tarih', 'Birim', f'{heading} kaydı', f'{heading} tutarı')]
+    for currency, part in by_currency:
+        unit = 'TL' if currency == 'TRY' else currency
+        amounts = part.assign(return_amount=part.sales.abs())
+        if knows_quantity:
+            amounts = amounts.assign(return_quantity=part.quantity.abs())
+        groups = []
+        for key, rows in amounts.groupby(product_key, sort=False):
+            name = str(key)
+            if product_key == 'product_id' and 'product' in rows and rows['product'].nunique() == 1:
+                name = f"{rows['product'].iloc[0]} ({name})"
+            groups.append({
+                'product': str(key), 'label': name, 'currency': currency,
+                'return_rows': len(rows), 'amount': float(rows['return_amount'].sum()),
+                'quantity': int(rows['return_quantity'].sum()) if knows_quantity else None,
+            })
+        groups.sort(key=lambda row: (-(row['quantity'] if knows_quantity else row['return_rows']),
+                                     -row['amount'], row['product']))
+        products.extend(groups)
+        subject = f"{groups[0]['label']} ürünü için" if len(groups) == 1 else 'Bu dönemde'
+        if knows_quantity:
+            quantity = sum(row['quantity'] for row in groups)
+            if event == 'cancellation':
+                summary = f"{subject} iptal kayıtlarında {_number(quantity).removesuffix(',00')} adet görünüyor."
+            else:
+                summary = f'{subject} {quantity} adet iade görünüyor.'
+        else:
+            summary = f"{subject} {len(part)} {label} satırı var. Dosyada {label} adedi bilgisi yok."
+        summary += f" Toplam {label} tutarı {_amount(float(amounts['return_amount'].sum()), unit)}."
+
+        count_label = f'{heading} adedi' if knows_quantity else f'{heading} satırı'
+        key = 'quantity' if knows_quantity else 'return_rows'
+        leaders = [item for item in groups if item[key] == groups[0][key]]
+        if len(groups) > 1:
+            measure = 'adet' if knows_quantity else 'kayıt'
+            if len(leaders) == 1:
+                summary += f" En yüksek {label} sayısı {groups[0]['label']} ürününde ({groups[0][key]} {measure})."
+            else:
+                summary += f' En yüksek {label} sayısında {len(leaders)} ürün eşit ({groups[0][key]} {measure}).'
+        table = [('Ürün', count_label, f'{heading} tutarı')]
+        table.extend((row['label'], str(row['quantity'] if knows_quantity else row['return_rows']),
+                      _amount(row['amount'], unit)) for row in groups)
+        sections.append('\n'.join([summary, '', *_aligned_table(table)]))
+        for day, rows in amounts.groupby(amounts.date.dt.strftime('%Y-%m-%d')):
+            days.append((str(day), unit, str(len(rows)), _amount(rows.return_amount.sum(), unit)))
+
+    source_rows, evidence = _source_evidence(
+        selected, raw, config, set(quality['excluded_records']), product_key, rule, label
+    )
+    text = '\n\n'.join([bounds, *sections, evidence, *notes])
+    answer = {**result, 'status': 'ok', 'method': rule['method'], 'products': products,
+              'source_rows': source_rows, 'text': text}
+    if selected.date.dt.normalize().nunique() > 1:
+        return offer_details(answer, f'{heading} kayıtlarının günlere dağılımını göstereyim mi?',
+                             '\n'.join([f'{bounds} arasında gün gün {label} kayıtları.', notes[0],
+                                        *_aligned_table([days[0], *sorted(days[1:])])]),
+                             f'{heading} kayıtlarını gün gün göster', 'Gün gün göster', kind='event_days')
+    return answer

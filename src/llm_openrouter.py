@@ -1,0 +1,76 @@
+"""OpenRouter bağlantısı: bulut modeline yalnızca soru metni ve araç tanımları gider, satış verisi gitmez.
+
+OpenRouter OpenAI formatında /chat/completions uç noktası sunar. Cevap çevrilmeden döner; doğrulamayı
+sales_tools.parse_tool_calls yapar. OpenAI formatı standart olduğu için başka bir sağlayıcıya geçmek
+(Ollama'nın /v1 uç noktası dahil) yalnızca API_URL ve anahtar değişikliğidir.
+"""
+import json
+import os
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+API_URL = 'https://openrouter.ai/api/v1/chat/completions'
+# Türkçe değerlendirmeden önceki aday: τ²-Bench'te iyi, 1000 soru ≈ $0.23.
+DEFAULT_OPENROUTER_MODEL = 'z-ai/glm-5.3-flash'
+ENV_FILE = Path(__file__).resolve().parent.parent / '.env'
+
+
+def load_env_file(path=ENV_FILE):
+    """.env içindeki ANAHTAR=değer satırlarını ortama yükle. Ortamda zaten olan değeri ezme."""
+    path = Path(path)
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding='utf-8-sig').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        name, value = (part.strip() for part in line.split('=', 1))
+        value = value.strip('"').strip("'").strip()
+        if name and value and not os.environ.get(name):
+            os.environ[name] = value
+
+
+def openrouter_model(model=None):
+    model = model if model is not None else os.environ.get('OPENROUTER_MODEL', DEFAULT_OPENROUTER_MODEL)
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError('Use a nonempty OpenRouter model name, e.g. z-ai/glm-5.3-flash.')
+    return model.strip()
+
+
+def build_payload(system_prompt, question, tools, model=None):
+    return {
+        'model': openrouter_model(model),
+        'messages': [{'role': 'system', 'content': system_prompt},
+                     {'role': 'user', 'content': question.strip()}],
+        'tools': tools, 'tool_choice': 'auto',
+        'temperature': 0, 'max_tokens': 512,
+        # data_collection: soruyu eğitimde kullanan sağlayıcılara gönderme.
+        # sort: aynı modeli çalıştıran sağlayıcılardan önce en ucuzunu dene; o yoksa bir sonraki en ucuza geç.
+        # Düz 'price' yazımı 8 Aralık 2026 denemesinde istekleri yine 9 sağlayıcıya dağıttı; nesne biçimi
+        # 3/3 en ucuza (Relace) gitti. Yedeğe geçiş (allow_fallbacks) varsayılan olarak açık kalır.
+        'provider': {'data_collection': 'deny', 'sort': {'by': 'price', 'partition': 'none'}},
+    }
+
+
+def send(payload, *, api_key=None, timeout=60):
+    """Yükü OpenRouter'a gönder ve OpenAI formatındaki cevabı olduğu gibi döndür. Hata gövdesi ekrana yazılmaz."""
+    load_env_file()
+    api_key = (api_key or os.environ.get('OPENROUTER_API_KEY', '')).strip()
+    if not api_key:
+        raise ValueError('Set OPENROUTER_API_KEY in .env or the environment; do not put keys in the question.')
+    request = Request(API_URL, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                      headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
+                      method='POST')
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            body = json.loads(response.read().decode('utf-8'))
+    except HTTPError as exc:
+        status = exc.code
+        exc.close()
+        hints = {401: 'API key is invalid', 402: 'account has no credits', 404: 'model or provider not found',
+                 429: 'rate limited, try again shortly'}
+        raise RuntimeError(f'OpenRouter request failed (HTTP {status}): {hints.get(status, "see openrouter.ai/activity")}.') from None
+    except (URLError, TimeoutError, OSError, ValueError):
+        raise RuntimeError('Cannot reach OpenRouter or the response is invalid; no tool was executed.') from None
+    return body

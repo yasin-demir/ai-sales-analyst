@@ -167,7 +167,9 @@ class ReportTests(unittest.TestCase):
         part=result['partitions'][0];self.assertEqual(part['metrics']['sales'],30)
         self.assertNotIn('profit',part['metrics']);self.assertNotIn('unique_order_ids',part['metrics'])
         self.assertNotIn('product_losses',part['tables']);self.assertIn('unspecified',part['unit'])
-        self.assertNotIn('$',render_html(result))
+        html=render_html(result)
+        self.assertNotIn('$',html)
+        self.assertIn('ürün adı veya ürün kodu sütunu gerekiyor',html)
 
     def test_sparse_three_column_file_gets_only_supported_reports(self):
         result=self.report({'T':['2026-01-01','2026-03-01'],'P':['A','B'],'S':[10,20]},
@@ -179,10 +181,11 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(len(part['charts']),2)
 
     def test_profit_reconciliation_and_composite_product_keys(self):
-        result=self.report({'S':[100,100,100],'P':[-20,30,-10],'ID':['1','1','1'],'Name':['A','A','B']},
-            config(mapping={'sales':'S','profit':'P','product_id':'ID','product':'Name'},currency='USD'))
+        result=self.report({'S':[100,100,100],'P':[-20,30,-10],'ID':['1','1','1'],'Name':['A','A','B'],'Qty':[1,2,4]},
+            config(mapping={'sales':'S','profit':'P','product_id':'ID','product':'Name','quantity':'Qty'},currency='USD'))
         part=result['partitions'][0];k=part['metrics']
         self.assertEqual(k['positive_profit']-k['gross_loss'],k['profit'])
+        self.assertEqual({row['product']:row['quantity'] for row in part['tables']['product_sales']},{'A':3,'B':4})
         self.assertEqual(len(part['tables']['product_losses']),2)
         self.assertAlmostEqual(part['tables']['product_losses'][-1]['cumulative_share_percent'],100)
 
@@ -197,6 +200,17 @@ class ReportTests(unittest.TestCase):
             config(mapping={'sales':'S','profit':'P','discount':'D'},discount_unit='percent'))
         part=result['partitions'][0];self.assertEqual(len(part['tables']['discount_comparison']),3)
         self.assertTrue(any(c['title']=='Discount distribution' for c in part['charts']))
+
+    def test_discount_profitability_is_in_report_table_and_chart(self):
+        result=self.report({'S':[100,900,100,100],'P':[30,90,-10,80],
+                            'D':['0%','0%','10%','100%']},
+            config(mapping={'sales':'S','profit':'P','discount':'D'},discount_unit='percent'))
+        part=result['partitions'][0]
+        rows={row['discount_band']:row for row in part['tables']['discount_profitability']}
+        self.assertEqual(rows['0%']['margin_percent'],12.)
+        self.assertEqual(rows['>0–10%']['margin_percent'],-10.)
+        self.assertEqual(rows['>90–100%']['margin_percent'],80.)
+        self.assertTrue(any(chart['title']=='Profitability by discount band' for chart in part['charts']))
 
     def test_multiple_currencies_never_have_a_combined_monetary_total(self):
         result=self.report({'S':[10,20,30],'C':['USD','TRY','USD']},config(mapping={'sales':'S','currency':'C'}))

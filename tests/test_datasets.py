@@ -33,7 +33,8 @@ WINDOWS = {'baseline_start': '2026-01-01', 'baseline_end': '2026-01-31',
            'current_start': '2026-02-01', 'current_end': '2026-02-28'}
 REQUESTS = [{'analysis': 'summary'}, {'analysis': 'segment_performance', 'by': 'region'},
             {'analysis': 'period_comparison', 'comparison': WINDOWS}, {'analysis': 'monthly_trend'},
-            {'analysis': 'loss_concentration', 'limit': 1}, {'analysis': 'discount_comparison'}]
+            {'analysis': 'loss_concentration', 'limit': 1}, {'analysis': 'discount_comparison'},
+            {'analysis': 'discount_profitability'}]
 
 
 def config(**changes):

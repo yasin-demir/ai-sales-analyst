@@ -28,6 +28,7 @@ REQUESTS = [
     {'analysis': 'monthly_trend'},
     {'analysis': 'loss_concentration', 'limit': 2},
     {'analysis': 'discount_comparison'},
+    {'analysis': 'discount_profitability'},
 ]
 
 
@@ -42,7 +43,7 @@ def fixture():
 
 
 class RequestContractTests(unittest.TestCase):
-    def test_all_six_request_variants_python_and_json(self):
+    def test_all_seven_request_variants_python_and_json(self):
         for request in REQUESTS:
             with self.subTest(analysis=request['analysis']):
                 model = parse_question_request(request)
@@ -113,11 +114,11 @@ class RequestContractTests(unittest.TestCase):
         self.assertEqual(request, original)
         self.assertEqual(model.by, ['region', 'category'])
 
-    def test_schema_has_six_discriminated_closed_variants(self):
+    def test_schema_has_seven_discriminated_closed_variants(self):
         for adapter in (REQUEST_ADAPTER, RESPONSE_ADAPTER):
             schema = adapter.json_schema()
             self.assertEqual(schema['discriminator']['propertyName'], 'analysis')
-            self.assertEqual(len(schema['oneOf']), 6)
+            self.assertEqual(len(schema['oneOf']), 7)
             for variant in schema['oneOf']:
                 definition = schema['$defs'][variant['$ref'].split('/')[-1]]
                 self.assertFalse(definition['additionalProperties'])
@@ -141,19 +142,19 @@ class ResponseContractTests(unittest.TestCase):
         self.assertEqual(restored.model_dump(mode='json', exclude_unset=True), answer)
         return model
 
-    def test_all_six_success_outputs_keep_existing_json_exactly(self):
+    def test_all_seven_success_outputs_keep_existing_json_exactly(self):
         for request in REQUESTS:
             with self.subTest(analysis=request['analysis']):
                 self.check_round_trip(run_question(fixture(), **request))
 
-    def test_all_six_empty_outputs(self):
+    def test_all_seven_empty_outputs(self):
         for request in REQUESTS:
             with self.subTest(analysis=request['analysis']):
                 answer = run_question(fixture(), **{**request, 'filters': {'segments': {'region': 'Absent'}}})
                 self.assertEqual(answer['status'], 'empty')
                 self.check_round_trip(answer)
 
-    def test_all_six_unavailable_outputs(self):
+    def test_all_seven_unavailable_outputs(self):
         for request in REQUESTS:
             with self.subTest(analysis=request['analysis']):
                 answer = run_question(fixture().drop(columns='sales'), **request)
@@ -194,6 +195,13 @@ class ResponseContractTests(unittest.TestCase):
         frame.loc[frame.date.dt.month.eq(1), ['sales', 'profit']] = 0
         self.check_round_trip(run_question(frame, 'period_comparison', comparison=WINDOWS))
         self.check_round_trip(run_question(fixture(), 'segment_performance', by='product', sort_by='sales'))
+
+    def test_sales_decomposition_must_reconcile_to_reported_change(self):
+        answer=run_question(fixture(),'period_comparison',comparison=WINDOWS)
+        self.check_round_trip(answer)
+        answer['results'][0]['sales_decomposition']['order_count_effect']+=1
+        with self.assertRaises(ValidationError):
+            parse_question_response(answer)
 
     def test_nonfinite_and_wrong_numeric_types_are_rejected(self):
         for value in (float('nan'), float('inf'), -float('inf'), '100', True, [], {}):
@@ -288,7 +296,7 @@ class FileContractTests(unittest.TestCase):
         self.config = ImportConfig(mapping={key: key for key in frame}, mapping_reviewed=True,
                                    allow_returns=True, currency='TRY')
 
-    def test_all_six_file_envelopes_validate_without_shape_changes(self):
+    def test_all_seven_file_envelopes_validate_without_shape_changes(self):
         for request in REQUESTS:
             with self.subTest(analysis=request['analysis']):
                 payload = answer_file_question(self.path, self.config, request)
@@ -346,7 +354,7 @@ class FileContractTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValidationError):
                 FileQuestionResponse.model_validate(payload)
 
-    def test_all_six_cli_requests_produce_typed_files(self):
+    def test_all_seven_cli_requests_produce_typed_files(self):
         config_path = self.path.with_name('mapping.json')
         self.config.save(config_path)
         for index, request in enumerate(REQUESTS):

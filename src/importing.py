@@ -1,5 +1,6 @@
-"""Explicit schema mapping and locale-aware import, independent of Superstore."""
+"""CSV ve Excel sütunlarını ortak alanlara eşler, sayı ve tarihleri dosyanın biçimine göre okur."""
 from dataclasses import dataclass, field, asdict, fields
+from itertools import islice
 from pathlib import Path
 import csv
 from datetime import datetime, date
@@ -10,23 +11,38 @@ import unicodedata
 import numpy as np
 import pandas as pd
 
-FIELDS = ('sales','profit','date','product','product_id','category','region','order_id','quantity','discount','currency')
+# Ürün maliyeti, komisyon ve kargo, gider eşleme ve dağıtımında ortak kullanılır.
+EXPENSE_FIELDS = ('product_cost', 'commission', 'shipping_cost')
+FINANCIAL_FIELDS = (*EXPENSE_FIELDS, 'list_price', 'discount_amount')
+# Kaynakta bir giderin satıra mı siparişe mi ait olduğunu belirten kayıt biçimleri.
+FEE_LEVELS = ('line', 'order_repeated', 'order_single')
+FIELDS = ('sales','profit','date','product','product_id','category','region','order_id','quantity','discount','currency',
+          *FINANCIAL_FIELDS)
+# Yaygın kaynak başlıklarından ortak alanlara ilk eşleme önerisini üretmek için kullanılır.
 ALIASES = {
- 'sales': ('sales','revenue','sales amount','net sales','satış','satış tutarı','satış geliri'),
+ 'sales': ('sales','revenue','sales amount','net sales','ciro','satış','satış tutarı','satış geliri',
+           'net satış','net satış tutarı'),
  'profit': ('profit','net profit','kâr','kar','net kâr','net kar'),
  'date': ('order date','date','transaction date','tarih','sipariş tarihi','işlem tarihi'),
  'product': ('product name','product','ürün','ürün adı'),
  'product_id': ('product id','sku','ürün kodu','ürün kimliği'),
  'category': ('category','kategori'), 'region': ('region','bölge'),
- 'order_id': ('order id','sipariş no','sipariş numarası'),
+ 'order_id': ('order id','order number','orderid','ordernumber','sipariş no','sipariş numarası','sipariş kodu'),
  'quantity': ('quantity','adet','miktar'), 'discount': ('discount','discount rate','indirim','indirim oranı'),
  'currency': ('currency','currency code','para birimi'),
+ 'product_cost': ('product cost','unit cost','ürün maliyeti','birim maliyet','alış fiyatı'),
+ 'commission': ('commission','commission amount','komisyon','komisyon tutarı','pazaryeri kesintisi'),
+ 'shipping_cost': ('shipping cost','kargo maliyeti','kargo gideri'),
+ 'list_price': ('unit list price','birim liste fiyatı'),
+ 'discount_amount': ('discount amount','indirim tutarı'),
 }
 
+# Sütun adını öneri eşlemesinde kullanılacak karşılaştırılabilir biçime getir.
 def normalized(value):
     value=str(value).strip().lower().replace('ı','i')
     return ''.join(c for c in unicodedata.normalize('NFKD',value) if not unicodedata.combining(c)).replace('_',' ').replace('-',' ')
 
+# Dosyayı okuma, sütunları eşleme, tarih ve sayıları yorumlama kararlarını taşır.
 @dataclass
 class ImportConfig:
     mapping: dict = field(default_factory=dict)  # canonical name -> original column
@@ -41,7 +57,9 @@ class ImportConfig:
     allow_returns: bool = False
     invalid_rows: str = 'stop'
     sheet: str | int = 0
+    contribution: dict | None = None
 
+    # Geçersiz okuma, eşleme veya gider ayarlarını oluşturma sırasında bildir.
     def __post_init__(self):
         if not isinstance(self.mapping,dict) or set(self.mapping)-set(FIELDS):
             raise ValueError('Mapping must contain supported canonical field names.')
@@ -67,11 +85,28 @@ class ImportConfig:
             raise ValueError('Currency must be a nonempty label or null.')
         if not isinstance(self.sheet,(str,int)) or isinstance(self.sheet,bool):
             raise ValueError('Excel sheet must be its name or zero-based index.')
+        if self.contribution is not None:
+            modes = {'product_cost': ('unit', 'line'), 'commission': FEE_LEVELS,
+                     'shipping_cost': FEE_LEVELS}
+            if (not isinstance(self.contribution, dict)
+                    or set(self.contribution) - {'compare_reported_profit'} != set(modes)
+                    or any(self.contribution[key] not in choices for key, choices in modes.items())
+                    or not isinstance(self.contribution.get('compare_reported_profit', False), bool)):
+                raise ValueError('Contribution requires reviewed product cost, commission and shipping modes.')
 
+    # Ayarları JSON dosyasına yazılabilecek alanlara dönüştür.
+    def payload(self):
+        result = asdict(self)
+        if self.contribution is None:
+            result.pop('contribution')
+        return result
+
+    # Gözden geçirilen ayarları yeniden kullanılabilmeleri için JSON olarak kaydet.
     def save(self,path):
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
-        path.write_text(json.dumps(asdict(self),ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+        path.write_text(json.dumps(self.payload(),ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 
+    # Daha önce kaydedilmiş JSON ayarlarını oku ve doğrulanmış ayar nesnesine çevir.
     @classmethod
     def load(cls,path):
         data=json.loads(Path(path).read_text(encoding='utf-8-sig'))
@@ -80,12 +115,14 @@ class ImportConfig:
         if unknown:raise ValueError(f'Unknown configuration settings: {sorted(unknown)}')
         return cls(**data)
 
+# Kaynak başlıklarının analizde güvenilir biçimde seçilebilir olduğunu doğrula.
 def _headers(columns):
     values=[str(c).strip() for c in columns]
     if not values or any(not c for c in values):raise ValueError('All input columns need nonempty headers.')
     if len(set(values))!=len(values):raise ValueError('Duplicate column names; rename them before mapping.')
     return values
 
+# Dosya uzantısı ve okuma ayarlarıyla ham satış tablosunu oku.
 def read_input(path,config,limits=None):
     path=Path(path)
     if limits is not None:
@@ -102,7 +139,7 @@ def read_input(path,config,limits=None):
                 header=next(reader,None)
                 if header is None:raise ValueError('The input file is empty.')
                 names=_headers(header)
-                # Ragged records must not shift columns or disappear silently.
+                # Sütun sayısı farklı satırları bildir. Bu satırları atlama veya kalan hücreleri kaydırma.
                 for record,row in enumerate(reader,start=1):
                     if len(row)!=len(header):raise ValueError(f'Data record {record}: expected {len(header)} fields, got {len(row)}.')
             raw=pd.read_csv(path,encoding=config.encoding,sep=config.delimiter,dtype=str,
@@ -120,11 +157,34 @@ def read_input(path,config,limits=None):
     else:
         raise ValueError('Supported formats are .csv and .xlsx. Older .xls files must be exported first.')
     if raw.empty:raise ValueError('The selected table contains no data records.')
-    return raw
+    return _keep_rows(raw, config)
+
+
+@dataclass
+class FilteredImportConfig(ImportConfig):
+    """Yalnızca sorgu sırasında kullanılan ayar: read_input belirtilen etiketlerdeki satırları döndürür.
+
+    row_filters: {kaynak sütun adı: [dosyadaki birebir etiketler]}. Kaydedilmez; bütün ölçü fonksiyonları
+    dosyayı read_input ile okuduğu için filtre her hesaba aynı biçimde uygulanır.
+    """
+    row_filters: dict = field(default_factory=dict)
+
+
+def _keep_rows(raw, config):
+    filters = getattr(config, 'row_filters', None)
+    if not filters:
+        return raw
+    selected = pd.Series(True, index=raw.index)
+    for column, values in filters.items():
+        if column not in raw:
+            raise ValueError(f'Filter column is missing from the file: {column}')
+        allowed = {str(value).strip() for value in values}
+        selected &= raw[column].map(lambda cell: str(cell).strip()).isin(allowed)
+    return raw.loc[selected].reset_index(drop=True)
 
 
 def _read_bounded(path, config, limits):
-    """Bound records before constructing a DataFrame, including XLSX ZIP payloads."""
+    """Pandas tablosunu oluşturmadan önce kayıtları ve XLSX içindeki ZIP verisini boyut sınırlarına göre denetle."""
     import sys
     import zipfile
     from openpyxl import load_workbook
@@ -132,6 +192,7 @@ def _read_bounded(path, config, limits):
     if path.stat().st_size > limits.upload_bytes:
         raise ResourceLimit('Source byte limit exceeded.')
     rows, used = [], 0
+    # Okunan satırı ancak hücre ve kayıt sınırlarına uyuyorsa biriktir.
     def append(row, names):
         nonlocal used
         if len(rows) >= limits.data_rows:
@@ -142,6 +203,7 @@ def _read_bounded(path, config, limits):
         if used > min(limits.session_memory_bytes, limits.total_memory_bytes) // 3:
             raise ResourceLimit('Input table memory budget exceeded.')
         rows.append(row)
+    # Okunan başlıkları denetle ve sonraki satırlara uygulanacak adları döndür.
     def headers(row):
         if row is None:
             raise ValueError('The input file is empty.')
@@ -156,8 +218,8 @@ def _read_bounded(path, config, limits):
                 append(row, names)
         raw = pd.DataFrame(rows, columns=names, dtype=object)
     elif path.suffix.lower() == '.xlsx':
-        # Do not trust only ZIP declarations: stream every entry through the cap
-        # before openpyxl loads shared strings/styles or decompresses worksheet XML.
+        # ZIP başlığındaki boyuta tek başına güvenme. Her girdiyi akış sırasında sınırla.
+        # Bu denetimi openpyxl metinleri, stilleri veya çalışma sayfasını açmadan önce yap.
         with zipfile.ZipFile(path) as archive:
             entries = archive.infolist()
             if len(entries) > limits.xlsx_entries or sum(i.file_size for i in entries) > limits.xlsx_expanded_bytes:
@@ -172,7 +234,7 @@ def _read_bounded(path, config, limits):
         book = load_workbook(path, read_only=True, data_only=True, keep_links=False)
         try:
             sheet = book.worksheets[config.sheet] if isinstance(config.sheet, int) else book[config.sheet]
-            # Ignore forged dimension declarations; inspect actual cells as read.
+            # Bildirilen sayfa boyutu yerine okunan hücre sayısını denetle.
             sheet.reset_dimensions()
             iterator = sheet.iter_rows(values_only=True)
             names = headers(next(iterator, None))
@@ -189,8 +251,9 @@ def _read_bounded(path, config, limits):
         raise ValueError('Supported formats are .csv and .xlsx.')
     if raw.empty:
         raise ValueError('The selected table contains no data records.')
-    return raw
+    return _keep_rows(raw, config)
 
+# Bilinen başlık adlarından ortak analiz alanları için eşleme öner.
 def suggest_mapping(columns):
     suggestions={}; ambiguous={}
     for field_name,aliases in ALIASES.items():
@@ -202,6 +265,7 @@ def suggest_mapping(columns):
             'requires_review':True,
             'note':'Suggestions are not business definitions. Ambiguous labels such as Amount, Price, and Kazanç need explicit review.'}
 
+# Kaynak sayı metnini ayırıcı ayarlarına göre çöz ve indirimse ortak ölçeğe getir.
 def parse_number(value,config,discount=False):
     if isinstance(value,(bool,np.bool_)):raise ValueError('A boolean is not a sales amount.')
     if value is None or pd.isna(value):raise ValueError('Missing number.')
@@ -213,7 +277,7 @@ def parse_number(value,config,discount=False):
         if not discount or config.discount_unit!='percent':
             raise ValueError('Percent notation requires a discount field configured in percent units.')
         text=text.strip('%').strip()
-    # Excel stores actual numeric cells independently of the chosen text locale.
+    # Excel’in sayısal hücreleri, seçilen metin bölge biçiminden bağımsızdır.
     if isinstance(value,(int,float,np.number)):
         number=float(value)
     else:
@@ -229,13 +293,126 @@ def parse_number(value,config,discount=False):
     if not np.isfinite(number):raise ValueError('Number must be finite.')
     return number/100 if discount and config.discount_unit=='percent' else number
 
+
+# Masaüstünde önizleme için dosyayı uygun okuma ayarlarıyla yükle.
+def read_desktop_input(path):
+    path=Path(path)
+    config=ImportConfig()
+    if path.suffix.lower()!='.csv':
+        return read_input(path,config),config
+    try:
+        return _read_desktop_csv(path,config),config
+    except (UnicodeDecodeError,ValueError) as exc:
+        if not isinstance(exc,UnicodeDecodeError) and not isinstance(exc.__cause__,UnicodeDecodeError):
+            raise
+    # Windows kodlamasını ancak desteklenen iki kod sayfası aynı metni verirse otomatik kabul et.
+    payload=path.read_bytes()
+    if payload.decode('cp1252')!=payload.decode('cp1254'):
+        raise ValueError('CSV kodlaması belirsiz. Dosya biçimi bölümünden kodlamayı seçin.')
+    config.encoding='cp1252'
+    return _read_desktop_csv(path,config),config
+
+
+# CSV metnini desteklenen masaüstü kodlamalarıyla oku.
+def _read_desktop_csv(path,config):
+    candidates=[]
+    with path.open(encoding=config.encoding,newline='') as handle:
+        for delimiter in (',',';','\t'):
+            handle.seek(0)
+            rows=list(islice(csv.reader(handle,delimiter=delimiter),20))
+            if rows and all(len(row)==len(rows[0]) for row in rows):
+                candidates.append((len(rows[0]),delimiter))
+    if candidates:
+        width=max(count for count,_ in candidates)
+        delimiters=[delimiter for count,delimiter in candidates if count==width]
+        if width>1 and len(delimiters)>1:
+            raise ValueError('CSV ayırıcısını Dosya biçimi bölümünde seçin.')
+        config.delimiter=delimiters[0]
+    return read_input(path,config)
+
+
+# Örnek değerlere uyan ve tek anlamlı olan okuma biçimini seç.
+def _matching_format(formats,parse):
+    selected=None
+    readings=None
+    for setting in formats:
+        try:
+            values=parse(setting)
+        except (ValueError,TypeError):
+            continue
+        if selected is None:
+            selected,readings=setting,values
+        elif values!=readings:
+            return None
+    return selected
+
+
+def suggest_desktop_config(raw,config,date_formats):
+    """Önerilen ayarları ve otomatik rapor için kullanıcıya sorulması gereken belirsizlikleri döndür."""
+    suggested=suggest_mapping(raw.columns)
+    config.mapping={key:column for key,column in suggested['suggestions'].items()
+                    if key not in FINANCIAL_FIELDS}
+    messages=[]
+    if 'sales' not in config.mapping:
+        messages.append('Satış tutarı sütununu seçin.')
+    ambiguous=[key for key in suggested['ambiguous'] if key not in (*FINANCIAL_FIELDS,'sales')]
+    if ambiguous:
+        names=', '.join(column for key in ambiguous for column in suggested['ambiguous'][key])
+        messages.append(f'Birden fazla aday bulundu: {names}. Kullanılacak sütunu seçin.')
+
+    numbers=[]
+    discounts=[]
+    for key in ('sales','profit','quantity','discount'):
+        if key in config.mapping:
+            # Dosyada tekrarlanan aynı değerleri biçim denemesinde bir kez sınamak yeterli.
+            values=raw[config.mapping[key]].dropna().unique()
+            target=discounts if key=='discount' else numbers
+            target.extend(value for value in values if str(value).strip())
+    formats=[('.',None),(',',None),('.',','),(',','.'),('.',' '),(',',' ')]
+
+    # Aday sayı biçimini örnek tutarlarda deneyip ayrıştırılmış değerleri karşılaştır.
+    def parse_amounts(setting):
+        decimal,thousands=setting
+        candidate=ImportConfig(decimal=decimal,thousands=thousands,discount_unit='percent')
+        amounts=tuple(parse_number(value,candidate) for value in numbers)
+        rates=tuple(parse_number(value,candidate,discount=True) for value in discounts)
+        return amounts,rates
+
+    amount_format=_matching_format(formats,parse_amounts)
+    if amount_format is None:
+        messages.append('Sayı biçimi belirlenemedi. Ondalık ve binlik ayırıcıları kontrol edin.')
+    else:
+        config.decimal,config.thousands=amount_format
+        _,rates=parse_amounts(amount_format)
+        if any('%' in str(value) for value in discounts) or any(rate>0.01 for rate in rates):
+            config.discount_unit='percent'
+            if any(0<rate<=0.01 and '%' not in str(value) for value,rate in zip(discounts,rates)):
+                messages.append('İndirim değerlerinin oran mı yüzde mi olduğunu kontrol edin.')
+
+    if 'date' in config.mapping:
+        dates=[str(value).strip() for value in raw[config.mapping['date']].dropna().unique()
+               if not isinstance(value,(pd.Timestamp,datetime,date,np.datetime64)) and str(value).strip()]
+        date_format=_matching_format(date_formats,lambda fmt: tuple(
+            pd.to_datetime(value,format=fmt,errors='raise') for value in dates
+        ))
+        if date_format is None:
+            messages.append('Tarih biçimi belirlenemedi. Tarih gösterimini seçin.')
+        else:
+            config.date_format=date_format
+
+    config.mapping_reviewed=not messages
+    return config,' '.join(messages)
+
+# Her rapor yeteneği için hangi standart sütunların gerekli olduğunu belirtir.
 REQUIREMENTS={
  'sales_summary':('sales',), 'time_sales':('sales','date'),
  'product_sales':('sales','product_key'), 'category_sales':('sales','category'),
  'region_sales':('sales','region'), 'profitability':('sales','profit'),
  'product_losses':('profit','product_key'), 'discount_comparison':('discount','profit'),
+ 'discount_profitability':('sales','profit','discount'),
 }
 
+# Hazır sütunlara bakarak hangi analizlerin çalışabileceğini listele.
 def capabilities(frame,blocked=()):
     blocked=set(blocked);available=set(frame.columns)-blocked
     if 'product_id' in available or 'product' in available:available.add('product_key')
@@ -245,19 +422,47 @@ def capabilities(frame,blocked=()):
         result[name]={'available':not missing,'missing_or_invalid_fields':missing}
     return result
 
-def prepare(raw,config):
+def parse_source_date(value, date_format):
+    """Tarih hücresini Excel değeri veya dosyanın belirttiği metin biçimiyle oku."""
+    if value is None or pd.isna(value) or not str(value).strip():
+        raise ValueError('Missing date.')
+    if isinstance(value, (pd.Timestamp, datetime, date, np.datetime64)):
+        parsed = pd.Timestamp(value)
+    else:
+        parsed = pd.to_datetime(str(value).strip(), format=date_format, errors='raise')
+    if pd.isna(parsed):
+        raise ValueError('Missing date.')
+    return parsed
+
+
+# Ham sütunları ortak alanlara dönüştür ve geçerli kayıtlarla veri kalitesi sonucunu üret.
+def prepare(raw,config,*,require_sales=True):
     if not config.mapping_reviewed:raise ValueError('Mapping review is required before analysis. Confirm field meanings in the configuration or interface.')
     raw=raw.reset_index(drop=True)
-    if 'sales' not in config.mapping:raise ValueError('A reviewed mapping for sales is required.')
+    if require_sales and 'sales' not in config.mapping:raise ValueError('A reviewed mapping for sales is required.')
     missing=set(config.mapping.values())-set(raw.columns)
     if missing:raise ValueError(f'Mapped source columns not found: {sorted(missing)}')
+    # Standart sütunlarla yeni tablo kurarken ham satırların konumunu koru. Sorun olduğunda kaynak satır bulunabilir.
     frame=pd.DataFrame(index=raw.index)
     issues=[];invalid=set();blocked=set()
+    # Bir alan veya satır sorununu rapora eklenebilecek biçimde kaydet.
     def issue(level,name,index,message):
         issues.append({'severity':level,'field':name,'data_record':int(index)+1 if index is not None else None,'message':message})
     for name,column in config.mapping.items():
         series=raw[column]
-        if name in ('sales','profit','quantity','discount'):
+        if name in FINANCIAL_FIELDS:
+            values=[]
+            for index,value in enumerate(series):
+                if pd.isna(value) or not str(value).strip():
+                    values.append(np.nan)
+                    continue
+                try:
+                    values.append(parse_number(value,config))
+                except ValueError as exc:
+                    values.append(np.inf)
+                    issue('warning',name,index,f'Financial amount could not be read: {exc}')
+            frame[name]=values
+        elif name in ('sales','profit','quantity','discount'):
             values=[]
             for index,value in enumerate(series):
                 try:
@@ -274,12 +479,7 @@ def prepare(raw,config):
             values=[]
             for index,value in enumerate(series):
                 try:
-                    if value is None or pd.isna(value) or not str(value).strip():raise ValueError('Missing date.')
-                    # Excel dates may already carry an unambiguous timestamp.
-                    if isinstance(value,(pd.Timestamp,datetime,date,np.datetime64)):parsed_date=pd.Timestamp(value)
-                    else:parsed_date=pd.to_datetime(str(value).strip(),format=config.date_format,errors='raise')
-                    if pd.isna(parsed_date):raise ValueError('Missing date.')
-                    values.append(parsed_date)
+                    values.append(parse_source_date(value, config.date_format))
                 except (ValueError,TypeError) as exc:
                     values.append(pd.NaT);invalid.add(index);issue('error',name,index,'Date does not match the explicit date format.')
             frame[name]=pd.to_datetime(values)
@@ -300,9 +500,9 @@ def prepare(raw,config):
             status='needs_attention';issue('error','currency',None,'Currency labels may not be blank when a currency column is mapped.')
         if config.currency and frame.currency.dropna().nunique()>0 and not frame.currency.dropna().eq(config.currency).all():
             status='needs_attention';issue('error','currency',None,'Configured currency conflicts with the source currency column.')
-    elif not config.currency:
+    elif 'sales' in frame and not config.currency:
         issue('warning','currency',None,'Currency is unspecified; amounts are labelled as source units, not dollars.')
-    if config.allow_returns and frame.sales.lt(0).any():
+    if config.allow_returns and 'sales' in frame and frame.sales.lt(0).any():
         issue('warning','sales',None,'Returns are included as signed sales; negative values are retained and net totals can be zero or negative.')
     if 'order_id' in frame and 'order_id' not in blocked:
         keys=[c for c in ('date','region','currency') if c in frame and c not in blocked]
@@ -319,8 +519,10 @@ def prepare(raw,config):
             'input_rows':len(raw),'analyzed_rows':len(frame) if status=='ready' else 0,
             'excluded_records':excluded,'duplicate_records_retained':int(raw.drop(index=sorted(invalid) if config.invalid_rows=='exclude' else []).duplicated().sum()),'blocked_fields':sorted(blocked)}
 
+# Dosyanın sütunlarını incele, inceleme bilgisi ve eşleme önerisi döndür.
 def inspect_file(path,config=None):
     config=config or ImportConfig()
+    # Önizleme ve eşleme önerisi için önce dosyanın özgün sütunlarını oku.
     raw=read_input(path,config)
     return {'file':Path(path).name,'rows':len(raw),'columns':list(raw.columns),
             'preview':raw.head(5).to_dict(orient='records'),**suggest_mapping(raw.columns)}

@@ -1,4 +1,4 @@
-"""Server-issued local sessions. Only token hashes are persisted."""
+"""Yerel API oturumları üretir ve kalıcı depoda belirteçlerin yalnızca özetini tutar."""
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -14,6 +14,7 @@ from pydantic import AwareDatetime
 from .contracts import ContractModel
 
 
+# Süre sonu kontrollerini aynı zaman diliminde yapmak için UTC zamanını döndür.
 def utc_now():
     return datetime.now(timezone.utc)
 
@@ -27,7 +28,8 @@ class StoreInUse(RuntimeError):
 
 
 class APIStoreLock:
-    """An OS-released lock prevents two API processes sharing a lease registry."""
+    """İşletim sisteminin serbest bıraktığı kilit, iki API sürecinin aynı oturum deposunu kullanmasını engeller."""
+    # Aynı depoyu iki API sürecinin birlikte açmasını engelleyen dosya kilidini al.
     def __init__(self, path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -48,6 +50,7 @@ class APIStoreLock:
             self._file = None
             raise StoreInUse('Another API process is already using this store.') from None
 
+    # Açık sistem kaynağını serbest bırak.
     def close(self):
         if self._file is None:
             return
@@ -73,6 +76,7 @@ class SessionCredentials(ContractModel):
 
 
 class SessionStore:
+    # Oturum kayıtlarını sorgulamak ve güncellemek için kalıcı depoyu aç.
     def __init__(self, path, *, ttl_seconds=86400, clock=utc_now):
         if type(ttl_seconds) is not int or ttl_seconds <= 0:
             raise ValueError('Session TTL must be a positive integer.')
@@ -87,8 +91,11 @@ class SessionStore:
         self._clock = clock
         self._ttl = ttl_seconds
 
+    # Yeni oturum kimliği ve süreli oturum belirteci üret.
     def issue(self):
+        # İstemciye verilecek tahmin edilmesi zor oturum belirtecini üret. Depoya yalnızca özeti yazılır.
         token = secrets.token_urlsafe(32)
+        # Oturumu ham belirteç yerine aynı yöntemle üretilen özet üzerinden kaydet veya bul.
         digest = hashlib.sha256(token.encode('ascii')).hexdigest()
         expires = self._clock() + timedelta(seconds=self._ttl)
         with self._lock, self._db:
@@ -96,9 +103,11 @@ class SessionStore:
                              (uuid4().hex, digest, expires.isoformat()))
         return SessionCredentials(access_token=token, expires_at=expires)
 
+    # Belirtecin özetini kayıtla karşılaştır ve geçerli oturum bağlamını döndür.
     def authenticate(self, token):
         if not isinstance(token, str) or len(token) != 43 or not token.isascii():
             raise AuthenticationRequired('A valid local session is required.')
+        # Oturumu ham belirteç yerine aynı yöntemle üretilen özet üzerinden kaydet veya bul.
         digest = hashlib.sha256(token.encode('ascii')).hexdigest()
         with self._lock:
             row = self._db.execute('SELECT id,expires,revoked FROM sessions WHERE digest=?', (digest,)).fetchone()
@@ -106,6 +115,7 @@ class SessionStore:
             raise AuthenticationRequired('Session is invalid, expired or revoked.')
         return SessionContext(row[0], digest, self._issuer)
 
+    # İşlemdeki bağlamın halen geçerli bir oturuma ait olduğunu doğrula.
     def require(self, context):
         if not isinstance(context, SessionContext) or context._issuer is not self._issuer:
             raise AuthenticationRequired('Session context must come from this server.')
@@ -116,30 +126,36 @@ class SessionStore:
             raise AuthenticationRequired('Session is invalid, expired or revoked.')
         return datetime.fromisoformat(row[0])
 
+    # Oturumun iptal edilmediğini ve süresinin dolmadığını denetle.
     def is_active(self, session_id):
         with self._lock:
             row = self._db.execute('SELECT expires,revoked FROM sessions WHERE id=?', (session_id,)).fetchone()
         return bool(row and not row[1] and datetime.fromisoformat(row[0]) > self._clock())
 
+    # Oturumun daha sonraki erişimini engellemek için iptalini kaydet.
     def revoke(self, context):
         self.require(context)
         with self._lock, self._db:
             self._db.execute('UPDATE sessions SET revoked=1 WHERE id=?', (context.session_id,))
 
+    # Silinen veri kümesi kimliğini kalıcı kayda ekle.
     def mark_deleted(self, dataset_id):
         with self._lock, self._db:
             self._db.execute('INSERT OR IGNORE INTO deleted_datasets(id) VALUES (?)', (dataset_id,))
 
+    # Veri kümesinin silinmiş olarak işaretlenip işaretlenmediğini kontrol et.
     def is_deleted(self, dataset_id):
         with self._lock:
             return self._db.execute('SELECT 1 FROM deleted_datasets WHERE id=?', (dataset_id,)).fetchone() is not None
 
+    # İptal edilmiş veya süresi bitmiş oturum kayıtlarını kaldır.
     def prune(self):
         with self._lock, self._db:
             expired = [row[0] for row in self._db.execute('SELECT id,expires,revoked FROM sessions').fetchall()
                        if row[2] or datetime.fromisoformat(row[1]) <= self._clock()]
             self._db.executemany('DELETE FROM sessions WHERE id=?', ((session_id,) for session_id in expired))
 
+    # Açık sistem kaynağını serbest bırak.
     def close(self):
         with self._lock:
             self._db.close()
