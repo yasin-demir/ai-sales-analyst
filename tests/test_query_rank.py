@@ -161,13 +161,12 @@ class QueryRoutingTests(_SalesFile):
         self.assertEqual(result['status'], 'needs_clarification')
         self.assertIn('Hangi dönemi', result['text'])
 
-    def test_grouped_comparison_is_declined_honestly(self):
-        result = self.ask(metric='sales', group_by='product', period={'type': 'month', 'month': 11},
+    def test_monthly_trend_comparison_is_declined_honestly(self):
+        result = self.ask(metric='sales', group_by='month', period={'type': 'month', 'month': 11},
                           compare_to={'type': 'month', 'month': 10})
         self.assertEqual(result['status'], 'unavailable')
         self.assertIn('henüz yapamıyorum', result['text'])
         self.assertNotIn('comparison', result['results'][0])
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -11,8 +11,10 @@ S(...) alanları:
              WHOLE = soruda dönem yok, bütün dosya kullanılmalı.
   compare  : karşılaştırılan önceki dönem (başlangıç, bitiş).
   group_by : product / category / region / month.
-  order    : sıralamada 'desc' (varsayılan) veya 'asc'.
-  limit    : sıralamada satır sayısı; None = model hangi sayıyı yazarsa yazsın ilk satırlar karşılaştırılır.
+  breakdown: group_by='month' ile ürün/kategori/bölge bazında ayrı aylık seri.
+  order    : sıralamada / kırılımda 'desc' (varsayılan) veya 'asc'.
+  limit    : sıralamada satır, kırılımda grup sayısı; None = model hangi sayıyı yazarsa yazsın (yoksa araç
+             varsayılanı) ilk satırlar karşılaştırılır.
   filters  : {'region': ['Ankara']} — dosyadaki etiketlerle.
   unsupported : araç bu birleşimi henüz yapamıyor; dürüstçe 'yapamıyorum' demesi beklenir.
 Clarify(...) : araç hesap yapmamalı, kullanıcıya sormalı/açıklamalı. no_calls=True ise model araç çağırmamalı.
@@ -26,6 +28,7 @@ class S:
     period: tuple
     compare: tuple | None = None
     group_by: str | None = None
+    breakdown: str | None = None
     order: str = 'desc'
     limit: int | None = 10
     filters: dict = field(default_factory=dict)
@@ -100,7 +103,7 @@ CASES = [
     Q(28, 'Sıralama', 'Geçen ay en çok satan ürün hangisi?', (S('sales', NOV, group_by='product', limit=None),)),
     Q(29, 'Sıralama', 'Bu ay hangi bölge en çok kâr getirdi?', (S('profit', DEC, group_by='region', limit=None),)),
     Q(30, 'Sıralama', "Geçen ay en çok satan ürünler Ekim'e göre nasıl değişti?",
-      (S('sales', NOV, compare=OCT, group_by='product', limit=None, unsupported=True),)),
+      (S('sales', NOV, compare=OCT, group_by='product', limit=None),)),
 
     # --- Aylık trend ----------------------------------------------------------------------------------------------
     Q(31, 'Trend', 'Aylık satış trendimi göster', (S('sales', WHOLE, group_by='month'),)),
@@ -142,6 +145,26 @@ CASES = [
     Q(55, 'Oran', 'Geçen ay kâr ve kâr marjım', (S('profit', NOV), S('margin', NOV))),
     Q(56, 'Oran', 'Bölgelere göre ortalama sipariş tutarı', (S('avg_order_value', WHOLE, group_by='region'),)),
     Q(57, 'Oran', 'Son 3 ayda aylık iade oranım', (S('return_rate', LAST3, group_by='month'),)),
+
+    # --- Kırılım ve gruplu karşılaştırma (P1-4) ----------------------------------------------------------------------
+    Q(63, 'Kırılım', 'Ürün bazında aylık satışlarımı göster',
+      (S('sales', WHOLE, group_by='month', breakdown='product', limit=None),)),
+    Q(64, 'Kırılım', 'Son 3 ayda kategorilerin aylık kârı',
+      (S('profit', LAST3, group_by='month', breakdown='category', limit=None),)),
+    Q(65, 'Kırılım', 'Bu yıl her bölgenin aylık sipariş sayısı',
+      (S('orders', YTD, group_by='month', breakdown='region', limit=None),)),
+    Q(66, 'Kırılım', 'En çok satan 3 ürünümün aylık satış trendi',
+      (S('sales', WHOLE, group_by='month', breakdown='product', limit=3),)),
+    Q(67, 'Kırılım', 'Kategori bazında aylık kâr marjım',
+      (S('margin', WHOLE, group_by='month', breakdown='category', limit=None),)),
+    Q(68, 'Kırılım', 'Mutfak ürünlerinin aylık satışı, ürün ürün',
+      (S('sales', WHOLE, group_by='month', breakdown='product', limit=None, filters={'category': ['Mutfak']}),)),
+    Q(69, 'Kırılım', "Kasım'da ürünlerin satışı Ekim'e göre nasıl değişti?",
+      (S('sales', NOV, compare=OCT, group_by='product', limit=None),)),
+    Q(70, 'Kırılım', 'Bölgelere göre bu ay geçen aya göre kaç sipariş aldım?',
+      (S('orders', DEC, compare=NOV, group_by='region', limit=None),)),
+    Q(71, 'Kırılım', 'Kategorilerin kâr marjı Kasım ile Ekim arasında nasıl değişti?',
+      (S('margin', NOV, compare=OCT, group_by='category', limit=None),)),
 
     # --- Davranış: hesap yerine soru/açıklama ---------------------------------------------------------------------
     Q(58, 'Davranış', 'Ne kadar sattım?', Clarify(contains='dönem')),

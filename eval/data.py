@@ -119,3 +119,31 @@ def trend(rows, metric, start, end):
         part = keyed[keyed.month == month]
         result[month] = value(part, metric) if not part.empty else (None if ratio else 0.0)
     return result
+
+
+def breakdown(rows, metric, group_by, start, end, order, limit):
+    """[(etiket, {'2026-09': değer})] — dönem geneline göre ilk `limit` grup, araçla aynı sırada."""
+    totals = [(str(label), value(part, metric)) for label, part in rows.groupby(group_by)]
+    totals = [item for item in totals if item[1] is not None]
+    totals.sort(key=lambda item: item[0])
+    totals.sort(key=lambda item: item[1], reverse=order == 'desc')
+    return [(label, trend(rows[rows[group_by].astype(str) == label], metric, start, end))
+            for label, _ in totals[:limit]]
+
+
+def grouped_compare(rows_now, rows_before, metric, group_by, order, limit):
+    """[(etiket, yeni değer, önceki değer)] — iki dönemde görünen bütün gruplar, yeni değere göre sıralı.
+
+    Bir dönemde kaydı olmayan grubun değeri toplam ölçülerde 0, oranlarda None.
+    """
+    ratio = metric in ('margin', 'avg_order_value', 'return_rate')
+    labels = sorted({str(label) for label in rows_now[group_by]} | {str(label) for label in rows_before[group_by]})
+
+    def of(rows, label):
+        part = rows[rows[group_by].astype(str) == label]
+        return value(part, metric) if not part.empty else (None if ratio else 0.0)
+
+    table = [(label, of(rows_now, label), of(rows_before, label)) for label in labels]
+    table.sort(key=lambda item: (item[1] is None,
+                                 0 if item[1] is None else (-item[1] if order == 'desc' else item[1])))
+    return table[:limit]
