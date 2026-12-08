@@ -8,10 +8,11 @@ import json
 
 from .intent_ollama import _local_model, _send
 from .order_counts import order_count_answer
+from .period_comparison import compare_answers
 from .period_profit import period_profit_answer
 from .period_quantity import period_quantity_answer
-from .period_resolver import (PERIOD_TYPES, UNITS, PeriodError, align_period_years, ensure_question_years_used,
-                              is_complete_month, resolve_period_spec)
+from .period_resolver import (PERIOD_TYPES, UNITS, PeriodError, align_period_years, ensure_question_months_used,
+                              ensure_question_years_used, is_complete_month, resolve_period_spec)
 from .period_sales import period_sales_answer
 from .returns import product_returns_answer
 
@@ -36,12 +37,7 @@ PERIOD_DESCRIPTION = (
     "same_days_last_month: 'geçen ayın aynı günleri'. "
     "unspecified: soruda dönem yoksa; bu ayı veya bugünü varsayma."
 )
-PERIOD_PARAMETER = {
-    'type': 'object',
-    'properties': {'period': {
-        'type': 'object',
-        'description': PERIOD_DESCRIPTION,
-        'properties': {
+_PERIOD_FIELDS = {
             'type': {'type': 'string', 'enum': list(PERIOD_TYPES)},
             'months_ago': {'type': 'integer', 'minimum': 0},
             'days_ago': {'type': 'integer', 'minimum': 0},
@@ -52,9 +48,23 @@ PERIOD_PARAMETER = {
             'end': _DAY_FORM,
             'n': {'type': 'integer', 'minimum': 1},
             'unit': {'type': 'string', 'enum': list(UNITS)},
-        },
-        'required': ['type'],
-    }},
+}
+COMPARE_DESCRIPTION = (
+    "Yalnızca kullanıcı iki dönemi karşılaştırmak isterse doldur ('geçen aya göre', 'dünle bugün farkı', "
+    "'Mart ile Nisan'); karşılaştırılan ÖNCEKİ/ikinci dönemi period ile aynı formda yaz. "
+    "'Bu ay geçen aya göre' → period: relative_month months_ago=0, compare_to: relative_month months_ago=1. "
+    "'Ekim'i Eylül'e göre' → period: month month=10, compare_to: month month=9 (ay adı varsa month tipini kullan). "
+    "'Bu ay, geçen ayın aynı günlerine göre' → period: relative_month months_ago=0, compare_to: same_days_last_month. "
+    "Karşılaştırma yoksa bu alanı hiç yazma."
+)
+PERIOD_PARAMETER = {
+    'type': 'object',
+    'properties': {
+        'period': {'type': 'object', 'description': PERIOD_DESCRIPTION,
+                   'properties': _PERIOD_FIELDS, 'required': ['type']},
+        'compare_to': {'type': 'object', 'description': COMPARE_DESCRIPTION,
+                       'properties': _PERIOD_FIELDS, 'required': ['type']},
+    },
     'required': ['period'],
 }
 
@@ -95,6 +105,8 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
 - Yalnızca sorulan ölçüler için araç çağır. Soru birden fazla ölçü istiyorsa her ölçü için ayrı araç çağır.
 - Dönemi period formuna kullanıcının söylediği gibi yaz. Tarih hesaplama, söylenmeyen yılı yazma.
 - Soruda dönem yoksa period.type=unspecified yaz; bu ayı veya bugünü varsayma.
+- İki dönem karşılaştırılıyorsa tek araç çağır: yeni dönemi period'a, öncekini compare_to'ya yaz.
+  Ölçü söylenmemişse ('geçen aya göre nasılım?') get_total_sales kullan.
 - Ürün/kategori/bölge filtresi, tahmin, iptal veya iade oranı gibi araçların kapsamadığı isteklerde
   araç çağırma; bunun desteklenmediğini kısaca söyle.
 """
@@ -110,7 +122,7 @@ def tool_schemas():
 def build_payload(question, model=None):
     return {
         'model': _local_model(model), 'stream': False, 'think': False, 'tools': tool_schemas(),
-        'options': {'temperature': 0, 'num_ctx': 4096, 'num_predict': 256},
+        'options': {'temperature': 0, 'num_ctx': 8192, 'num_predict': 256},  # 5 araç × 2 dönem formu ≈ 5100 token
         'messages': [{'role': 'system', 'content': SYSTEM_PROMPT},
                      {'role': 'user', 'content': question.strip()}],
     }
@@ -119,7 +131,7 @@ def build_payload(question, model=None):
 def parse_tool_calls(response):
     """Model yanıtını doğrula. Araç çağrıları veya araçsız metin cevabı döndür.
 
-    Dönen sözlük: {'calls': [{'name', 'period'}...], 'text': str}. Kayıt dışı araç, eksik ya da
+    Dönen sözlük: {'calls': [{'name', 'period'[, 'compare_to']}...], 'text': str}. Kayıt dışı araç, eksik ya da
     geçersiz argüman ValueError yükseltir; böylece hiçbir hesap yanlış girdiyle çalışmaz.
     """
     if not isinstance(response, dict) or response.get('done') is not True or response.get('done_reason') not in (None, 'stop'):
@@ -133,13 +145,24 @@ def parse_tool_calls(response):
         if not isinstance(function, dict) or function.get('name') not in TOOLS:
             raise ValueError(f'Model requested an unknown tool: {function and function.get("name")!r}')
         arguments = _json_object(function.get('arguments'))
-        period = _json_object(arguments.get('period')) if isinstance(arguments, dict) else None
-        if set(arguments or ()) != {'period'} or not isinstance(period, dict) or period.get('type') not in PERIOD_TYPES:
+        if not isinstance(arguments, dict) or not {'period'} <= set(arguments) <= {'period', 'compare_to'}:
             raise ValueError(f'Model sent invalid arguments for {function["name"]}: {arguments!r}')
-        key = (function['name'], json.dumps(period, sort_keys=True, ensure_ascii=False))
+        call = {'name': function['name']}
+        for field in ('period', 'compare_to'):
+            if field not in arguments or (field == 'compare_to' and arguments[field] in (None, {}, '')):
+                continue
+            form = _json_object(arguments[field])
+            if not isinstance(form, dict) or form.get('type') not in PERIOD_TYPES:
+                raise ValueError(f'Model sent invalid arguments for {function["name"]}: {arguments!r}')
+            call[field] = form
+        if 'period' not in call:
+            raise ValueError(f'Model sent invalid arguments for {function["name"]}: {arguments!r}')
+        if call.get('compare_to', {}).get('type') == 'unspecified':
+            del call['compare_to']  # "karşılaştırma yok" demenin başka yolu
+        key = json.dumps(call, sort_keys=True, ensure_ascii=False)
         if key not in seen:
             seen.add(key)
-            calls.append({'name': function['name'], 'period': period})
+            calls.append(call)
     text = message.get('content') if isinstance(message.get('content'), str) else ''
     return {'calls': calls, 'text': text.strip()}
 
@@ -163,9 +186,13 @@ def choose_tools(question, *, model=None, transport=None):
         raise ValueError('Question must contain 1–4000 characters.')
     choice = parse_tool_calls((transport or _send)(build_payload(question, model)))
     for call in choice['calls']:
-        call['period'] = align_period_years(question, call['period'])
+        for field in ('period', 'compare_to'):
+            if field in call:
+                call[field] = align_period_years(question, call[field])
     if choice['calls']:
-        ensure_question_years_used(question, [call['period'] for call in choice['calls']])
+        forms = [call[field] for call in choice['calls'] for field in ('period', 'compare_to') if field in call]
+        ensure_question_years_used(question, forms)
+        ensure_question_months_used(question, forms)
     return choice
 
 
@@ -176,18 +203,52 @@ def resolve_period(period, reference_date):
     return {'start': bounds['start'].isoformat(), 'end': bounds['end'].isoformat(), 'rule': rule}
 
 
+def _ordered_pair(call, reference_date):
+    """(yeni dönem, önceki dönem) çifti. Model sırayı ters yazdıysa Python düzeltir; aynı dönemler soru sorar."""
+    period = resolve_period(call['period'], reference_date)
+    if 'compare_to' not in call:
+        return period, None
+    previous = resolve_period(call['compare_to'], reference_date)
+    if (period['start'], period['end']) == (previous['start'], previous['end']):
+        raise PeriodError('Karşılaştırılacak iki dönem aynı çıktı. Hangi iki dönemi karşılaştırayım? '
+                          'Örneğin: bu ay ile geçen ay.')
+    if previous['start'] > period['start']:
+        period, previous = previous, period
+    return period, previous
+
+
 def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
     """Seçilen araçları sırayla çalıştır. Her sonuç Python'un hesapladığı metni taşır.
 
     Bütün dönemler hesaptan önce çözülür; biri geçersizse hiçbir araç çalışmaz (PeriodError).
     """
-    periods = [resolve_period(call['period'], reference_date) for call in calls]
-    results = []
-    for call, period in zip(calls, periods):
+    periods = [_ordered_pair(call, reference_date) for call in calls]
+
+    def run(name, period):
         context = {'path': path, 'config': config, 'returns_rule': returns_rule, 'period_rule': period['rule']}
-        answer = TOOLS[call['name']][1](context, {'start': period['start'], 'end': period['end']})
-        results.append({'tool': call['name'], 'period': period, 'answer': answer})
+        return TOOLS[name][1](context, {'start': period['start'], 'end': period['end']})
+
+    results, seen = [], set()
+    for call, (period, previous) in zip(calls, periods):
+        key = (call['name'], period['start'], period['end'], previous and (previous['start'], previous['end']))
+        if key in seen:  # sırası düzeltilince aynı karşılaştırmaya dönüşen tekrar
+            continue
+        seen.add(key)
+        answer = run(call['name'], period)
+        item = {'tool': call['name'], 'period': period, 'answer': answer}
+        if previous is not None:
+            previous_answer = run(call['name'], previous)
+            comparison = compare_answers(call['name'], answer, previous_answer, period, previous)
+            item.update(compare_to=previous, previous_answer=previous_answer, comparison=comparison)
+        results.append(item)
     return results
+
+
+def _result_text(item):
+    """Karşılaştırma varsa önce farkı, sonra iki dönemin ayrıntılarını göster."""
+    parts = [item['comparison']['text']] if 'comparison' in item else []
+    parts += [answer.get('text', '') for answer in (item['answer'], item.get('previous_answer') or {})]
+    return '\n\n'.join(dict.fromkeys(part for part in parts if part))  # aynı uyarı iki kez yazılmasın
 
 
 def answer_with_tools(question, path, config, reference_date, *, model=None, transport=None, returns_rule=None):
@@ -208,5 +269,5 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     return {
         'status': 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable',
         'tool_calls': choice['calls'], 'results': results,
-        'text': '\n\n'.join(item['answer'].get('text', '') for item in results if item['answer'].get('text')),
+        'text': '\n\n'.join(text for text in map(_result_text, results) if text),
     }

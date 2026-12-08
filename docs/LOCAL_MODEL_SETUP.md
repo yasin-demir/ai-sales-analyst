@@ -20,7 +20,17 @@ Proje kökünden:
 
 Örnek veriler sentetiktir. Beklenen: Eylül satış 100.000 TRY, kâr 12.000 TRY; Ekim satış 120.000 TRY, kâr 15.000 TRY. Kasım kaydı bu iki tamamlanmış ayın dışında kalır.
 
-`--provider ollama` yerel modeli seçer. Bu seçenek olmadan eski OpenAI varsayılanı korunur. `--model` verilmezse `OLLAMA_MODEL`, o da yoksa `qwen3:4b` kullanılır. `.env` otomatik okunmaz. `--reference-date` işletmenin referans takvim tarihidir; dosyada bulunmayan aylar sıfır kabul edilmez.
+`--provider ollama` yerel modeli seçer. Bu seçenek olmadan eski OpenAI varsayılanı korunur. `--model` verilmezse `OLLAMA_MODEL`, o da yoksa `qwen3:4b-instruct` kullanılır (8 Aralık 2026'dan beri; Thinking sürümü `qwen3:4b` hâlâ `--model qwen3:4b` ile seçilebilir). 8 Aralık'ta 14 soruluk kontrol `qwen3:4b-instruct` ile 45 saniyede **11/14** geçti; üç hata da "geçen aya göre" tipi sorularda açıklama istemek yerine `unsupported` döndü (yanlış rakam üretilmedi). `.env` otomatik okunmaz. `--reference-date` işletmenin referans takvim tarihidir; dosyada bulunmayan aylar sıfır kabul edilmez.
+
+### Yeni beyin: native tool calling (`--tools`)
+
+`--tools`, soruyu `src/sales_tools.py` üzerinden cevaplar. Model bir araç (satış, adet, kâr, iade, sipariş) ve kullanıcının söylediği dönemi bir forma yazar. Tarihleri `src/period_resolver.py`, rakamları ve farkı Python hesaplar. Karşılaştırma sorularında model ikinci dönemi `compare_to` alanına yazar. Python dönem sırasını düzeltir, aynı iki dönemi ve ay adı yerine göreli ay yazılmasını yakalayıp kullanıcıya sorar, eşit olmayan dönem uzunluklarında uyarır. Şimdilik `--interactive`, Trendyol ve sipariş biçimi seçenekleriyle birlikte kullanılamaz.
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m src.cli ask-ai examples/completed_months_sales.csv --config examples/completed_months_mapping.json --reference-date 2026-11-15 --provider ollama --tools --question "Ekim satışım Eylül'e göre nasıl?"
+```
+
+Beklenen: Ekim 120.000 TL, Eylül 100.000 TL, fark 20.000 TL artış (%20). 8 Aralık 2026'da `qwen3:4b-instruct` ile 16 soruluk deneme (`learning/adim4_karsilastirma.py`, 10 tek dönem + 6 karşılaştırma) Python korumalarıyla 16/16 doğru dönemlere çözüldü. Araç tanımları büyüdüğü için bu yol `num_ctx: 8192` kullanır.
 
 Satış farkının bileşenlerini sormak için sipariş numaralı sentetik dosya:
 

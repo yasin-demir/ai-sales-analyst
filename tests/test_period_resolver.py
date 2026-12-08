@@ -2,8 +2,8 @@
 from datetime import date
 import unittest
 
-from src.period_resolver import (PeriodError, align_period_years, ensure_question_years_used, is_complete_month,
-                                 resolve_period_spec)
+from src.period_resolver import (PeriodError, align_period_years, ensure_question_months_used, ensure_question_years_used,
+                                 is_complete_month, question_months, resolve_period_spec)
 
 
 TODAY = date(2026, 12, 7)
@@ -125,6 +125,23 @@ class AlignPeriodYearsTests(unittest.TestCase):
                 ensure_question_years_used(question, aligned)
         ensure_question_years_used('Geçen ay satış ve 2025 kârı', [
             {'type': 'relative_month', 'months_ago': 1}, {'type': 'year', 'year': 2025}])
+
+
+
+class QuestionMonthTests(unittest.TestCase):
+    def test_month_names_with_suffixes_and_capitals_are_found(self):
+        self.assertEqual(question_months("EKİM satışım Eylül'e göre, Şubat'ta ve aralıkta?"), {10, 9, 2, 12})
+        self.assertEqual(question_months('Geçen ay ne kadar sattım?'), set())
+
+    def test_each_named_month_must_appear_in_a_form(self):
+        ensure_question_months_used('1-15 Ekim arası', [{'type': 'range', 'start': {'month': 10, 'day': 1},
+                                                        'end': {'month': 10, 'day': 15}}])
+        ensure_question_months_used('Kasım-Ocak arası', [{'type': 'range', 'start': {'month': 11, 'day': 1},
+                                                         'end': {'month': 1, 'day': 31}}])
+        ensure_question_months_used('Geçen ay', [{'type': 'relative_month', 'months_ago': 1}])
+        with self.assertRaises(PeriodError):
+            ensure_question_months_used('Ekim ile Eylül', [{'type': 'relative_month', 'months_ago': 0},
+                                                          {'type': 'month', 'month': 9}])
 
 
 if __name__ == '__main__':

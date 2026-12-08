@@ -40,6 +40,8 @@ def main(argv=None):
             command.add_argument('--provider',choices=['openai','ollama'],default='openai',help='Use ollama for local inference without an API key')
             command.add_argument('--model',help='Model name; defaults to the selected provider setting')
             command.add_argument('--interactive',action='store_true',help='Continue the conversation with local Ollama')
+            command.add_argument('--tools',action='store_true',
+                                 help='Use native tool calling (sales_tools): structured periods and comparisons; ollama only')
             command.add_argument('--returns-rule',type=Path,help='Reviewed return marker rule for this file format')
             command.add_argument('--trendyol-returns',action='store_true',help='Read a Trendyol return XLSX without mapping settings')
             command.add_argument('--sales-file',type=Path,help='Sales XLSX for matching Trendyol returns to original orders')
@@ -71,6 +73,12 @@ def main(argv=None):
             parser.error('--sales-file requires --trendyol-returns.')
         elif not args.config or not args.reference_date:
             parser.error('ask-ai requires --config and --reference-date unless --trendyol-returns is set.')
+        if args.tools:
+            if args.provider != 'ollama':
+                parser.error('--tools requires --provider ollama.')
+            if (args.interactive or args.trendyol_returns or args.sales_total_per_order
+                    or args.one_row_per_order or args.order_count_column is not None):
+                parser.error('--tools cannot be combined with --interactive, --trendyol-returns or order format options yet.')
         if args.sales_file and args.sales_file.resolve() == args.file.resolve():
             parser.error('Satış ve iade için iki ayrı Excel dosyası seç.')
     if args.command=='questions':
@@ -112,12 +120,20 @@ def main(argv=None):
                 if args.returns_rule:
                     from .returns import load_return_rule
                     options['returns_rule'] = load_return_rule(args.returns_rule)
-                if args.provider=='ollama':
-                    from .intent_ollama import answer_natural_language
+                if args.tools:
+                    # Yeni beyin: native tool calling. Model araç + dönem formu seçer, Python hesaplar.
+                    from .sales_tools import answer_with_tools
+                    result = answer_with_tools(args.question, args.file, config, reference_date, model=args.model,
+                                               returns_rule=options.get('returns_rule'))
                 else:
-                    from .intent_ai import answer_natural_language
-                # Modelin yorumladığı soruyu çalıştır ve metinle birlikte sayısal cevabı al.
-                if args.interactive:
+                    if args.provider=='ollama':
+                        from .intent_ollama import answer_natural_language
+                    else:
+                        from .intent_ai import answer_natural_language
+                # Eski beyin: modelin yorumladığı soruyu çalıştır ve metinle birlikte sayısal cevabı al.
+                if args.tools:
+                    pass  # cevap yukarıda hazırlandı
+                elif args.interactive:
                     from .conversation import run_conversation
 
                     def answer_turn(question, previous):

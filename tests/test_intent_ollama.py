@@ -45,7 +45,7 @@ class OllamaTests(unittest.TestCase):
             result = interpret_question('Son iki tamamlanmış ayı karşılaştır',
                                         transport=lambda payload: calls.append(payload) or response())
         self.assertEqual(result, READY)
-        self.assertEqual(calls[0]['model'], 'qwen3:4b')
+        self.assertEqual(calls[0]['model'], 'qwen3:4b-instruct')
         self.assertFalse(calls[0]['think'])
         self.assertFalse(calls[0]['stream'])
         self.assertEqual(calls[0]['options']['num_ctx'], 4096)

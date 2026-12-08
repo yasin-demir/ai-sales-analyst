@@ -198,6 +198,45 @@ def ensure_question_years_used(question, specs):
         raise PeriodError(YEAR_QUESTION)
 
 
+_MONTH_STEMS = ('ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran',
+                'temmuz', 'agustos', 'eylul', 'ekim', 'kasim', 'aralik')
+_MONTH_IN_TEXT = re.compile(r'\b(' + '|'.join(_MONTH_STEMS) + r')')  # ay adı kelime başında
+_ASCII = str.maketrans('çğıöşüâî', 'cgiosuai')
+MONTH_QUESTION = 'Sorudaki ayı döneme yerleştiremedim. Ayı açıkça yazar mısın? Örneğin: Ekim 2026 ile Eylül 2026.'
+
+
+def question_months(question):
+    """Soru metninde adı geçen aylar (1–12). 'Eylül'e', 'Ekim'de' gibi ekli hâller de sayılır."""
+    text = question.replace('İ', 'i').replace('I', 'ı').lower().translate(_ASCII)
+    return {_MONTH_STEMS.index(stem) + 1 for stem in _MONTH_IN_TEXT.findall(text)}
+
+
+def _form_months(spec):
+    """Formun açıkça içerdiği aylar. Göreli formlar (bu ay, geçen ay, son 3 ay) hiçbir ayı adıyla içermez."""
+    if not isinstance(spec, dict):
+        return set()
+    if spec.get('type') == 'year':
+        return set(range(1, 13))
+    if spec.get('type') in ('month', 'date') and isinstance(spec.get('month'), int):
+        return {spec['month']}
+    if spec.get('type') == 'range' and all(isinstance(spec.get(k), dict) and isinstance(spec[k].get('month'), int)
+                                           for k in ('start', 'end')):
+        first, last = spec['start']['month'], spec['end']['month']
+        span = (last - first) % 12
+        return {(first - 1 + step) % 12 + 1 for step in range(span + 1)}
+    return set()
+
+
+def ensure_question_months_used(question, specs):
+    """Sorudaki her ay adı en az bir formda yer almalı.
+
+    Model 'Ekim'i Eylül'le karşılaştır' sorusunu 'bu ay / geçen ay' diye yazarsa başka ayların rakamı gösterilirdi.
+    """
+    used = set().union(*(_form_months(spec) for spec in specs)) if specs else set()
+    if question_months(question) - used:
+        raise PeriodError(MONTH_QUESTION)
+
+
 def is_complete_month(start, end):
     """Aralık tek bir takvim ayının tamamı mı?"""
     return start.day == 1 and start.year == end.year and start.month == end.month \

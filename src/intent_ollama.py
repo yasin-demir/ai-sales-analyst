@@ -214,9 +214,13 @@ def _send(payload):
 
 
 
+# Thinking sürümü (qwen3:4b) think=False'u yok sayıyor ve ~2 dk sürüyor; instruct sürümü düşünmeden cevaplar.
+DEFAULT_LOCAL_MODEL = 'qwen3:4b-instruct'
+
+
 def _local_model(model):
     """Boş veya bulut model adını yerel çağrıdan önce reddet."""
-    model = model if model is not None else os.environ.get('OLLAMA_MODEL', 'qwen3:4b')
+    model = model if model is not None else os.environ.get('OLLAMA_MODEL', DEFAULT_LOCAL_MODEL)
     if not isinstance(model, str) or not model.strip() or 'cloud' in model.lower():
         raise ValueError('Use a nonempty local model name; cloud models are not supported here.')
     return model.strip()

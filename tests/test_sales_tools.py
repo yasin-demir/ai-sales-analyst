@@ -4,7 +4,11 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
 
+from src.cli import main as cli_main
 from src.importing import ImportConfig
 from src.sales_tools import TOOLS, answer_with_tools, build_payload, parse_tool_calls, tool_schemas
 
@@ -63,6 +67,21 @@ class ParseToolCallsTests(unittest.TestCase):
             with self.subTest(reply=reply), self.assertRaises(ValueError):
                 parse_tool_calls(reply)
 
+    def test_compare_to_is_kept_and_unspecified_compare_to_is_dropped(self):
+        this_month = {'type': 'relative_month', 'months_ago': 0}
+        choice = parse_tool_calls(model_reply(
+            ('get_total_sales', {'period': this_month, 'compare_to': json.dumps(LAST_MONTH)}),
+            ('get_net_profit', {'period': LAST_MONTH, 'compare_to': {'type': 'unspecified'}}),
+        ))
+        self.assertEqual(choice['calls'], [
+            {'name': 'get_total_sales', 'period': this_month, 'compare_to': LAST_MONTH},
+            {'name': 'get_net_profit', 'period': LAST_MONTH},
+        ])
+        with self.assertRaises(ValueError):
+            parse_tool_calls(model_reply(('get_total_sales', {'period': LAST_MONTH, 'compare_to': 'dün'})))
+        with self.assertRaises(ValueError):
+            parse_tool_calls(model_reply(('get_total_sales', {'compare_to': LAST_MONTH})))
+
 
 class AnswerWithToolsTests(unittest.TestCase):
     def setUp(self):
@@ -119,12 +138,103 @@ class AnswerWithToolsTests(unittest.TestCase):
         self.assertIn('henüz gelmedi', result['text'])
         self.assertNotIn('results', result)
 
+    def test_compare_to_shows_python_difference_and_percent(self):
+        october, september = {'type': 'month', 'month': 10}, {'type': 'month', 'month': 9}
+        result = self.ask(model_reply(('get_total_sales', {'period': october, 'compare_to': september})),
+                          question="Ekim satışım Eylül'e göre nasıl?")
+        self.assertEqual(result['status'], 'ok')
+        rows = result['results'][0]['comparison']['rows']
+        self.assertEqual(rows, [{'unit': 'TRY', 'current': 120000.0, 'previous': 40000.0,
+                                 'difference': 80000.0, 'percent': 200.0}])
+        self.assertTrue(result['text'].startswith('Karşılaştırma (Satış tutarı)'))
+        self.assertNotIn('gün sayısı farklı', result['text'])  # iki tam ay: 31 / 30 gün sorun değil
+        self.assertIn('80.000 TL arttı (%200,00)', result['text'])
+
+    def test_unequal_period_lengths_are_flagged(self):
+        result = self.ask(model_reply(('get_net_profit', {'period': {'type': 'relative_month', 'months_ago': 0},
+                                                          'compare_to': LAST_MONTH})))
+        comparison = result['results'][0]['comparison']
+        self.assertEqual(comparison['rows'][0]['difference'], 999999.0 - 15000.0)
+        self.assertIn('gün sayısı farklı (15 gün / 31 gün)', result['text'])
+
+    def test_missing_compared_period_gives_no_difference(self):
+        result = self.ask(model_reply(('get_total_sales', {'period': LAST_MONTH,
+                                                           'compare_to': {'type': 'month', 'month': 8}})))
+        comparison = result['results'][0]['comparison']
+        self.assertEqual(comparison['status'], 'unavailable')
+        self.assertIn('fark hesaplanmadı', result['text'])
+        self.assertIn('120.000', result['text'])
+
+    def test_reversed_comparison_order_is_fixed_by_python(self):
+        result = self.ask(model_reply(('get_total_sales', {'period': {'type': 'month', 'month': 9},
+                                                           'compare_to': {'type': 'month', 'month': 10}})),
+                          question='Eylül ile Ekim satışlarını karşılaştır.')
+        item = result['results'][0]
+        self.assertEqual((item['period']['start'], item['compare_to']['start']), ('2026-10-01', '2026-09-01'))
+        self.assertEqual(item['comparison']['rows'][0]['difference'], 80000.0)
+
+    def test_same_comparison_written_in_both_orders_runs_once(self):
+        september, october = {'type': 'month', 'month': 9}, {'type': 'month', 'month': 10}
+        result = self.ask(model_reply(('get_total_sales', {'period': september, 'compare_to': october}),
+                                      ('get_total_sales', {'period': october, 'compare_to': september})),
+                          question='Eylül ile Ekim satışlarını karşılaştır.')
+        self.assertEqual(len(result['results']), 1)
+        self.assertEqual(result['text'].count('Karşılaştırma'), 1)
+
+    def test_identical_compared_periods_ask_instead_of_showing_zero_change(self):
+        same = {'type': 'same_days_last_month'}
+        result = self.ask(model_reply(('get_order_count', {'period': same, 'compare_to': same})))
+        self.assertEqual(result['status'], 'needs_clarification')
+        self.assertIn('iki dönem aynı', result['text'])
+
+    def test_month_names_written_as_relative_months_ask_the_user(self):
+        reply = model_reply(('get_total_sales', {'period': {'type': 'relative_month', 'months_ago': 0},
+                                                 'compare_to': LAST_MONTH}))
+        result = self.ask(reply, question="Ekim satışım Eylül'e göre nasıl?")
+        self.assertEqual(result['status'], 'needs_clarification')
+        self.assertIn('ayı', result['text'])
+        self.assertNotIn('results', result)
+
     def test_text_reply_without_tools_is_returned_as_clarification(self):
         reply = model_reply(content='Ürün filtresi desteklenmiyor.')
         reply['message']['tool_calls'] = []
         result = self.ask(reply)
         self.assertEqual(result, {'status': 'needs_clarification', 'tool_calls': [],
                                   'text': 'Ürün filtresi desteklenmiyor.'})
+
+
+class CliToolsTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = Path(directory.name)
+        (self.folder / 'sales.csv').write_text('date,sales\n2026-09-01,40000\n2026-10-01,50000\n', encoding='utf-8')
+        ImportConfig(mapping={'date': 'date', 'sales': 'sales'}, mapping_reviewed=True,
+                     currency='TRY').save(self.folder / 'mapping.json')
+
+    def run_cli(self, *extra, reply=None):
+        args = ['ask-ai', str(self.folder / 'sales.csv'), '--config', str(self.folder / 'mapping.json'),
+                '--reference-date', '2026-11-15', '--provider', 'ollama', '--question', 'Ekim Eylül farkı?', *extra]
+        stdout = StringIO()
+        with patch('src.sales_tools._send', return_value=reply) as send, redirect_stdout(stdout):
+            code = cli_main(args)
+        return code, stdout.getvalue(), send
+
+    def test_tools_flag_answers_through_native_tool_calling(self):
+        reply = model_reply(('get_total_sales', {'period': {'type': 'month', 'month': 10},
+                                                 'compare_to': {'type': 'month', 'month': 9}}))
+        output = self.folder / 'answer.json'
+        code, stdout, send = self.run_cli('--tools', '--output', str(output), reply=reply)
+        self.assertEqual(code, 0)
+        self.assertIn('10.000 TL arttı (%25,00)', stdout)
+        self.assertIn('tools', send.call_args.args[0])
+        self.assertEqual(json.loads(output.read_text(encoding='utf-8'))['status'], 'ok')
+
+    def test_tools_flag_rejects_unsupported_combinations(self):
+        for extra in (['--tools', '--interactive'], ['--tools', '--one-row-per-order']):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit), redirect_stdout(StringIO()), \
+                    patch('sys.stderr', StringIO()):
+                self.run_cli(*extra)
 
 
 if __name__ == '__main__':
