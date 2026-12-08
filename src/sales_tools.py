@@ -19,6 +19,7 @@ from .period_resolver import (PERIOD_TYPES, UNITS, PeriodError, align_period_yea
 from .period_sales import period_sales_answer
 from .query_filters import FILTER_FIELDS, FilterError, filter_note, resolve_filters
 from .query_rank import ranked_answer
+from .query_ratios import RATIOS, compare_ratios, ratio_answer, ratio_ranked_answer, ratio_trend_answer
 from .query_trend import month_runs, joined, trend_answer
 from .returns import product_returns_answer
 
@@ -83,6 +84,10 @@ METRICS = {
                lambda ctx, period: order_count_answer(ctx['path'], ctx['config'], period,
                                                       allow_average=ctx.get('returns_rule') is None)),
 }
+# Oranlar (query_ratios): karşılaştırma anahtarı yok, iki dönemi compare_ratios kıyaslar.
+for _ratio in RATIOS:
+    METRICS[_ratio] = (None, lambda ctx, period, metric=_ratio: ratio_answer(
+        ctx['path'], ctx['config'], period, metric, returns_rule=ctx.get('returns_rule')))
 GROUP_BY = ('product', 'category', 'region', 'month')
 ORDERS = ('desc', 'asc')
 MAX_LIMIT = 50
@@ -91,8 +96,11 @@ METRIC_DESCRIPTION = (
     "Hangi ölçü. sales = satış TUTARI, ciro ('ne kadar sattım', 'kaç liralık', 'en çok satan'). "
     "units = satılan ürün ADEDİ ('kaç tane', 'kaç ürün/parça sattım'). "
     "profit = kâr veya zarar ('ne kadar kazandım', 'bana ne kaldı', 'zarar ettiren', 'kâr getiren'). "
-    "returns = iade edilen ürünler, iade adedi ve tutarı (iade ORANI değil). "
-    "orders = SİPARİŞ sayısı ('kaç sipariş')."
+    "returns = iade edilen ürünler, iade adedi ve tutarı (oran için return_rate). "
+    "orders = SİPARİŞ sayısı ('kaç sipariş'). "
+    "margin = kâr MARJI yüzdesi ('kâr marjım', 'yüzde kaç kâr ediyorum', 'en kârlı oranlı ürün'). "
+    "avg_order_value = sipariş başına ORTALAMA tutar ('ortalama sepet', 'sipariş başına ne kadar'). "
+    "return_rate = iade ORANI yüzdesi ('iade oranım', 'yüzde kaçı iade geliyor')."
 )
 GROUP_BY_DESCRIPTION = (
     "Yalnızca kullanıcı ürün, kategori, bölge veya ay BAZINDA döküm/sıralama isterse yaz: "
@@ -129,7 +137,8 @@ QUERY_PARAMETERS = {
     'required': ['metric', 'period'],
 }
 QUERY_DESCRIPTION = (
-    "Kullanıcının satış dosyasından bir ölçüyü (satış, adet, kâr, iade, sipariş) seçilen dönem için hesaplar. "
+    "Kullanıcının satış dosyasından bir ölçüyü (satış, adet, kâr, iade, sipariş) veya oranı (kâr marjı, "
+    "ortalama sipariş tutarı, iade oranı) seçilen dönem için hesaplar. "
     "İsteğe bağlı olarak iki dönemi karşılaştırır (compare_to), ürün/kategori/bölge bazında sıralar veya aylık "
     "trend çıkarır (group_by) ve belirli bir ürün/kategori/bölgeyle sınırlar (filters)."
 )
@@ -145,7 +154,9 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
   group_by=month. Trend sorusunda dönem söylenmediyse period.type=unspecified yaz (bütün dosya kullanılır).
 - Belirli bir ürün, kategori veya bölge (şehir) sorulursa filters kullan; adı kullanıcının yazdığı gibi yaz,
   dosyadaki karşılığını araç bulur.
-- Tahmin, iptal, iade oranı, kâr marjı gibi aracın kapsamadığı isteklerde araç çağırma; bunun desteklenmediğini
+- Oran sorularında oran ölçüsünü seç: kâr marjı → margin, ortalama sipariş/sepet tutarı → avg_order_value,
+  iade oranı → return_rate. 'Kâr' tutarı soruluyorsa profit, yüzdesi soruluyorsa margin.
+- Tahmin, iptal oranı, dönüşüm oranı gibi aracın kapsamadığı isteklerde araç çağırma; bunun desteklenmediğini
   kısaca söyle.
 """
 
@@ -327,6 +338,14 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
 
     def run(call, period, config):
         bounds = {'start': period['start'], 'end': period['end']}
+        if call['metric'] in RATIOS:
+            if call.get('group_by') == 'month':
+                return ratio_trend_answer(path, config, bounds, call['metric'], returns_rule=returns_rule,
+                                          whole_file=period['rule'] == 'whole_file')
+            if _is_ranking(call):
+                return ratio_ranked_answer(path, config, bounds, call['metric'], call['group_by'],
+                                           order=call['order'], limit=call['limit'], returns_rule=returns_rule,
+                                           whole_file=period['rule'] == 'whole_file')
         if call.get('group_by') == 'month':
             return trend_answer(path, config, bounds, call['metric'], returns_rule=returns_rule,
                                 whole_file=period['rule'] == 'whole_file')
@@ -361,7 +380,10 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
         answer = item['answer'] = run(call, period, scoped)
         if previous is not None:
             previous_answer = run(call, previous, scoped)
-            comparison = compare_answers(METRICS[call['metric']][0], answer, previous_answer, period, previous)
+            if call['metric'] in RATIOS:
+                comparison = compare_ratios(call['metric'], answer, previous_answer, period, previous)
+            else:
+                comparison = compare_answers(METRICS[call['metric']][0], answer, previous_answer, period, previous)
             item.update(compare_to=previous, previous_answer=previous_answer, comparison=comparison)
         # Yalnızca gerçekten hesaplanan dönemler için: sonuç yoksa "hesaplandı" demek yanlış olur.
         checked = [(period, answer)] + ([(previous, item['previous_answer'])] if previous else [])
