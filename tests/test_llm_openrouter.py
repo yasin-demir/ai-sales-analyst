@@ -28,7 +28,7 @@ class PayloadTests(unittest.TestCase):
             payload = build_payload('Geçen ay ne kadar sattım?')
         self.assertEqual(payload['model'], DEFAULT_OPENROUTER_MODEL)
         self.assertEqual(payload['messages'][1], {'role': 'user', 'content': 'Geçen ay ne kadar sattım?'})
-        self.assertEqual(len(payload['tools']), 5)
+        self.assertEqual([tool['function']['name'] for tool in payload['tools']], ['query'])
         self.assertEqual(payload['tool_choice'], 'auto')
         self.assertEqual(payload['provider'], {'data_collection': 'deny',
                                                'sort': {'by': 'price', 'partition': 'none'}})

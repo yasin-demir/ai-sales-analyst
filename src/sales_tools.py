@@ -17,6 +17,7 @@ from .period_quantity import period_quantity_answer
 from .period_resolver import (PERIOD_TYPES, UNITS, PeriodError, align_period_years, ensure_question_months_used,
                               ensure_question_years_used, is_complete_month, resolve_period_spec)
 from .period_sales import period_sales_answer
+from .query_rank import ranked_answer
 from .returns import product_returns_answer
 
 
@@ -60,66 +61,84 @@ COMPARE_DESCRIPTION = (
     "'Bu ay, geçen ayın aynı günlerine göre' → period: relative_month months_ago=0, compare_to: same_days_last_month. "
     "Karşılaştırma yoksa bu alanı hiç yazma."
 )
-PERIOD_PARAMETER = {
+# Ölçü → (period_comparison'daki karşılaştırma anahtarı, Python hesabı). Hesap fonksiyonları ölçü katmanıdır:
+# her biri kendi kurallarını (iade/iptal ayrımı, benzersiz sipariş kimliği, eksik gider uyarısı) bilir.
+METRICS = {
+    'sales': ('get_total_sales',
+              lambda ctx, period: period_sales_answer(ctx['path'], ctx['config'], period,
+                                                      returns_rule=ctx.get('returns_rule'))),
+    'units': ('get_units_sold',
+              lambda ctx, period: period_quantity_answer(ctx['path'], ctx['config'], period,
+                                                         returns_rule=ctx.get('returns_rule'),
+                                                         completed_month=ctx['period_rule'] == 'complete_month')),
+    'profit': ('get_net_profit',
+               lambda ctx, period: period_profit_answer(ctx['path'], ctx['config'], period,
+                                                        returns_rule=ctx.get('returns_rule'))),
+    'returns': ('get_returns',
+                lambda ctx, period: product_returns_answer(ctx['path'], ctx['config'], period,
+                                                           ctx.get('returns_rule'))),
+    'orders': ('get_order_count',
+               lambda ctx, period: order_count_answer(ctx['path'], ctx['config'], period,
+                                                      allow_average=ctx.get('returns_rule') is None)),
+}
+GROUP_BY = ('product', 'category', 'region')
+ORDERS = ('desc', 'asc')
+MAX_LIMIT = 50
+
+METRIC_DESCRIPTION = (
+    "Hangi ölçü. sales = satış TUTARI, ciro ('ne kadar sattım', 'kaç liralık', 'en çok satan'). "
+    "units = satılan ürün ADEDİ ('kaç tane', 'kaç ürün/parça sattım'). "
+    "profit = kâr veya zarar ('ne kadar kazandım', 'bana ne kaldı', 'zarar ettiren', 'kâr getiren'). "
+    "returns = iade edilen ürünler, iade adedi ve tutarı (iade ORANI değil). "
+    "orders = SİPARİŞ sayısı ('kaç sipariş')."
+)
+GROUP_BY_DESCRIPTION = (
+    "Yalnızca kullanıcı ürün, kategori veya bölge BAZINDA döküm/sıralama isterse yaz: "
+    "'en çok satan ürünler' → product, 'kategorilere göre satış' → category, 'bölgelere göre' → region. "
+    "Tek bir toplam soruluyorsa hiç yazma."
+)
+ORDER_DESCRIPTION = (
+    "Yalnızca group_by ile: desc = en çok / en yüksek (varsayılan), asc = en az / en düşük. "
+    "'En az satan ürünler' → asc. 'En çok zarar ettiren ürünler' → metric=profit, order=asc."
+)
+LIMIT_DESCRIPTION = "Yalnızca group_by ile, kaç satır: 'en çok satan 5 ürün' → 5. Sayı söylenmediyse yazma (10 gösterilir)."
+
+QUERY_PARAMETERS = {
     'type': 'object',
     'properties': {
+        'metric': {'type': 'string', 'enum': list(METRICS), 'description': METRIC_DESCRIPTION},
         'period': {'type': 'object', 'description': PERIOD_DESCRIPTION,
                    'properties': _PERIOD_FIELDS, 'required': ['type']},
         'compare_to': {'type': 'object', 'description': COMPARE_DESCRIPTION,
                        'properties': _PERIOD_FIELDS, 'required': ['type']},
+        'group_by': {'type': 'string', 'enum': list(GROUP_BY), 'description': GROUP_BY_DESCRIPTION},
+        'order': {'type': 'string', 'enum': list(ORDERS), 'description': ORDER_DESCRIPTION},
+        'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_LIMIT, 'description': LIMIT_DESCRIPTION},
     },
-    'required': ['period'],
+    'required': ['metric', 'period'],
 }
+QUERY_DESCRIPTION = (
+    "Kullanıcının satış dosyasından bir ölçüyü (satış, adet, kâr, iade, sipariş) seçilen dönem için hesaplar. "
+    "İsteğe bağlı olarak iki dönemi karşılaştırır (compare_to) veya ürün/kategori/bölge bazında sıralar (group_by)."
+)
 
-# Ad → (modelin gördüğü açıklama, Python hesabı). Açıklamalar modelin tek seçim kaynağıdır.
-TOOLS = {
-    'get_total_sales': (
-        "Seçilen dönemdeki toplam satış TUTARINI (ciro, kaç liralık satış) hesaplar. "
-        "'Ne kadar sattım', 'cirom ne kadar', 'kaç liralık satış' soruları içindir; ürün adedi için kullanma.",
-        lambda ctx, period: period_sales_answer(ctx['path'], ctx['config'], period,
-                                                returns_rule=ctx.get('returns_rule')),
-    ),
-    'get_units_sold': (
-        "Seçilen dönemde satılan toplam ÜRÜN ADEDİNİ (kaç tane / kaç parça ürün) hesaplar. "
-        "Para tutarı veya sipariş sayısı için kullanma.",
-        lambda ctx, period: period_quantity_answer(ctx['path'], ctx['config'], period,
-                                                   returns_rule=ctx.get('returns_rule'),
-                                                   completed_month=ctx['period_rule'] == 'complete_month'),
-    ),
-    'get_net_profit': (
-        "Seçilen dönemdeki toplam kâr veya zararı (para kazandım mı, bana ne kaldı, net kâr) hesaplar.",
-        lambda ctx, period: period_profit_answer(ctx['path'], ctx['config'], period,
-                                                 returns_rule=ctx.get('returns_rule')),
-    ),
-    'get_returns': (
-        "Seçilen dönemde iade edilen ürünleri, iade adedini ve iade tutarını listeler. "
-        "Sipariş iptalleri ve satışa göre iade oranı (yüzde) bu aracın kapsamında değildir.",
-        lambda ctx, period: product_returns_answer(ctx['path'], ctx['config'], period, ctx.get('returns_rule')),
-    ),
-    'get_order_count': (
-        "Seçilen dönemde alınan SİPARİŞ sayısını hesaplar. Ürün adedi veya satış tutarı için kullanma.",
-        lambda ctx, period: order_count_answer(ctx['path'], ctx['config'], period,
-                                               allow_average=ctx.get('returns_rule') is None),
-    ),
-}
-
-SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusunu cevaplamak için yalnızca verilen araçları çağır.
-- Hesap yapma, sayı uydurma. Hesabı araçlar yapar.
-- Yalnızca sorulan ölçüler için araç çağır. Soru birden fazla ölçü istiyorsa her ölçü için ayrı araç çağır.
+SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusunu cevaplamak için yalnızca query aracını çağır.
+- Hesap yapma, sayı uydurma. Hesabı araç yapar.
+- Her ölçü için ayrı query çağır: 'satış ve kâr' → iki çağrı (metric=sales, metric=profit).
 - Dönemi period formuna kullanıcının söylediği gibi yaz. Tarih hesaplama, söylenmeyen yılı yazma.
 - Soruda dönem yoksa period.type=unspecified yaz; bu ayı veya bugünü varsayma.
-- İki dönem karşılaştırılıyorsa tek araç çağır: yeni dönemi period'a, öncekini compare_to'ya yaz.
-  Ölçü söylenmemişse ('geçen aya göre nasılım?') get_total_sales kullan.
-- Ürün/kategori/bölge filtresi, tahmin, iptal veya iade oranı gibi araçların kapsamadığı isteklerde
-  araç çağırma; bunun desteklenmediğini kısaca söyle.
+- İki dönem karşılaştırılıyorsa tek çağrı yap: yeni dönemi period'a, öncekini compare_to'ya yaz.
+  Ölçü söylenmemişse ('geçen aya göre nasılım?') metric=sales kullan.
+- 'En çok satan ürünler', 'kategorilere göre kâr' gibi dökümlerde group_by kullan.
+- Belirli bir ürün/kategori/bölge filtresi, aylık trend, tahmin, iptal veya iade oranı gibi aracın kapsamadığı
+  isteklerde araç çağırma; bunun desteklenmediğini kısaca söyle.
 """
 
 
 def tool_schemas():
-    """/chat/completions 'tools' alanı için OpenAI formatında fonksiyon tanımları."""
-    return [{'type': 'function', 'function': {'name': name, 'description': description,
-                                              'parameters': PERIOD_PARAMETER}}
-            for name, (description, _handler) in TOOLS.items()]
+    """/chat/completions 'tools' alanı için OpenAI formatında tek fonksiyon tanımı."""
+    return [{'type': 'function', 'function': {'name': 'query', 'description': QUERY_DESCRIPTION,
+                                              'parameters': QUERY_PARAMETERS}}]
 
 
 def build_payload(question, model=None):
@@ -130,8 +149,8 @@ def parse_tool_calls(response):
     """OpenAI formatındaki model yanıtını doğrula. Araç çağrıları veya araçsız metin cevabı döndür.
 
     Okunan kısım: choices[0].finish_reason ve choices[0].message.{content, tool_calls}.
-    Dönen sözlük: {'calls': [{'name', 'period'[, 'compare_to']}...], 'text': str}. Kayıt dışı araç, eksik ya da
-    geçersiz argüman ValueError yükseltir; böylece hiçbir hesap yanlış girdiyle çalışmaz.
+    Dönen sözlük: {'calls': [{'metric', 'period'[, 'compare_to', 'group_by', 'order', 'limit']}...], 'text': str}.
+    Kayıt dışı araç, eksik ya da geçersiz argüman ValueError yükseltir; böylece hiçbir hesap yanlış girdiyle çalışmaz.
     """
     if not isinstance(response, dict) or 'error' in response:
         raise ValueError('Model service returned an error instead of an answer; no tool was executed.')
@@ -147,29 +166,57 @@ def parse_tool_calls(response):
     calls, seen = [], set()
     for raw in message.get('tool_calls') or []:
         function = raw.get('function') if isinstance(raw, dict) else None
-        if not isinstance(function, dict) or function.get('name') not in TOOLS:
+        if not isinstance(function, dict) or function.get('name') != 'query':
             raise ValueError(f'Model requested an unknown tool: {function and function.get("name")!r}')
-        arguments = _json_object(function.get('arguments'))
-        if not isinstance(arguments, dict) or not {'period'} <= set(arguments) <= {'period', 'compare_to'}:
-            raise ValueError(f'Model sent invalid arguments for {function["name"]}: {arguments!r}')
-        call = {'name': function['name']}
-        for field in ('period', 'compare_to'):
-            if field not in arguments or (field == 'compare_to' and arguments[field] in (None, {}, '')):
-                continue
-            form = _json_object(arguments[field])
-            if not isinstance(form, dict) or form.get('type') not in PERIOD_TYPES:
-                raise ValueError(f'Model sent invalid arguments for {function["name"]}: {arguments!r}')
-            call[field] = form
-        if 'period' not in call:
-            raise ValueError(f'Model sent invalid arguments for {function["name"]}: {arguments!r}')
-        if call.get('compare_to', {}).get('type') == 'unspecified':
-            del call['compare_to']  # "karşılaştırma yok" demenin başka yolu
+        call = _query_call(_json_object(function.get('arguments')))
         key = json.dumps(call, sort_keys=True, ensure_ascii=False)
         if key not in seen:
             seen.add(key)
             calls.append(call)
     text = message.get('content') if isinstance(message.get('content'), str) else ''
     return {'calls': calls, 'text': text.strip()}
+
+
+QUERY_FIELDS = {'metric', 'period', 'compare_to', 'group_by', 'order', 'limit'}
+
+
+def _query_call(arguments):
+    """query argümanlarını doğrula ve sade bir çağrı sözlüğüne çevir. Boş isteğe bağlı alanlar atılır."""
+    def invalid():
+        return ValueError(f'Model sent invalid query arguments: {arguments!r}')
+
+    if not isinstance(arguments, dict) or not {'metric', 'period'} <= set(arguments) <= QUERY_FIELDS:
+        raise invalid()
+    if arguments['metric'] not in METRICS:
+        raise invalid()
+    call = {'metric': arguments['metric']}
+    for field in ('period', 'compare_to'):
+        if field not in arguments or (field == 'compare_to' and arguments[field] in (None, {}, '')):
+            continue
+        form = _json_object(arguments[field])
+        if not isinstance(form, dict) or form.get('type') not in PERIOD_TYPES:
+            raise invalid()
+        call[field] = form
+    if 'period' not in call:
+        raise invalid()
+    if call.get('compare_to', {}).get('type') == 'unspecified':
+        del call['compare_to']  # "karşılaştırma yok" demenin başka yolu
+    group_by = arguments.get('group_by')
+    if group_by not in (None, ''):
+        if group_by not in GROUP_BY:
+            raise invalid()
+        call['group_by'] = group_by
+        order, limit = arguments.get('order') or 'desc', arguments.get('limit')
+        if order not in ORDERS:
+            raise invalid()
+        if isinstance(limit, str) and limit.strip().isdigit():
+            limit = int(limit)  # bazı modeller sayıyı metin olarak yollar
+        if limit is None:
+            limit = 10
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
+            raise invalid()
+        call.update(order=order, limit=limit)
+    return call
 
 
 def _json_object(value):
@@ -232,25 +279,45 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
     """Seçilen araçları sırayla çalıştır. Her sonuç Python'un hesapladığı metni taşır.
 
     Bütün dönemler hesaptan önce çözülür; biri geçersizse hiçbir araç çalışmaz (PeriodError).
+    Dönemsiz bir SIRALAMA sorusu ('Hangi ürünler zarar ettiriyor?') dosyanın tamamını kullanır; toplam
+    sorularında dönem yoksa yine kullanıcıya sorulur.
     """
-    periods = [_ordered_pair(call, reference_date) for call in calls]
+    file_dates = _file_dates(path, config)
+    periods = [(_whole_file_period(file_dates, reference_date), None) if _is_undated_ranking(call)
+               else _ordered_pair(call, reference_date) for call in calls]
 
-    def run(name, period):
+    def run(call, period):
+        bounds = {'start': period['start'], 'end': period['end']}
+        if _is_ranking(call):
+            return ranked_answer(path, config, bounds, call['metric'], call['group_by'],
+                                 order=call['order'], limit=call['limit'], returns_rule=returns_rule,
+                                 whole_file=period['rule'] == 'whole_file')
         context = {'path': path, 'config': config, 'returns_rule': returns_rule, 'period_rule': period['rule']}
-        return TOOLS[name][1](context, {'start': period['start'], 'end': period['end']})
+        return METRICS[call['metric']][1](context, bounds)
 
-    record_months = _months_with_records(path, config)
+    record_months = {(day.year, day.month) for day in file_dates} if file_dates is not None else None
     results, seen = [], set()
     for call, (period, previous) in zip(calls, periods):
-        key = (call['name'], period['start'], period['end'], previous and (previous['start'], previous['end']))
+        key = (json.dumps({k: v for k, v in call.items() if k not in ('period', 'compare_to')}, sort_keys=True),
+               period['start'], period['end'], previous and (previous['start'], previous['end']))
         if key in seen:  # sırası düzeltilince aynı karşılaştırmaya dönüşen tekrar
             continue
         seen.add(key)
-        answer = run(call['name'], period)
-        item = {'tool': call['name'], 'period': period, 'answer': answer}
+        item = {'metric': call['metric'], 'period': period}
+        if _is_ranking(call):
+            item['group_by'] = call['group_by']
+        if previous is not None and _is_ranking(call):
+            # Grup bazında iki dönem karşılaştırması henüz yok: yanlış bir tablo yerine bunu açıkça söyle.
+            item['answer'] = {'status': 'unavailable', 'text': (
+                'Ürün/kategori bazında iki dönemi karşılaştırmayı henüz yapamıyorum. '
+                'İki dönemi ayrı ayrı sorabilirsin; örneğin "Ekim\'de en çok satan ürünler" ve '
+                '"Eylül\'de en çok satan ürünler".')}
+            results.append(item)
+            continue
+        answer = item['answer'] = run(call, period)
         if previous is not None:
-            previous_answer = run(call['name'], previous)
-            comparison = compare_answers(call['name'], answer, previous_answer, period, previous)
+            previous_answer = run(call, previous)
+            comparison = compare_answers(METRICS[call['metric']][0], answer, previous_answer, period, previous)
             item.update(compare_to=previous, previous_answer=previous_answer, comparison=comparison)
         # Yalnızca gerçekten hesaplanan dönemler için: sonuç yoksa "hesaplandı" demek yanlış olur.
         checked = [(period, answer)] + ([(previous, item['previous_answer'])] if previous else [])
@@ -262,12 +329,30 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
     return results
 
 
+def _is_ranking(call):
+    """İadeler zaten ürün bazında listelenir; group_by orada ayrı bir sıralama açmaz."""
+    return 'group_by' in call and call['metric'] != 'returns'
+
+
 MONTH_NAMES = ('Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
                'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık')
 
 
-def _months_with_records(path, config):
-    """Dosyada en az bir kaydı olan (yıl, ay) çiftleri. Tarih sütunu okunamazsa None: uyarı atlanır."""
+def _is_undated_ranking(call):
+    return _is_ranking(call) and call['period'].get('type') == 'unspecified' and 'compare_to' not in call
+
+
+def _whole_file_period(file_dates, reference_date):
+    """Dosyadaki ilk kayıttan son kayda (en geç bugün) uzanan dönem. Tarih okunamazsa kullanıcıya sorulur."""
+    past = [day for day in file_dates or () if day <= reference_date]
+    if not past:
+        raise PeriodError('Dosyada bugüne kadar tarihli kayıt bulamadım. Hangi dönemi soruyorsun? '
+                          'Örneğin: bu ay, geçen ay, Mart 2025.')
+    return {'start': min(past).isoformat(), 'end': max(past).isoformat(), 'rule': 'whole_file'}
+
+
+def _file_dates(path, config):
+    """Dosyadaki okunabilen kayıt tarihleri. Tarih sütunu okunamazsa None: eksik ay uyarısı atlanır."""
     column = config.mapping.get('date')
     if not column:
         return None
@@ -277,14 +362,13 @@ def _months_with_records(path, config):
         return None
     if column not in raw:
         return None
-    months = set()
+    dates = []
     for value in raw[column]:
         try:
-            parsed = parse_source_date(value, config.date_format)
+            dates.append(parse_source_date(value, config.date_format).date())
         except (ValueError, TypeError):
             continue  # okunamayan tarihleri tool'un kendi kalite kontrolü bildirir
-        months.add((parsed.year, parsed.month))
-    return months
+    return dates
 
 
 def _missing_months(period, record_months):
