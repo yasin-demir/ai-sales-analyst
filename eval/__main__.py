@@ -1,0 +1,396 @@
+"""Gerçek modelle değerlendirme: python -m eval [--only 3,14] [--group Oran]
+
+Her soru OpenRouter'daki modele sorulur, cevap üç açıdan kontrol edilir:
+1. Çağrı: ölçü, çözülen dönem(ler), grup, sıra, limit ve filtre beklenenle aynı mı?
+2. Rakam: araç sonucundaki sayı, eval/data.py'nin bağımsız pandas hesabıyla aynı mı?
+3. Davranış: hesap yapılmaması gereken sorularda araç kullanıcıya soruyor/açıklıyor mu?
+
+Çıktılar eval/reports/ altına yazılır (git'e girmez):
+  <zaman>.html  bütün sorular, beklenen/gelen çağrı ve rakam, cevabın tam metni
+  <zaman>.json  aynı sonuçlar ham haliyle; bir sonraki çalıştırma kendini buna göre kıyaslar
+  eval_data.csv sorulan sabit test dosyası
+"""
+import argparse
+from datetime import datetime
+import html
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+import src.sales_tools as tools
+from src.importing import ImportConfig
+from src.llm_openrouter import openrouter_model
+
+from . import data
+from .cases import CASES, Clarify
+
+REPORTS = Path(__file__).resolve().parent / 'reports'
+TOLERANCE = 0.01
+
+
+# --- Rakam okuma ------------------------------------------------------------------------------------------------
+
+def _answer_value(answer, metric):
+    """Aracın cevabındaki tek sayı. Hesaplanmadıysa None."""
+    if not answer or answer.get('status') not in ('ok', 'partial'):
+        return None
+    if metric == 'sales':
+        return answer['sales_totals'][0]['amount'] if answer.get('sales_totals') else None
+    if metric == 'units':
+        return answer.get('sales_quantity')
+    if metric == 'profit':
+        return answer['profit_totals'][0]['profit'] if answer.get('profit_totals') else None
+    if metric == 'orders':
+        return answer.get('order_count')
+    if metric == 'returns':
+        return float(sum(item.get('quantity') or 0 for item in answer.get('products', [])))
+    ratios = answer.get('ratios') or []
+    return ratios[0]['value'] if ratios else None
+
+
+def _same(expected, actual):
+    if expected is None or actual is None:
+        return expected is None and actual is None
+    return abs(float(expected) - float(actual)) <= TOLERANCE
+
+
+def _number(value):
+    if value is None:
+        return '—'
+    text = f'{value:,.2f}'.replace(',', '_').replace('.', ',').replace('_', '.')
+    return text.removesuffix(',00')
+
+
+def _bounds(period):
+    return (period['start'], period['end']) if period else None
+
+
+# --- Bir soruyu kontrol etme ---------------------------------------------------------------------------------------
+
+def _describe_spec(spec):
+    metric = '/'.join(spec.metric) if isinstance(spec.metric, tuple) else spec.metric
+    parts = [metric, f'{spec.period[0]} – {spec.period[1]}']
+    if spec.compare:
+        parts.append(f'önceki: {spec.compare[0]} – {spec.compare[1]}')
+    if spec.group_by:
+        parts.append(f'group_by={spec.group_by}')
+        if spec.group_by != 'month':
+            parts.append(f'order={spec.order}')
+            if spec.limit is not None:
+                parts.append(f'limit={spec.limit}')
+    if spec.filters:
+        parts.append('filtre: ' + ', '.join(f'{k}={"+".join(v)}' for k, v in spec.filters.items()))
+    if spec.unsupported:
+        parts.append('(desteklenmiyor, açıkça söylenmeli)')
+    return ' · '.join(parts)
+
+
+def _describe_item(item, call):
+    parts = [item['metric'], f"{item['period']['start']} – {item['period']['end']}"]
+    if item.get('compare_to'):
+        parts.append(f"önceki: {item['compare_to']['start']} – {item['compare_to']['end']}")
+    if call and call.get('group_by'):
+        parts.append(f"group_by={call['group_by']}")
+        if call['group_by'] != 'month':
+            parts.append(f"order={call.get('order')}")
+            parts.append(f"limit={call.get('limit')}")
+    if item.get('filters'):
+        grouped = {}
+        for applied in item['filters']:
+            grouped.setdefault(applied['field'], []).extend(applied['labels'])
+        parts.append('filtre: ' + ', '.join(f'{k}={"+".join(v)}' for k, v in grouped.items()))
+    return ' · '.join(parts)
+
+
+def _metrics(spec):
+    return spec.metric if isinstance(spec.metric, tuple) else (spec.metric,)
+
+
+def _check_spec(spec, item, call, frame, problems):
+    """Tek bir beklenen çağrıyı tek bir sonuçla karşılaştır. (beklenen rakam metni, gelen rakam metni)."""
+    metric = item['metric']
+    rows_now = data.select(frame, *spec.period, spec.filters)
+    # Çağrı alanları
+    if _bounds(item['period']) != spec.period:
+        problems.append(f"dönem {item['period']['start']} – {item['period']['end']} (beklenen "
+                        f"{spec.period[0]} – {spec.period[1]})")
+    if spec.period == data_whole() and spec.group_by and item['period'].get('rule') != 'whole_file':
+        problems.append('dönemsiz soru bütün dosyayı kullanmadı')
+    if not spec.unsupported and _bounds(item.get('compare_to')) != spec.compare:
+        problems.append(f"karşılaştırma dönemi {_bounds(item.get('compare_to'))} (beklenen {spec.compare})")
+    if (call or {}).get('group_by') != spec.group_by:
+        problems.append(f"group_by={(call or {}).get('group_by')} (beklenen {spec.group_by})")
+    if spec.group_by and spec.group_by != 'month' and call and call.get('group_by') == spec.group_by:
+        if call.get('order') != spec.order:
+            problems.append(f"order={call.get('order')} (beklenen {spec.order})")
+        if spec.limit is not None and call.get('limit') != spec.limit:
+            problems.append(f"limit={call.get('limit')} (beklenen {spec.limit})")
+    applied = {}
+    for entry in item.get('filters', []):
+        applied.setdefault(entry['field'], set()).update(entry['labels'])
+    wanted = {field: set(labels) for field, labels in spec.filters.items()}
+    if applied != wanted:
+        problems.append(f'filtre {applied or "yok"} (beklenen {wanted or "yok"})')
+
+    answer = item['answer']
+    if spec.unsupported:
+        if answer.get('status') == 'ok':
+            problems.append('desteklenmeyen birleşim için sonuç üretti')
+        return 'hesap yok, "yapamıyorum" demeli', answer.get('status')
+
+    if spec.group_by == 'month':
+        expected = data.trend(rows_now, metric, *spec.period)
+        key = 'series'
+        rows = (answer.get(key) or [{}])[0].get('rows', []) if answer.get('status') == 'ok' else []
+        actual = {row['month']: row['value'] for row in rows}
+        wrong = [month for month in expected if not _same(expected[month], actual.get(month))]
+        if wrong or set(actual) != set(expected):
+            problems.append('aylık değer farklı: ' + ', '.join(wrong or sorted(set(actual) ^ set(expected))))
+        return ('; '.join(f'{m}: {_number(v)}' for m, v in expected.items()),
+                '; '.join(f'{m}: {_number(v)}' for m, v in actual.items()) or '—')
+
+    if spec.group_by:
+        limit = call.get('limit') if spec.limit is None and call else spec.limit
+        expected = data.ranking(rows_now, metric, spec.group_by, spec.order, limit or 10)
+        rankings = answer.get('rankings') or [{}] if answer.get('status') == 'ok' else [{}]
+        actual = [(row['label'], row['value']) for row in rankings[0].get('rows', [])]
+        if [label for label, _ in actual] != [label for label, _ in expected] or \
+                not all(_same(e, a) for (_, e), (_, a) in zip(expected, actual)):
+            problems.append('sıralama farklı')
+        return ('; '.join(f'{label} {_number(v)}' for label, v in expected[:5]),
+                '; '.join(f'{label} {_number(v)}' for label, v in actual[:5]) or '—')
+
+    expected = data.value(rows_now, metric)
+    actual = _answer_value(answer, metric)
+    if not _same(expected, actual):
+        problems.append(f'rakam {_number(actual)} (beklenen {_number(expected)})')
+    expected_text, actual_text = _number(expected), _number(actual)
+    if spec.compare:
+        before = data.value(data.select(frame, *spec.compare, spec.filters), metric)
+        got = _answer_value(item.get('previous_answer'), metric)
+        if not _same(before, got):
+            problems.append(f'önceki dönem rakamı {_number(got)} (beklenen {_number(before)})')
+        expected_text += f' / önceki {_number(before)}'
+        actual_text += f' / önceki {_number(got)}'
+    return expected_text, actual_text
+
+
+def data_whole():
+    return (data.FIRST_DAY.isoformat(), data.TODAY.isoformat())
+
+
+def check(case, result, frame):
+    """{'passed', 'problems', 'expected_call', 'model_call', 'expected_value', 'actual_value'}."""
+    problems = []
+    calls = result.get('tool_calls', [])
+    model_call = ' | '.join(json.dumps(call, ensure_ascii=False) for call in calls) or '(araç çağrılmadı)'
+    if isinstance(case.expect, Clarify):
+        expectation = case.expect
+        if result.get('status') != 'needs_clarification':
+            problems.append(f"hesap yapıldı (status={result.get('status')}); soru/açıklama bekleniyordu")
+        if expectation.no_calls and calls:
+            problems.append('araç çağrılmamalıydı')
+        if expectation.contains and expectation.contains.lower() not in result.get('text', '').lower():
+            problems.append(f'cevapta “{expectation.contains}” geçmiyor')
+        expected_call = 'araç çağrısı yok' if expectation.no_calls else 'hesap yok, kullanıcıya sorulmalı'
+        if expectation.contains:
+            expected_call += f' (“{expectation.contains}” geçmeli)'
+        return {'passed': not problems, 'problems': problems, 'expected_call': expected_call,
+                'model_call': model_call, 'expected_value': '—', 'actual_value': result.get('status')}
+
+    items = list(result.get('results') or [])
+    expected_calls, expected_values, actual_values = [], [], []
+    if not items:
+        problems.append(f"sonuç yok (status={result.get('status')})")
+    for spec in case.expect:
+        expected_calls.append(_describe_spec(spec))
+        match = next((item for item in items if item['metric'] in _metrics(spec)), None)
+        if match is None:
+            problems.append(f'{"/".join(_metrics(spec))} ölçüsü için çağrı yok')
+            expected_values.append('?')
+            continue
+        items.remove(match)
+        call = next((c for c in calls if c['metric'] == match['metric']), None)
+        expected_value, actual_value = _check_spec(spec, match, call, frame, problems)
+        expected_values.append(str(expected_value))
+        actual_values.append(str(actual_value))
+    for extra in items:
+        problems.append(f"fazladan çağrı: {extra['metric']}")
+    return {'passed': not problems, 'problems': problems, 'expected_call': '\n'.join(expected_calls),
+            'model_call': model_call, 'expected_value': '\n'.join(expected_values),
+            'actual_value': '\n'.join(actual_values) or '—'}
+
+
+# --- Rapor ------------------------------------------------------------------------------------------------------
+
+def _previous_run(current_name):
+    runs = sorted(path for path in REPORTS.glob('*.json') if path.stem != current_name)
+    if not runs:
+        return None, {}
+    previous = json.loads(runs[-1].read_text(encoding='utf-8'))
+    return runs[-1].name, {row['id']: row['passed'] for row in previous['cases']}
+
+
+def _html(summary, rows):
+    def cell(text):
+        return html.escape(str(text)).replace('\n', '<br>')
+
+    groups = list(dict.fromkeys(row['group'] for row in rows))
+    body = []
+    for row in rows:
+        mark = '✓' if row['passed'] else '✗'
+        problems = ''.join(f'<li>{cell(p)}</li>' for p in row['problems'])
+        body.append(f'''
+<tr class="{'ok' if row['passed'] else 'fail'}" data-group="{cell(row['group'])}">
+ <td>{row['id']}</td><td>{cell(row['group'])}</td>
+ <td><b>{cell(row['question'])}</b>{f'<ul class="problems">{problems}</ul>' if problems else ''}
+  <details><summary>Kullanıcının göreceği cevap</summary><pre>{cell(row['text'])}</pre></details></td>
+ <td>{cell(row['expected_call'])}</td><td>{cell(row['model_call'])}</td>
+ <td>{cell(row['expected_value'])}</td><td>{cell(row['actual_value'])}</td>
+ <td class="mark">{mark}</td></tr>''')
+    scores = ' · '.join(f"{g}: {s['passed']}/{s['total']}" for g, s in summary['groups'].items())
+    changes = summary.get('changes') or {}
+    change_text = ''
+    if changes.get('previous'):
+        change_text = (f"<p>Önceki çalıştırmaya göre ({cell(changes['previous'])}): "
+                       f"bozulan {cell(changes['broken'] or '—')} · düzelen {cell(changes['fixed'] or '—')}</p>")
+    buttons = ''.join(f'<button onclick="show(\'{cell(g)}\')">{cell(g)}</button>' for g in groups)
+    return f'''<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>Değerlendirme {cell(summary['started'])}</title>
+<style>
+ body{{font:14px/1.45 system-ui,sans-serif;margin:24px;color:#1d1d1f;background:#fafafa}}
+ h1{{font-size:20px;margin:0 0 4px}} .meta{{color:#555;margin:0 0 12px}}
+ .score{{font-size:28px;font-weight:600}} table{{border-collapse:collapse;width:100%;background:#fff}}
+ th,td{{border:1px solid #ddd;padding:6px 8px;vertical-align:top;text-align:left}}
+ th{{background:#f0f0f0;position:sticky;top:0}} tr.fail{{background:#fff3f2}}
+ td.mark{{font-size:18px;text-align:center}} tr.ok td.mark{{color:#1a7f37}} tr.fail td.mark{{color:#c62828}}
+ ul.problems{{margin:4px 0;padding-left:18px;color:#c62828}} pre{{white-space:pre-wrap;font:12px/1.4 ui-monospace,Consolas,monospace;background:#f6f6f6;padding:8px}}
+ button{{margin:0 6px 10px 0;padding:4px 10px}}
+</style></head><body>
+<h1>Değerlendirme raporu</h1>
+<p class="meta">{cell(summary['started'])} · model {cell(summary['model'])} · commit {cell(summary['commit'])} ·
+ {summary['requests']} istek · ${summary['cost']:.5f} · sağlayıcılar: {cell(', '.join(summary['providers']) or '—')} ·
+ {summary['seconds']:.0f} sn</p>
+<p class="score">{summary['passed']}/{summary['total']}</p><p>{cell(scores)}</p>{change_text}
+<div><button onclick="show('*')">Hepsi</button><button onclick="show('fail')">Yalnızca yanlışlar</button>{buttons}</div>
+<table><thead><tr><th>#</th><th>Grup</th><th>Soru</th><th>Beklenen çağrı</th><th>Modelin çağrısı</th>
+<th>Beklenen rakam</th><th>Gelen rakam</th><th></th></tr></thead><tbody>{''.join(body)}</tbody></table>
+<script>
+function show(which){{document.querySelectorAll('tbody tr').forEach(function(r){{
+ r.style.display = which==='*' || (which==='fail' && r.classList.contains('fail')) || r.dataset.group===which ? '' : 'none';}});}}
+</script></body></html>
+'''
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='python -m eval', description='Gerçek modelle değerlendirme seti.')
+    parser.add_argument('--only', help='Yalnızca bu soru numaraları, ör. 3,14,45')
+    parser.add_argument('--group', help='Yalnızca bu grup, ör. Oran')
+    parser.add_argument('--model', help='OpenRouter model adı (varsayılan .env veya deepseek/deepseek-v4-flash)')
+    parser.add_argument('--quant', help='Sağlayıcı sıkıştırması, ör. fp8,bf16 veya fp4 '
+                                        '(varsayılan: uygulamanın ayarı, fp8/bf16)')
+    args = parser.parse_args(argv)
+
+    cases = CASES
+    if args.only:
+        wanted = {int(part) for part in args.only.split(',') if part.strip()}
+        cases = [case for case in cases if case.id in wanted]
+    if args.group:
+        cases = [case for case in cases if case.group.lower() == args.group.lower()]
+    if not cases:
+        parser.error('Seçimle eşleşen soru yok.')
+
+    started = datetime.now()
+    name = started.strftime('%Y-%m-%d_%H-%M-%S')
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    path = data.write_dataset(REPORTS / 'eval_data.csv')
+    frame = data.load(path)
+    config = ImportConfig(mapping=dict(data.COLUMNS), mapping_reviewed=True, currency='TRY', allow_returns=True)
+
+    log, original, original_build = [], tools.send, tools.build_payload
+    quant = [part.strip() for part in args.quant.split(',') if part.strip()] if args.quant else None
+
+    def build(question, model=None):
+        payload = original_build(question, model)
+        if quant:
+            payload['provider'] = {**payload['provider'], 'quantizations': quant}
+        return payload
+
+    def logging_send(payload):
+        reply = original(payload)
+        log.append((reply.get('provider'), (reply.get('usage') or {}).get('cost') or 0))
+        return reply
+
+    tools.send, tools.build_payload = logging_send, build
+    rows, clock = [], time.time()
+    try:
+        for number, case in enumerate(cases, 1):
+            try:
+                result = tools.answer_with_tools(case.question, path, config, data.TODAY, model=args.model,
+                                                 returns_rule=data.RETURN_RULE)
+            except Exception as exc:  # bağlantı veya beklenmeyen hata: soruyu yanlış say, devam et
+                result = {'status': 'error', 'tool_calls': [], 'text': f'{type(exc).__name__}: {exc}'}
+            verdict = check(case, result, frame)
+            rows.append({'id': case.id, 'group': case.group, 'question': case.question,
+                         'status': result.get('status'), 'text': result.get('text', ''), **verdict})
+            print(f"\r{number}/{len(cases)} soruldu", end='', flush=True)
+    finally:
+        tools.send, tools.build_payload = original, original_build
+    print('\r' + ' ' * 30 + '\r', end='')
+
+    groups = {}
+    for row in rows:
+        entry = groups.setdefault(row['group'], {'passed': 0, 'total': 0})
+        entry['total'] += 1
+        entry['passed'] += row['passed']
+    previous_name, previous = _previous_run(name)
+    broken = [row['id'] for row in rows if previous.get(row['id']) is True and not row['passed']]
+    fixed = [row['id'] for row in rows if previous.get(row['id']) is False and row['passed']]
+    try:
+        commit = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True,
+                                check=True).stdout.strip()
+        if subprocess.run(['git', 'status', '--porcelain', '--', 'src'], capture_output=True, text=True).stdout:
+            commit += ' + commit edilmemiş değişiklikler'
+    except (OSError, subprocess.CalledProcessError):
+        commit = '?'
+    model_name = openrouter_model(args.model) + (f" ({'/'.join(quant)})" if quant else '')
+    summary = {'started': started.strftime('%Y-%m-%d %H:%M'), 'model': model_name,
+               'commit': commit, 'passed': sum(row['passed'] for row in rows), 'total': len(rows),
+               'groups': groups, 'requests': len(log), 'cost': sum(cost for _, cost in log),
+               'providers': sorted({str(p) for p, _ in log if p}), 'seconds': time.time() - clock,
+               'changes': {'previous': previous_name, 'broken': ', '.join(f'#{i}' for i in broken),
+                           'fixed': ', '.join(f'#{i}' for i in fixed)}}
+
+    html_path, json_path = REPORTS / f'{name}.html', REPORTS / f'{name}.json'
+    html_path.write_text(_html(summary, rows), encoding='utf-8')
+    json_path.write_text(json.dumps({'summary': summary, 'cases': rows}, ensure_ascii=False, indent=1),
+                         encoding='utf-8')
+
+    width = max(len(group) for group in groups)
+    for group, score in groups.items():
+        mark = '✓' if score['passed'] == score['total'] else '✗'
+        print(f"{group.ljust(width)}  {score['passed']:>2}/{score['total']:<2}  {mark}")
+        for row in rows:
+            if row['group'] == group and not row['passed']:
+                print(f"  ✗ #{row['id']} “{row['question']}”")
+                print(f"     Beklenen çağrı : {row['expected_call'].replace(chr(10), ' | ')}")
+                print(f"     Modelin çağrısı: {row['model_call']}")
+                print(f"     Beklenen rakam : {row['expected_value'].replace(chr(10), ' | ')}")
+                print(f"     Gelen rakam    : {row['actual_value'].replace(chr(10), ' | ')}")
+                for problem in row['problems']:
+                    print(f'     - {problem}')
+    print('─' * (width + 12))
+    print(f"{'Toplam'.ljust(width)}  {summary['passed']}/{summary['total']} · ${summary['cost']:.5f} · "
+          f"sağlayıcılar: {', '.join(summary['providers']) or '—'} · {summary['seconds']:.0f} sn")
+    if previous_name:
+        print(f"Önceki çalıştırmaya göre ({previous_name}): bozulan {summary['changes']['broken'] or '—'}, "
+              f"düzelen {summary['changes']['fixed'] or '—'}")
+    print(f"Model: {summary['model']}")
+    print(f'Rapor: {html_path}')
+    return 0 if summary['passed'] == summary['total'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

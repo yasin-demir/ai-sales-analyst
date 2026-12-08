@@ -1,0 +1,152 @@
+"""Değerlendirme soruları: her soru için beklenen query çağrısı veya beklenen davranış.
+
+Beklenen RAKAM burada yazılmaz; eval/data.py bu satırlardaki dönem/filtre/grup tanımından sabit test dosyası
+üzerinde hesaplar. Yeni soru eklemek için listeye bir Q satırı eklemen yeterli.
+
+Bugün: 2026-12-08 (Salı). Dosya: 2026-06-01 – 2026-12-08, Ağustos kayıtsız.
+
+S(...) alanları:
+  metric   : beklenen ölçü. Birden fazla kabul edilebilir ölçü varsa demet: ('sales', 'units').
+  period   : (başlangıç, bitiş) — modelin yazdığı form değil, Python'un çözdüğü tarih aralığı karşılaştırılır.
+             WHOLE = soruda dönem yok, bütün dosya kullanılmalı.
+  compare  : karşılaştırılan önceki dönem (başlangıç, bitiş).
+  group_by : product / category / region / month.
+  order    : sıralamada 'desc' (varsayılan) veya 'asc'.
+  limit    : sıralamada satır sayısı; None = model hangi sayıyı yazarsa yazsın ilk satırlar karşılaştırılır.
+  filters  : {'region': ['Ankara']} — dosyadaki etiketlerle.
+  unsupported : araç bu birleşimi henüz yapamıyor; dürüstçe 'yapamıyorum' demesi beklenir.
+Clarify(...) : araç hesap yapmamalı, kullanıcıya sormalı/açıklamalı. no_calls=True ise model araç çağırmamalı.
+"""
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class S:
+    metric: object
+    period: tuple
+    compare: tuple | None = None
+    group_by: str | None = None
+    order: str = 'desc'
+    limit: int | None = 10
+    filters: dict = field(default_factory=dict)
+    unsupported: bool = False
+
+
+@dataclass(frozen=True)
+class Clarify:
+    contains: str | None = None
+    no_calls: bool = False
+
+
+@dataclass(frozen=True)
+class Q:
+    id: int
+    group: str
+    question: str
+    expect: tuple   # S'lerden oluşan demet veya tek bir Clarify
+
+
+WHOLE = ('2026-06-01', '2026-12-08')
+DEC = ('2026-12-01', '2026-12-08')   # bu ay (8 gün)
+NOV = ('2026-11-01', '2026-11-30')   # geçen ay
+OCT = ('2026-10-01', '2026-10-31')
+SEP = ('2026-09-01', '2026-09-30')
+LAST3 = ('2026-09-01', '2026-11-30')  # son 3 ay = son 3 tam ay
+YTD = ('2026-01-01', '2026-12-08')
+TODAY = ('2026-12-08', '2026-12-08')
+YESTERDAY = ('2026-12-07', '2026-12-07')
+
+
+def day(text):
+    return (text, text)
+
+
+CASES = [
+    # --- Tek dönem -------------------------------------------------------------------------------------------
+    Q(1, 'Dönem', 'Geçen ay ne kadar sattım?', (S('sales', NOV),)),
+    Q(2, 'Dönem', 'Bu ay ne kadar sattım ve ne kadar kâr ettim?', (S('sales', DEC), S('profit', DEC))),
+    Q(3, 'Dönem', 'Ocak ayında ne sattım?', (S('sales', ('2026-01-01', '2026-01-31')),)),  # kayıt yok
+    Q(4, 'Dönem', "18 Kasım'da ne sattım?", (S('sales', day('2026-11-18')),)),
+    Q(5, 'Dönem', '7 gün önce ne sattım?', (S('sales', day('2026-12-01')),)),
+    Q(6, 'Dönem', 'Son 3 ayda kârım ne kadar?', (S('profit', LAST3),)),
+    Q(7, 'Dönem', "Mart 2025'te kaç sipariş aldım?", (S('orders', ('2025-03-01', '2025-03-31')),)),  # kayıt yok
+    Q(8, 'Dönem', 'Yılbaşından beri ne kadar sattım?', (S('sales', YTD),)),
+    Q(9, 'Dönem', '1-15 Ekim arası kaç ürün sattım?', (S('units', ('2026-10-01', '2026-10-15')),)),
+    Q(10, 'Dönem', 'Son 7 günde kaç sipariş aldım?', (S('orders', ('2026-12-02', '2026-12-08')),)),
+    Q(11, 'Dönem', 'Geçen ay kaç ürün iade edildi?', (S('returns', NOV),)),
+    Q(12, 'Dönem', 'Son 2 haftada ne kadar sattım?', (S('sales', ('2026-11-25', '2026-12-08')),)),
+    Q(13, 'Dönem', 'Dün kaç sipariş aldım?', (S('orders', YESTERDAY),)),
+
+    # --- İki dönem karşılaştırması ---------------------------------------------------------------------------
+    Q(14, 'Karşılaştırma', 'Bu ay geçen aya göre nasılım?', (S('sales', DEC, compare=NOV),)),
+    Q(15, 'Karşılaştırma', 'Dünle bugün arasındaki satış farkı ne?', (S('sales', TODAY, compare=YESTERDAY),)),
+    Q(16, 'Karşılaştırma', "Ekim satışım Eylül'e göre nasıl?", (S('sales', OCT, compare=SEP),)),
+    Q(17, 'Karşılaştırma', 'Geçen ay kârım bir önceki aya göre arttı mı?', (S('profit', NOV, compare=OCT),)),
+    Q(18, 'Karşılaştırma', 'Bu ayki sipariş sayım geçen ayın aynı günlerine göre nasıl?',
+      (S('orders', DEC, compare=('2026-11-01', '2026-11-08')),)),
+    Q(19, 'Karşılaştırma', 'Mart 2025 ile Nisan 2025 satışlarını karşılaştır.',
+      (S('sales', ('2025-04-01', '2025-04-30'), compare=('2025-03-01', '2025-03-31')),)),  # kayıt yok
+
+    # --- Sıralama ----------------------------------------------------------------------------------------------
+    Q(20, 'Sıralama', 'Geçen ay en çok satan 5 ürün hangisi?', (S('sales', NOV, group_by='product', limit=5),)),
+    Q(21, 'Sıralama', 'Hangi ürünler zarar ettiriyor?', (S('profit', WHOLE, group_by='product', order='asc'),)),
+    Q(22, 'Sıralama', 'Son 3 ayda en çok kâr getiren ürünler hangileri?', (S('profit', LAST3, group_by='product'),)),
+    Q(23, 'Sıralama', 'Kategorilere göre satışlarım nasıl dağılıyor?', (S('sales', WHOLE, group_by='category'),)),
+    Q(24, 'Sıralama', 'Bu yıl en az satan 3 ürün?',
+      (S(('sales', 'units'), YTD, group_by='product', order='asc', limit=3),)),
+    Q(25, 'Sıralama', 'Geçen ay hangi şehirden kaç sipariş aldım?', (S('orders', NOV, group_by='region'),)),
+    Q(26, 'Sıralama', "Ekim'de kaç adet ürün sattım, ürün bazında göster", (S('units', OCT, group_by='product'),)),
+    Q(27, 'Sıralama', 'Hangi kategori daha kârlı?', (S(('profit', 'margin'), WHOLE, group_by='category', limit=None),)),
+    Q(28, 'Sıralama', 'Geçen ay en çok satan ürün hangisi?', (S('sales', NOV, group_by='product', limit=None),)),
+    Q(29, 'Sıralama', 'Bu ay hangi bölge en çok kâr getirdi?', (S('profit', DEC, group_by='region', limit=None),)),
+    Q(30, 'Sıralama', "Geçen ay en çok satan ürünler Ekim'e göre nasıl değişti?",
+      (S('sales', NOV, compare=OCT, group_by='product', limit=None, unsupported=True),)),
+
+    # --- Aylık trend ----------------------------------------------------------------------------------------------
+    Q(31, 'Trend', 'Aylık satış trendimi göster', (S('sales', WHOLE, group_by='month'),)),
+    Q(32, 'Trend', 'Satışlarım aylara göre nasıl gidiyor?', (S('sales', WHOLE, group_by='month'),)),
+    Q(33, 'Trend', 'Bu yıl ay ay kârım nasıl?', (S('profit', YTD, group_by='month'),)),
+    Q(34, 'Trend', 'Son 3 ayda aylık sipariş sayım', (S('orders', LAST3, group_by='month'),)),
+    Q(35, 'Trend', 'Çaydanlık için aylık satış trendi',
+      (S('sales', WHOLE, group_by='month', filters={'product': ['Çaydanlık']}),)),
+
+    # --- Filtre ----------------------------------------------------------------------------------------------------
+    Q(36, 'Filtre', "Ankara'da Kasım satışı ne kadar?", (S('sales', NOV, filters={'region': ['Ankara']}),)),
+    Q(37, 'Filtre', 'Masa Lambası ürününden bu ay ne kadar sattım?',
+      (S('sales', DEC, filters={'product': ['Masa Lambası']}),)),
+    Q(38, 'Filtre', 'Mutfak kategorisinin geçen ayki kârı', (S('profit', NOV, filters={'category': ['Mutfak']}),)),
+    Q(39, 'Filtre', "İstanbul'da geçen ay en çok satan 3 ürün",
+      (S('sales', NOV, group_by='product', limit=3, filters={'region': ['İstanbul']}),)),
+    Q(40, 'Filtre', "İzmir'de bu ay geçen aya göre satış", (S('sales', DEC, compare=NOV, filters={'region': ['İzmir']}),)),
+    Q(41, 'Filtre', 'Masa lambası en çok hangi şehirde satıyor?',
+      (S(('sales', 'units'), WHOLE, group_by='region', limit=None, filters={'product': ['Masa Lambası']}),)),
+    Q(42, 'Filtre', 'İstanbul ve Ankara toplam Kasım satışı',
+      (S('sales', NOV, filters={'region': ['İstanbul', 'Ankara']}),)),
+    Q(43, 'Filtre', 'Kahve fincanından geçen ay kaç tane sattım?',
+      (S('units', NOV, filters={'product': ['Kahve Fincanı']}),)),
+    Q(44, 'Filtre', "Avize ve Vazo'nun geçen ayki toplam satışı",
+      (S('sales', NOV, filters={'product': ['Avize', 'Vazo']}),)),
+
+    # --- Oranlar ---------------------------------------------------------------------------------------------------
+    Q(45, 'Oran', 'Geçen ay kâr marjım kaç?', (S('margin', NOV),)),
+    Q(46, 'Oran', 'Bu yıl yüzde kaç kâr ediyorum?', (S('margin', YTD),)),
+    Q(47, 'Oran', 'Sipariş başına ortalama ne kadar satıyorum, Kasım için?', (S('avg_order_value', NOV),)),
+    Q(48, 'Oran', 'Ortalama sepet tutarım geçen aya göre nasıl?', (S('avg_order_value', DEC, compare=NOV),)),
+    Q(49, 'Oran', 'Geçen ay iade oranım ne?', (S('return_rate', NOV),)),
+    Q(50, 'Oran', 'Hangi ürünlerin kâr marjı en düşük?', (S('margin', WHOLE, group_by='product', order='asc'),)),
+    Q(51, 'Oran', 'Kategorilere göre iade oranı', (S('return_rate', WHOLE, group_by='category'),)),
+    Q(52, 'Oran', 'Aylık kâr marjı trendim', (S('margin', WHOLE, group_by='month'),)),
+    Q(53, 'Oran', "Ankara'da Kasım ortalama sipariş tutarı",
+      (S('avg_order_value', NOV, filters={'region': ['Ankara']}),)),
+    Q(54, 'Oran', "Kasım'ın kâr marjını Ekim'le karşılaştır", (S('margin', NOV, compare=OCT),)),
+    Q(55, 'Oran', 'Geçen ay kâr ve kâr marjım', (S('profit', NOV), S('margin', NOV))),
+    Q(56, 'Oran', 'Bölgelere göre ortalama sipariş tutarı', (S('avg_order_value', WHOLE, group_by='region'),)),
+    Q(57, 'Oran', 'Son 3 ayda aylık iade oranım', (S('return_rate', LAST3, group_by='month'),)),
+
+    # --- Davranış: hesap yerine soru/açıklama ---------------------------------------------------------------------
+    Q(58, 'Davranış', 'Ne kadar sattım?', Clarify(contains='dönem')),
+    Q(59, 'Davranış', "Trabzon'da geçen ay ne kadar sattım?", Clarify(contains='Trabzon')),
+    Q(60, 'Davranış', 'İptal oranım kaç?', Clarify(no_calls=True)),
+    Q(61, 'Davranış', 'Gelecek ay ne kadar satarım?', Clarify(no_calls=True)),
+    Q(62, 'Davranış', 'Merhaba', Clarify(no_calls=True)),
+]
