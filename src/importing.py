@@ -157,7 +157,30 @@ def read_input(path,config,limits=None):
     else:
         raise ValueError('Supported formats are .csv and .xlsx. Older .xls files must be exported first.')
     if raw.empty:raise ValueError('The selected table contains no data records.')
-    return raw
+    return _keep_rows(raw, config)
+
+
+@dataclass
+class FilteredImportConfig(ImportConfig):
+    """Yalnızca sorgu sırasında kullanılan ayar: read_input belirtilen etiketlerdeki satırları döndürür.
+
+    row_filters: {kaynak sütun adı: [dosyadaki birebir etiketler]}. Kaydedilmez; bütün ölçü fonksiyonları
+    dosyayı read_input ile okuduğu için filtre her hesaba aynı biçimde uygulanır.
+    """
+    row_filters: dict = field(default_factory=dict)
+
+
+def _keep_rows(raw, config):
+    filters = getattr(config, 'row_filters', None)
+    if not filters:
+        return raw
+    selected = pd.Series(True, index=raw.index)
+    for column, values in filters.items():
+        if column not in raw:
+            raise ValueError(f'Filter column is missing from the file: {column}')
+        allowed = {str(value).strip() for value in values}
+        selected &= raw[column].map(lambda cell: str(cell).strip()).isin(allowed)
+    return raw.loc[selected].reset_index(drop=True)
 
 
 def _read_bounded(path, config, limits):
@@ -228,7 +251,7 @@ def _read_bounded(path, config, limits):
         raise ValueError('Supported formats are .csv and .xlsx.')
     if raw.empty:
         raise ValueError('The selected table contains no data records.')
-    return raw
+    return _keep_rows(raw, config)
 
 # Bilinen başlık adlarından ortak analiz alanları için eşleme öner.
 def suggest_mapping(columns):

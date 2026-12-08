@@ -288,8 +288,8 @@ class AnswerWithToolsTests(unittest.TestCase):
         self.assertNotIn('Dikkat', result['text'])
 
     def test_month_runs_are_written_compactly(self):
-        from src.sales_tools import _month_runs
-        self.assertEqual(_month_runs(['2025-11', '2025-12', '2026-01', '2026-03']),
+        from src.query_trend import month_runs
+        self.assertEqual(month_runs(['2025-11', '2025-12', '2026-01', '2026-03']),
                          ['Kasım 2025 – Ocak 2026', 'Mart 2026'])
 
     def test_text_reply_without_tools_is_returned_as_clarification(self):

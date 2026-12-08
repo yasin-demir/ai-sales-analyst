@@ -52,6 +52,31 @@ def _table(header, rows):
     return [lines[0], '─' * len(lines[0]), *lines[1:]]
 
 
+def load_period_frame(path, config, period, metric, extra_fields=(), *, purpose):
+    """(dönemdeki satırlar, None) veya (None, kullanıcıya gösterilecek neden). Sıralama ve trend ortak kullanır."""
+    field, metric_label, monetary = RANK_METRICS[metric]
+    mapping = config.mapping
+    if not config.mapping_reviewed or 'date' not in mapping:
+        return None, 'Bu hesap için tarih sütununu eşleyip onayla.'
+    if field not in mapping:
+        return None, f'{metric_label} için gereken sütun dosya ayarlarında eşlenmemiş; {purpose} yapamıyorum.'
+    fields = {'date', field, *extra_fields} | ({'currency'} if monetary and 'currency' in mapping else set())
+    scoped = replace(config, mapping={key: value for key, value in mapping.items() if key in fields})
+    raw = read_input(path, scoped)
+    missing = set(scoped.mapping.values()) - set(raw.columns)
+    if missing:
+        return None, 'Eşlenen sütunlar dosyada bulunamadı: ' + ', '.join(sorted(missing))
+    if raw.empty:  # filtre bütün satırları dışarıda bıraktı
+        return None, f'{_period_label(period)} aralığı için dosyada kayıt yok.'
+    quality = prepare(raw, scoped, require_sales=False)
+    if quality['status'] != 'ready':
+        return None, 'Dosyadaki tarih veya rakamlar doğrulanamadı. Eşlemeyi ve dosyayı kontrol et.'
+    frame = apply_filters(quality['frame'], {'start': period['start'], 'end': period['end']})
+    if frame.empty:
+        return None, f'{_period_label(period)} aralığı için dosyada kayıt yok.'
+    return frame, None
+
+
 def ranked_answer(path, config, period, metric, group_by, *, order='desc', limit=10, returns_rule=None,
                   whole_file=False):
     """{'status', 'period', 'rankings': [...], 'text'} döndür. Hesaplanamazsa status 'unavailable' ve nedeni."""
@@ -61,28 +86,14 @@ def ranked_answer(path, config, period, metric, group_by, *, order='desc', limit
     field, metric_label, monetary = RANK_METRICS[metric]
     candidates, group_label = GROUPS[group_by]
     mapping = config.mapping
-    if not config.mapping_reviewed or 'date' not in mapping:
-        return {**result, 'text': 'Sıralama için tarih sütununu eşleyip onayla.'}
-    if field not in mapping:
-        return {**result, 'text': f'{metric_label} için gereken sütun dosya ayarlarında eşlenmemiş; '
-                                  f'{group_label.lower()} bazında {metric_label.lower()} sıralaması yapamıyorum.'}
     group_field = next((name for name in candidates if name in mapping), None)
-    if group_field is None:
+    if field in mapping and group_field is None:
         return {**result, 'text': f'Dosya ayarlarında {group_label.lower()} sütunu eşlenmemiş; '
                                   f'{group_label.lower()} bazında sıralama yapamıyorum.'}
-
-    fields = {'date', field, group_field} | ({'currency'} if monetary and 'currency' in mapping else set())
-    scoped = replace(config, mapping={key: value for key, value in mapping.items() if key in fields})
-    raw = read_input(path, scoped)
-    missing = set(scoped.mapping.values()) - set(raw.columns)
-    if missing:
-        return {**result, 'text': 'Eşlenen sütunlar dosyada bulunamadı: ' + ', '.join(sorted(missing))}
-    quality = prepare(raw, scoped, require_sales=False)
-    if quality['status'] != 'ready':
-        return {**result, 'text': 'Dosyadaki tarih veya rakamlar doğrulanamadı. Eşlemeyi ve dosyayı kontrol et.'}
-    frame = apply_filters(quality['frame'], {'start': period['start'], 'end': period['end']})
-    if frame.empty:
-        return {**result, 'text': f'{_period_label(period)} aralığı için dosyada kayıt yok.'}
+    frame, error = load_period_frame(path, config, period, metric, {group_field} - {None},
+                                     purpose=f'{group_label.lower()} bazında {metric_label.lower()} sıralaması')
+    if error:
+        return {**result, 'text': error}
 
     notes = []
     unlabeled = int(frame[group_field].isna().sum())
