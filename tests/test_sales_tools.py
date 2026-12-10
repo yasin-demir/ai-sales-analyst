@@ -330,7 +330,7 @@ class CliToolsTests(unittest.TestCase):
         self.assertEqual(json.loads(output.read_text(encoding='utf-8'))['status'], 'ok')
 
     def test_tools_flag_rejects_unsupported_combinations(self):
-        for extra in (['--tools', '--one-row-per-order'],
+        for extra in (['--tools', '--trendyol-returns'],
                       ['--tools', '--provider', 'ollama'], ['--provider', 'openrouter']):
             with self.subTest(extra=extra), self.assertRaises(SystemExit), redirect_stdout(StringIO()), \
                     patch('sys.stderr', StringIO()):

@@ -37,6 +37,25 @@ The inspect command creates an unreviewed draft. The first analyze command is ap
 
 Order IDs are optional. Average order value is calculated only when usable order IDs exist. Empty dimension labels disable the relevant grouping rather than being assigned invented categories. No profit is inferred from sales or an ambiguously labelled cost column.
 
+## Sipariş biçimi (Türkçe soru akışı)
+
+Dosyalar siparişi farklı biçimlerde yazabilir. Bu, sorunun değil dosyanın özelliğidir; bu yüzden eşleme ayar dosyasında (`mapping.json`) bir kez onaylanıp saklanır. Ayar yoksa siparişler benzersiz sipariş numarasıyla sayılır ve tutarlar satır satır toplanır.
+
+```json
+"orders": {"count": "order_id", "column": null, "total_per_order": true}
+```
+
+| Alan | Değer | Anlamı |
+|---|---|---|
+| `count` | `order_id` (varsayılan) | Siparişler benzersiz sipariş numarasıyla sayılır |
+| | `rows` | Sipariş numarası yok; her satır bir sipariştir |
+| | `column` | Günlük özet dosyası; o günün sipariş sayısı `column` alanında adı verilen sütundadır |
+| `total_per_order` | `true` | Satış tutarı siparişin toplamıdır ve siparişin her ürün satırında tekrar eder; tutar sipariş başına bir kez sayılır. Sipariş numarası gerekir. |
+
+Terminalde `--one-row-per-order`, `--order-count-column SÜTUN` ve `--sales-total-per-order` bayrakları `--tools` ile de kullanılabilir. Bayraklar o çalıştırma için kayıtlı ayarın üstüne yazılır, ayar dosyasını değiştirmez.
+
+Sınırlar: Bu biçimler dönem toplamlarında (satış, kâr, sipariş sayısı) ve iki dönem karşılaştırmasında kullanılır. Tutar sipariş toplamıysa ürün, kategori, bölge veya ay bazındaki tutar dökümleri ve oranlar; sipariş numarası yoksa sipariş sayısı dökümleri ve ortalama sipariş tutarı hesaplanmaz. Sistem bu durumda yanlış rakam göstermek yerine nedenini söyler ve sorulabilecek dönem toplamını önerir.
+
 ## Pilotta ürün kârlılığı
 
 Giderli pilot profili tek para birimi ve sipariş kalemi düzeyindeki bir dosya kullanır. Sipariş numarası, tarih, ürün kodu, adet, net satış, ürün maliyeti, komisyon ve işletmenin ödediği kargo eşleştirilir. Birim liste fiyatı ve satır indirim tutarı, satış tutarıyla uzlaşıyorsa fiyat ve indirim etkileri ayrı gösterilir.

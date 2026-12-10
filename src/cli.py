@@ -1,7 +1,7 @@
 """CSV ve XLSX işlemlerinin terminal komutları. Yardım için python -m src.cli --help."""
 import argparse
 from datetime import date
-from dataclasses import asdict
+from dataclasses import asdict,replace
 import json
 from pathlib import Path
 from .importing import ImportConfig,inspect_file
@@ -63,11 +63,11 @@ def main(argv=None):
             args.provider = 'openrouter' if args.tools else 'openai'
         if args.question is None and not args.interactive:
             parser.error('ask-ai requires --question unless --interactive is set.')
-        if args.sales_total_per_order and (args.provider != 'ollama' or args.trendyol_returns):
-            parser.error('--sales-total-per-order requires --provider ollama with a sales file.')
+        if args.sales_total_per_order and ((args.provider != 'ollama' and not args.tools) or args.trendyol_returns):
+            parser.error('--sales-total-per-order requires --tools or --provider ollama with a sales file.')
         if args.one_row_per_order or args.order_count_column is not None:
-            if args.provider != 'ollama' or args.trendyol_returns:
-                parser.error('Order count format options require --provider ollama with an order or daily summary file.')
+            if (args.provider != 'ollama' and not args.tools) or args.trendyol_returns:
+                parser.error('Order count format options require --tools or --provider ollama with an order or daily summary file.')
             if args.order_count_column is not None and not args.order_count_column.strip():
                 parser.error('--order-count-column requires a nonempty source column name.')
         if args.trendyol_returns:
@@ -84,15 +84,21 @@ def main(argv=None):
         if args.tools:
             if args.provider != 'openrouter':
                 parser.error('--tools runs on OpenRouter; omit --provider or use --provider openrouter.')
-            if (args.trendyol_returns or args.sales_total_per_order
-                    or args.one_row_per_order or args.order_count_column is not None):
-                parser.error('--tools cannot be combined with --trendyol-returns or order format options yet.')
+            if args.trendyol_returns:
+                parser.error('--tools cannot be combined with --trendyol-returns yet.')
         if args.sales_file and args.sales_file.resolve() == args.file.resolve():
             parser.error('Satış ve iade için iki ayrı Excel dosyası seç.')
     if args.command=='questions':
         print(json.dumps(QUESTION_CATALOG,ensure_ascii=False,indent=2));return 0
     try:
         config=ImportConfig.load(args.config) if args.config else ImportConfig()
+        if args.command=='ask-ai' and args.tools:
+            # Yeni beyin sipariş biçimini dosya ayarından okur; terminal bayrakları kaydedilmiş ayarın üstüne yazar.
+            orders=dict(config.orders or {})
+            if args.one_row_per_order:orders.update(count='rows',column=None)
+            if args.order_count_column is not None:orders.update(count='column',column=args.order_count_column)
+            if args.sales_total_per_order:orders['total_per_order']=True
+            if orders:config=replace(config,orders=orders)
         # Girdi ve ayar dosyalarının rapor üretirken yanlışlıkla üzerine yazılmasını önle.
         protected={args.file.resolve()}
         if args.config:protected.add(args.config.resolve())

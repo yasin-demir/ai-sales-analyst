@@ -34,6 +34,8 @@ Desteklenen sorular:
 python -m src.cli ask-ai examples/synthetic_sales.csv --config examples/synthetic_mapping.json --reference-date 2026-04-15 --tools --interactive --question "Mart'ta en çok satan ürünler"
 ```
 
+Dosyanın sipariş biçimi (her satır bir sipariş, günlük sipariş özeti veya her ürün satırında tekrar eden sipariş toplamı) eşleme ayarında saklanır: [sipariş biçimi](docs/GENERAL_DATA_GUIDE.md#sipariş-biçimi-türkçe-soru-akışı).
+
 Dönem eksikse, dosyada olmayan bir ürün veya şehir sorulursa ya da istek desteklenmiyorsa sistem tahmin yürütmez: kullanıcıya sorar veya neyin desteklenmediğini söyler.
 
 `--tools` seçeneği OpenRouter anahtarı ister: `.env.example` dosyasını `.env` olarak kopyalayıp `OPENROUTER_API_KEY` değerini girin. Soru başına maliyet yaklaşık $0.0001'dir. Modele yalnızca soru metni (sohbette önceki soruların metni ve seçilen argümanlar) gider; satış dosyası ve hesaplanan rakamlar gönderilmez.
@@ -128,9 +130,9 @@ Her çalıştırma `eval/reports/` altına HTML ve JSON raporu yazar ve önceki 
 
 Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Türkçe soru akışı komut satırında çalışıyor ve gerçek modelle 83 soruluk değerlendirme setinden geçiyor. Sohbet hafızası (devam soruları) eklendi. Sıradaki adımlar:
 
-1. Eski akıştaki Trendyol iade kuralı ve sipariş biçimi seçeneklerinin yeni akışa taşınması.
+1. Cevabın, hesaplanan sonuçtan kısa bir Türkçe özetle anlatılması; özetteki her rakamın sonuçla karşılaştırılması.
 2. Türkçe soru akışının yerel API'ye bağlanması ve cevabın biçimine göre grafik seçen bir web arayüzü.
-3. Paketleme ve pazaryeri dosyaları (örneğin Trendyol) için hazır ayarlar.
+3. Paketleme ve pazaryeri dosyaları (örneğin Trendyol iade raporu) için hazır ayarlar. Trendyol iade raporu şimdilik yalnızca ilk akışta (`--trendyol-returns`) okunur.
 
 Servis yayını yapılmamıştır.
 
