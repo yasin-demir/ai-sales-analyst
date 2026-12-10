@@ -1,47 +1,47 @@
-# Analytical questions and result contract
+# Analitik sorular ve sonuç sözleşmesi
 
-Version-one Pydantic request/response models are in `src/contracts.py`. The file bridge validates requests before reading input and validates generated responses before returning them. See [the contract guide](API_CONTRACT_V1.md) and the exported JSON Schemas in `docs/schemas/`. The [local HTTP prototype](OWNERSHIP_AND_LIFECYCLE.md) uses the same contracts with prepared datasets and validated session ownership.
+Sürüm 1 Pydantic istek/yanıt modelleri `src/contracts.py` içindedir. Dosya köprüsü istekleri girdi okunmadan önce, üretilen yanıtları da döndürmeden önce doğrular. Bkz. [sözleşme rehberi](API_CONTRACT_V1.md) ve `docs/schemas/` altındaki dışa aktarılmış JSON şemaları. [Yerel HTTP prototipi](OWNERSHIP_AND_LIFECYCLE.md) aynı sözleşmeleri hazırlanmış veri kümeleri ve doğrulanmış oturum sahipliğiyle kullanır.
 
-The functions in `src/questions.py` operate on the canonical, validated fields produced by the general importer. They do not guess natural-language intent, derive profit from sales, combine currencies, or execute generated code. The local FastAPI layer invokes them through authenticated prepared-data queries. An optional CLI natural-language adapter also uses them for the narrow last-two-completed-months scenario; see [AI question flow](AI_QUESTION_FLOW.md).
+`src/questions.py` içindeki fonksiyonlar, genel içe aktarıcının ürettiği standart ve doğrulanmış alanlar üzerinde çalışır. Doğal dildeki niyeti tahmin etmez, kârı satıştan türetmez, para birimlerini birleştirmez ve üretilmiş kod çalıştırmaz. Yerel FastAPI katmanı bu fonksiyonları kimliği doğrulanmış, hazırlanmış veri sorguları üzerinden çağırır. İsteğe bağlı bir CLI doğal dil bağdaştırıcısı da bunları dar kapsamlı "son iki tamamlanmış ay" senaryosu için kullanır; bkz. [AI soru akışı](AI_QUESTION_FLOW.md).
 
-## Supported questions
+## Desteklenen sorular
 
-| User question | Public function / intent | Important requirements |
+| Kullanıcının sorusu | Herkese açık fonksiyon / niyet | Önemli gereksinimler |
 |---|---|---|
-| What are sales, profit, and margin in this date/segment scope? | `summarize_sales` / `summary` | sales; profit and order IDs only when available |
-| Which region/category/product has the lowest margin or highest loss? | `rank_segments` / `segment_performance` | explicit grouping; profit for profitability/loss metrics |
-| How did sales, profit, and margin change between two periods? | `compare_periods` / `period_comparison` | explicit nonoverlapping baseline/current windows and date |
-| How does a month/year compare with the previous period or prior year? | `compare_previous_period`, `previous_period_bounds` | explicit YYYY-MM or YYYY label; M/Y frequency |
-| What is the monthly sales/profit/gross-loss pattern? | `monthly_trend` | date and sales; profit is optional |
-| Which products contribute most to gross loss? | `rank_product_losses` / `loss_concentration` | profit and a product identifier/label |
-| How do discount distributions differ by profit outcome? | `compare_discounts` / `discount_comparison` | discount and profit |
-| How does weighted profit margin vary across discount bands? | `discount_profitability` | sales, profit, and normalized discount |
+| Bu tarih/segment kapsamında satış, kâr ve marj nedir? | `summarize_sales` / `summary` | satış; kâr ve sipariş kimlikleri yalnızca varsa |
+| Hangi bölge/kategori/ürünün marjı en düşük veya zararı en yüksek? | `rank_segments` / `segment_performance` | açık gruplama; kârlılık/zarar metrikleri için kâr |
+| Satış, kâr ve marj iki dönem arasında nasıl değişti? | `compare_periods` / `period_comparison` | açık, örtüşmeyen taban/güncel aralıklar ve tarih |
+| Bir ay/yıl önceki dönemle veya önceki yılla nasıl karşılaştırılır? | `compare_previous_period`, `previous_period_bounds` | açık YYYY-MM veya YYYY etiketi; M/Y sıklığı |
+| Aylık satış/kâr/brüt zarar örüntüsü nasıl? | `monthly_trend` | tarih ve satış; kâr isteğe bağlı |
+| Brüt zarara en çok hangi ürünler katkıda bulunuyor? | `rank_product_losses` / `loss_concentration` | kâr ve bir ürün kimliği/etiketi |
+| İndirim dağılımları kâr sonucuna göre nasıl farklılaşıyor? | `compare_discounts` / `discount_comparison` | indirim ve kâr |
+| Ağırlıklı kâr marjı indirim aralıklarına göre nasıl değişiyor? | `discount_profitability` | satış, kâr ve normalleştirilmiş indirim |
 
-`discount_profitability` places each record into a fixed band: exactly 0%, then >0–10%, >10–20%, and so on through >90–100%. It reports band record counts, sales, profit, gross loss, loss-record rate, and weighted margin (`sum(profit) / sum(sales) * 100`). A margin is undefined when band sales are nonpositive. Bands are descriptive; they do not establish that discounts caused profit changes. Counts remain visible so low-volume bands can be interpreted cautiously. The existing `discount_comparison` answers a different question: it compares discount distributions among loss, positive-profit, and break-even records.
+`discount_profitability` her kaydı sabit bir aralığa yerleştirir: tam olarak %0, ardından >%0–10, >%10–20 ve bu şekilde >%90–100'e kadar. Her aralık için kayıt sayısını, satışı, kârı, brüt zararı, zararlı kayıt oranını ve ağırlıklı marjı (`sum(profit) / sum(sales) * 100`) raporlar. Aralığın satışı pozitif değilse marj tanımsızdır. Aralıklar betimleyicidir; indirimlerin kâr değişimine neden olduğunu göstermez. Düşük hacimli aralıkların temkinli yorumlanabilmesi için kayıt sayıları görünür kalır. Mevcut `discount_comparison` farklı bir soruyu cevaplar: zararlı, pozitif kârlı ve başa baş kayıtlar arasında indirim dağılımlarını karşılaştırır.
 
-Period comparisons also include a sales-change decomposition when both periods have complete order IDs. With order counts `N0`, `N1` and average order values `A0`, `A1`, the symmetric method calculates order effect as `(N1 - N0) * (A0 + A1) / 2` and order-value effect as `(A1 - A0) * (N0 + N1) / 2`. The two contributions add back to the observed sales change. This is an arithmetic decomposition, not a causal explanation. If complete order IDs are unavailable, the ordinary period comparison still works and explains that the decomposition could not be calculated.
+Dönem karşılaştırmaları, iki dönemde de sipariş kimlikleri eksiksizse satış değişiminin ayrıştırmasını da içerir. Sipariş sayıları `N0`, `N1` ve ortalama sipariş tutarları `A0`, `A1` ile simetrik yöntem sipariş etkisini `(N1 - N0) * (A0 + A1) / 2`, sipariş tutarı etkisini de `(A1 - A0) * (N0 + N1) / 2` olarak hesaplar. İki katkının toplamı gözlenen satış değişimine eşittir. Bu bir aritmetik ayrıştırmadır, nedensel bir açıklama değildir. Sipariş kimlikleri eksiksiz değilse normal dönem karşılaştırması yine çalışır ve ayrıştırmanın neden hesaplanamadığını açıklar.
 
-`apply_filters` supports inclusive calendar-day start/end bounds in YYYY-MM-DD and exact membership in category, region, product ID/name, order ID, and currency. It copies the selected data and does not change the source. Business timezone normalization must precede calendar-day analysis of timezone-aware timestamps. Missing requested fields are explicit unavailable results, not invented values. No matching rows is an empty selection rather than a zero-sales observation.
+`apply_filters`, YYYY-MM-DD biçiminde başlangıç ve bitiş günlerini dahil eden takvim günü sınırlarını ve kategori, bölge, ürün kimliği/adı, sipariş kimliği ve para biriminde birebir üyeliği destekler. Seçilen veriyi kopyalar ve kaynağı değiştirmez. Saat dilimi içeren zaman damgalarında takvim günü analizinden önce iş yerinin saat dilimine dönüştürme yapılmalıdır. İstenen ama bulunmayan alanlar, uydurulmuş değerler değil, açıkça "kullanılamaz" sonuçlardır. Hiçbir satırın eşleşmemesi, sıfır satışlık bir gözlem değil, boş bir seçimdir.
 
-## Shared result structure
+## Ortak sonuç yapısı
 
-Every public question result has `schema_version`, `analysis`, `question`, `status`, and currency-separated `results`. Each currency result has `scope`, `filters`, `units`, `metrics`, `records`, `warnings`, and `definitions`. The scope records input/selected row counts, observed dates, and requested date bounds. File-level answers additionally include source file/fingerprint, data quality, raw row count, and explicitly excluded record count.
+Her herkese açık soru sonucunda `schema_version`, `analysis`, `question`, `status` ve para birimine göre ayrılmış `results` bulunur. Her para birimi sonucunda `scope`, `filters`, `units`, `metrics`, `records`, `warnings` ve `definitions` bulunur. Kapsam; girdi ve seçilen satır sayılarını, gözlenen tarihleri ve istenen tarih sınırlarını kaydeder. Dosya düzeyindeki cevaplar ayrıca kaynak dosyayı ve parmak izini, veri kalitesini, ham satır sayısını ve açıkça dışarıda bırakılan kayıt sayısını içerir.
 
-Results are JSON-safe: undefined values are null rather than NaN/Infinity. Statuses distinguish ok, partial currency availability, empty selection, empty ranking, unavailable fields, insufficient period data, and import needs_attention. Invalid request syntax/parameters raise a clear ValueError. There is no aggregate monetary result across currencies.
+Sonuçlar JSON için güvenlidir: tanımsız değerler NaN/Infinity yerine null olur. Durumlar şunları birbirinden ayırır: ok, kısmi para birimi kullanılabilirliği, boş seçim, boş sıralama, kullanılamayan alanlar, yetersiz dönem verisi ve içe aktarmada needs_attention. Geçersiz istek sözdizimi veya parametreleri açık bir ValueError yükseltir. Para birimleri arasında toplanmış bir parasal sonuç yoktur.
 
-## Ranking and denominator rules
+## Sıralama ve payda kuralları
 
-Segment metrics include signed sales, net profit, positive-row profit, gross loss, record count, loss-record count/rate, weighted margin, sales share, and gross-loss share when fields permit. Supported sort metrics use these canonical names. Margin defaults to ascending order; other metrics default to descending order. `limit` and `min_records` restrict display/ranking, not the denominator. Full-scope totals remain in metrics. Undefined margins are excluded when ranking by margin; they remain visible when ranking by another defined measure.
+Alanlar izin verdiğinde segment metrikleri şunları içerir: işaretli satış, net kâr, pozitif satırların kârı, brüt zarar, kayıt sayısı, zararlı kayıt sayısı/oranı, ağırlıklı marj, satış payı ve brüt zarar payı. Desteklenen sıralama metrikleri bu standart adları kullanır. Marj varsayılan olarak artan, diğer metrikler azalan sırada sıralanır. `limit` ve `min_records` gösterimi ve sıralamayı sınırlar, paydayı değil. Kapsamın tamamına ait toplamlar metriklerde kalır. Marja göre sıralamada tanımsız marjlar dışarıda bırakılır; tanımlı başka bir ölçüye göre sıralamada görünür kalır.
 
-Gross-loss shares use all selected gross loss in the same currency, including groups hidden by display limits. Sales shares and margins are undefined for nonpositive signed sales. A product can have loss-making records while remaining net profitable. Gross exposure is not a savings estimate. Order counts/average order values refer to selected records and may include only part of an order after filters.
+Brüt zarar payları, gösterim sınırı nedeniyle gizlenen gruplar dahil, aynı para birimindeki seçilen brüt zararın tamamını kullanır. Pozitif olmayan işaretli satışta satış payı ve marj tanımsızdır. Bir ürünün zararlı kayıtları olabilir ama net olarak kârlı kalabilir. Brüt zarar tutarı bir tasarruf tahmini değildir. Sipariş sayıları ve ortalama sipariş tutarları seçilen kayıtlara aittir ve filtrelerden sonra bir siparişin yalnızca bir kısmını içerebilir.
 
-## Period comparison rules
+## Dönem karşılaştırma kuralları
 
-The baseline must finish before the current period begins. Additional general date bounds are rejected for a period comparison so they cannot silently truncate either window; segment filters are supported. Sales/profit/gross loss/counts/AOV receive absolute changes and relative percentages only when the baseline is positive. A zero or negative baseline has no relative growth rate. Margin changes are percentage points, not relative percentages.
+Taban dönem, güncel dönem başlamadan bitmelidir. Dönem karşılaştırmasında ek genel tarih sınırları reddedilir, böylece iki aralıktan biri sessizce kırpılamaz; segment filtreleri desteklenir. Satış, kâr, brüt zarar, sayılar ve ortalama sipariş tutarı için mutlak değişim verilir; göreli yüzde yalnızca taban pozitifse verilir. Sıfır ya da negatif tabanın göreli büyüme oranı yoktur. Marj değişimleri göreli yüzde değil, yüzde puanıdır.
 
-An unobserved period produces insufficient_data, not a zero total. Different calendar lengths are flagged. Observed transaction dates not reaching requested boundaries are flagged; even reaching both boundaries does not independently establish completeness. No working-day, exposure, causal, or seasonal adjustment is implied. Monthly trend summaries retain missing months as missing.
+Hiç gözlem olmayan bir dönem sıfır toplam değil, insufficient_data üretir. Farklı takvim uzunlukları işaretlenir. Gözlenen işlem tarihleri istenen sınırlara ulaşmıyorsa bu işaretlenir; iki sınıra da ulaşılması bile tek başına verinin eksiksiz olduğunu kanıtlamaz. İş günü, maruz kalma, nedensellik veya mevsimsellik düzeltmesi yapılmaz. Aylık trend özetlerinde eksik aylar eksik olarak kalır.
 
-## Command examples
+## Komut örnekleri
 
 ```powershell
 python -m src.cli questions
@@ -52,8 +52,8 @@ python -m src.cli ask examples/order_change_sales.csv --config examples/order_ch
 python -m src.cli analyze examples/synthetic_sales.csv --config examples/synthetic_mapping.json --filters examples/analysis_filters.json --comparison examples/comparison_periods.json --output work/scoped_report.html --json-output work/scoped_report.json
 ```
 
-The three request examples and all example sales rows are synthetic. Request output cannot overwrite the request, configuration, filters, comparison, or source file. `ask` returns exit code 2 for unavailable/insufficient data; empty selections/rankings are valid explicit answers. The local desktop app provides an optional analysis-scope/period dialog. Import settings and analytical scope are separate concepts.
+Üç istek örneği ve bütün örnek satış satırları sentetiktir. İstek çıktısı; isteğin, ayarların, filtrelerin, karşılaştırmanın veya kaynak dosyanın üzerine yazılamaz. `ask` komutu kullanılamayan veya yetersiz veri için 2 çıkış kodu döndürür; boş seçimler ve sıralamalar geçerli, açık cevaplardır. Yerel masaüstü uygulaması isteğe bağlı bir analiz kapsamı/dönem penceresi sunar. İçe aktarma ayarları ile analitik kapsam ayrı kavramlardır.
 
-## Next boundary
+## Sonraki sınır
 
-This revision completes the query functions and report integration needed before the API. FastAPI endpoints can call `answer_file_question` or the pure question functions, validate the same request fields, and return the same result contract. No arbitrary natural-language interpretation or model-generated arithmetic is required for that step.
+Bu sürüm, API'den önce gereken sorgu fonksiyonlarını ve rapor entegrasyonunu tamamlar. FastAPI uç noktaları `answer_file_question` fonksiyonunu veya saf soru fonksiyonlarını çağırabilir, aynı istek alanlarını doğrulayabilir ve aynı sonuç sözleşmesini döndürebilir. Bu adım için rastgele doğal dil yorumlaması veya modelin ürettiği aritmetik gerekmez.
