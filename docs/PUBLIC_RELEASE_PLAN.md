@@ -1,27 +1,27 @@
-# Public usefulness and release plan
+# Herkese açık kullanım ve yayın planı
 
-## Ready locally
+## Yerelde hazır olanlar
 
-- Capability-based CSV/XLSX import, reusable reviewed mappings, locale/return policies, currency partitioning, and transparent quality reports.
-- A local desktop file/mapping workflow, HTML/JSON results, installable Python package entry points, and clearly synthetic demo files.
-- Automated analytical/import/report tests, source preservation, and the existing Superstore case-study notebook.
+- Yeteneğe göre çalışan CSV/XLSX içe aktarma, yeniden kullanılabilir ve gözden geçirilmiş eşlemeler, yerel ayar ve iade kuralları, para birimine göre ayırma ve şeffaf kalite raporları.
+- Yerel bir masaüstü dosya/eşleme iş akışı, HTML/JSON sonuçları, kurulabilir Python paketi giriş noktaları ve açıkça sentetik olduğu belirtilen demo dosyaları.
+- Otomatik analiz, içe aktarma ve rapor testleri, kaynak dosyaların korunması ve mevcut Superstore vaka çalışması notebook'u.
 
-## Before a public release
+## Herkese açık yayından önce
 
-1. The owner needs to select an explicit code license; no intellectual-property license has been assigned on their behalf. Superstore redistribution rights and download provenance remain separate and unverified. Synthetic examples can demonstrate the workflow without including the real extract.
-2. A short pilot with 3–5 intended users and their non-sensitive sample exports should validate mapping terminology, date/discount settings, and report comprehension. Success means users complete the flow without code edits and can explain the denominator and limitations of results.
-3. Turkish and English report/UI language options, accessible colors/text, keyboard navigation, small-screen layout, and actionable error wording need user acceptance checks. Human use is broader than a programmatic smoke test.
-4. A signed or otherwise verified Windows executable/installer would remove the Python setup barrier. It requires separate packaging, update, integrity, and antivirus checks; the current wheel is an installable Python package, not a standalone executable.
-5. Documentation should include a 2-minute demonstration, three distinct synthetic source schemas, sample report screenshots, support/issue templates, and a compatibility/known-limits matrix.
-6. Versioned releases remain a separate step. The configured hosted test workflow runs on push/pull requests; its results are reported separately from local checks. No hosted application deployment or dataset redistribution is included.
+1. Proje sahibinin açık bir kod lisansı seçmesi gerekiyor; sahip adına hiçbir fikrî mülkiyet lisansı belirlenmedi. Superstore verisinin yeniden dağıtım hakları ve indirme kaynağı ayrı bir konudur ve doğrulanmamıştır. Sentetik örnekler, gerçek veriyi içermeden iş akışını gösterebilir.
+2. Hedef kullanıcılardan 3–5 kişi ve onların hassas olmayan örnek dışa aktarımlarıyla kısa bir pilot yapılmalı. Pilot; eşleme terimlerini, tarih ve indirim ayarlarını ve raporun anlaşılırlığını doğrulamalı. Başarı ölçütü: kullanıcıların kodda değişiklik yapmadan akışı tamamlaması ve sonuçların paydasını ve sınırlarını açıklayabilmesi.
+3. Türkçe ve İngilizce rapor/arayüz dili seçenekleri, erişilebilir renkler ve metinler, klavyeyle gezinme, küçük ekran düzeni ve işe yarar hata mesajları kullanıcı kabul testlerinden geçmeli. İnsanların gerçek kullanımı, programatik bir duman testinden daha geniştir.
+4. İmzalı ya da başka bir yolla doğrulanmış bir Windows çalıştırılabilir dosyası veya kurulum programı, Python kurma engelini ortadan kaldırır. Bu; ayrı paketleme, güncelleme, bütünlük ve antivirüs kontrolleri gerektirir. Mevcut wheel bağımsız bir çalıştırılabilir dosya değil, kurulabilir bir Python paketidir.
+5. Belgeler şunları içermeli: 2 dakikalık bir tanıtım, birbirinden farklı üç sentetik kaynak şeması, örnek rapor ekran görüntüleri, destek ve sorun bildirme şablonları ve bir uyumluluk/bilinen sınırlar tablosu.
+6. Sürümlü yayınlar ayrı bir adım olarak kalır. Yapılandırılmış barındırılan test iş akışı push ve pull request'lerde çalışır; sonuçları yerel kontrollerden ayrı raporlanır. Barındırılan bir uygulama dağıtımı veya veri kümesi yeniden dağıtımı buna dahil değildir.
 
-## Product positioning
+## Ürün konumlandırması
 
-The initial audience is people with tabular sales exports who need an explainable local report: small businesses, students, and analysts. It should not claim to analyze every kind of data. A focused sales use case with trustworthy field mapping is more useful than universal but unreliable interpretations.
+İlk hedef kitle, tablo biçiminde satış dışa aktarımları olan ve açıklanabilir, yerel bir rapora ihtiyaç duyan kişilerdir: küçük işletmeler, öğrenciler ve analistler. Ürün her türlü veriyi analiz ettiğini iddia etmemelidir. Güvenilir alan eşlemesine sahip, odaklı bir satış kullanımı; evrensel ama güvenilmez yorumlardan daha faydalıdır.
 
-Next capabilities can follow pilot evidence: date/segment filters, repeat-run comparisons using saved profiles, connector-specific import templates, and exports of selected tables. A language-model interface is optional and should explain deterministic results rather than inventing business definitions, arithmetic, or causal explanations.
+Sonraki yetenekler pilottan gelen kanıtlara göre eklenebilir: tarih/segment filtreleri, kaydedilmiş profillerle tekrar çalıştırma karşılaştırmaları, kaynağa özgü içe aktarma şablonları ve seçilen tabloların dışa aktarımı. Bir dil modeli arayüzü isteğe bağlıdır. İş tanımları, aritmetik veya nedensel açıklamalar uydurmak yerine belirlenimci sonuçları açıklamalıdır.
 
 
-### Observed distribution limit
+### Gözlenen dağıtım sınırı
 
-A clean-environment installation succeeded, but execution was blocked by Windows Application Control when pandas loaded a new native DLL. No security setting was changed. Existing-environment tests pass; clean-install runtime acceptance remains a release gate. Packaging tests with approved existing dependencies do not count as a successful clean dependency installation.
+Temiz ortamda kurulum başarılı oldu, ancak pandas yeni bir yerel DLL yüklediğinde çalıştırma Windows Uygulama Denetimi tarafından engellendi. Hiçbir güvenlik ayarı değiştirilmedi. Mevcut ortamdaki testler geçiyor; temiz kurulumda çalışma anı kabulü bir yayın kapısı olarak kalıyor. Onaylanmış mevcut bağımlılıklarla yapılan paketleme testleri, temiz bir bağımlılık kurulumunun başarılı sayılması için yeterli değildir.
