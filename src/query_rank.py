@@ -25,6 +25,23 @@ GROUPS = {
     'category': (('category',), 'Kategori'),
     'region': (('region',), 'Bölge'),
 }
+# only argümanı: listeyi işarete göre süzer ('yalnızca zarar eden ürünler').
+SIGNS = ('negative', 'positive')
+
+
+def sign_word(metric, only, *, change=False):
+    """'zararda olan', 'kârda olan', 'düşen', 'artan'… Başlıkta ve 'hiç yok' cümlesinde kullanılır."""
+    negative = only == 'negative'
+    if change:
+        return 'düşen' if negative else 'artan'
+    if metric in ('profit', 'margin'):
+        return 'zararda olan' if negative else 'kârda olan'
+    return 'değeri sıfırın altında olan' if negative else 'değeri sıfırın üstünde olan'
+
+
+def keep_sign(values, only):
+    """Seçilen işaretteki değerler için True. Sıfır (başabaş) iki tarafa da girmez."""
+    return values < 0 if only == 'negative' else values > 0
 
 
 def _period_label(period):
@@ -78,7 +95,7 @@ def load_period_frame(path, config, period, metric, extra_fields=(), *, purpose)
 
 
 def ranked_answer(path, config, period, metric, group_by, *, order='desc', limit=10, returns_rule=None,
-                  whole_file=False):
+                  whole_file=False, only=None):
     """{'status', 'period', 'rankings': [...], 'text'} döndür. Hesaplanamazsa status 'unavailable' ve nedeni."""
     result = {'status': 'unavailable', 'period': period, 'rankings': []}
     if metric not in RANK_METRICS or group_by not in GROUPS:
@@ -123,20 +140,27 @@ def ranked_answer(path, config, period, metric, group_by, *, order='desc', limit
         table['label'] = table['label'].astype(str)
         table = table.sort_values('label', kind='stable').sort_values('value', ascending=order == 'asc',
                                                                        kind='stable')
+        all_groups = len(table)
+        if only:
+            table = table.loc[keep_sign(table.value, only)]
         shown = table.head(limit)
         share = metric != 'profit' and total > 0
         rows = [{'rank': rank, 'label': row.label, 'value': float(row.value),
                  'share_percent': float(row.value / total * 100) if share else None}
                 for rank, row in enumerate(shown.itertuples(index=False), 1)]
         rankings.append({'metric': metric, 'group_by': group_by, 'order': order, 'limit': limit,
-                         'unit': unit, 'total': float(total), 'total_groups': len(table), 'records': len(part),
-                         'rows': rows})
+                         'unit': unit, 'total': float(total), 'total_groups': all_groups, 'records': len(part),
+                         'rows': rows, **({'only': only, 'matching_groups': len(table)} if only else {})})
 
         fmt = _formatter(metric, unit)
         direction = 'en yüksekten' if order == 'desc' else 'en düşükten'
         shown_text = (f'{len(table)} {group_label.lower()}ün tamamı' if group_by == 'product' else
                       f'{len(table)} {group_label.lower()}nin tamamı') if len(rows) == len(table) else \
             f'{len(table)} {group_label.lower()} içinden ilk {len(rows)}'
+        if only:
+            word = sign_word(metric, only)
+            shown_text = f'{all_groups} {group_label.lower()} içinden {word} {len(table)}' + (
+                f'; ilk {len(rows)} gösteriliyor' if len(rows) < len(table) else '')
         span = (f'Dosyadaki tüm dönem ({_period_label(period)}; soruda dönem belirtilmediği için)'
                 if whole_file else _period_label(period))
         heading = f'{span} · {group_label} sıralaması ({metric_label}, {direction}): {shown_text}.'
@@ -145,12 +169,15 @@ def ranked_answer(path, config, period, metric, group_by, *, order='desc', limit
         header = ['Sıra', group_label, metric_label] + (['Pay'] if share else [])
         body = [[str(row['rank']), row['label'], fmt(row['value'])]
                 + ([f"%{_number(row['share_percent'])}"] if share else []) for row in rows]
-        lines = [heading, '', *_table(header, body)]
+        if rows:
+            lines = [heading, '', *_table(header, body)]
+        else:
+            lines = [heading, f'Bu dönemde {sign_word(metric, only)} {group_label.lower()} yok.']
         if share and len(table) > len(rows):
             covered = sum(row['value'] for row in rows) / total * 100
             lines.append(f'Listelenen {len(rows)} {group_label.lower()}, toplamın %{_number(covered)} payını '
                          f'oluşturuyor (toplam: {fmt(total)}).')
-        if metric == 'profit':
+        if metric == 'profit' and not only:
             losing = int((table.value < 0).sum())
             if losing:
                 lines.append(f'{losing} {group_label.lower()} bu dönemde zararda (kârı sıfırın altında).')

@@ -90,6 +90,8 @@ Tek bir araç vardır. Bilgi aracın adında değil, argument'lerinde taşınır
 | `order` | | `enum`: desc, asc | En çok / en az |
 | `limit` | | 1–50 | Kaç satır |
 | `filters` | | product / category / region ad listeleri | Belirli bir ürün, kategori veya şehirle sınırlama |
+| `only` | | `enum`: negative, positive | Sıralamada yalnızca zararda (düşen) veya kârda (artan) olanlar |
+| `sort_by` | | `enum`: value, change | Gruplu karşılaştırmada yeni değere veya farka göre sıralama |
 
 - **`enum`**, modelin yazabileceği değerleri sınırlar. Böylece model kelime uyduramaz.
 - **`required`**, her çağrıda yazılması gereken alanları belirtir. Dönem söylenmemişse model `period.type = "unspecified"` yazar.
@@ -145,6 +147,8 @@ Hangi hesabın çalışacağını önce `group_by` (ve `breakdown`, `compare_to`
 
 Örnek soruda `group_by = "product"` olduğu için `ranked_answer` çalışır. Diğer argument'ler o fonksiyona bilgi olarak geçer: `metric` neye göre sıralanacağını, `order` sıralamanın yönünü, `limit` de kaç satır gösterileceğini belirler.
 
+`only` ve `sort_by` yeni bir fonksiyon açmaz; aynı fonksiyona geçen birer ayardır. `only`, sıralanmış listeyi işarete göre süzer (`ranked_answer`, `ratio_ranked_answer`, `grouped_compare_answer`). `sort_by = change` ise `grouped_compare_answer`'ın satırları yeni dönemin değeri yerine iki dönem arasındaki farka göre sıralamasını sağlar.
+
 ## 7. Hesaptan önce: doğrulama ve dönem çözme
 
 Model yanılabilir. Bu yüzden Python, hesaba başlamadan önce şunları yapar:
@@ -173,7 +177,7 @@ Modelin doğru seçim yaptığı varsayılmaz, ölçülür.
 .venv\Scripts\python -m eval
 ```
 
-71 sabit soru gerçek modele sorulur. Her soru için üç kontrol yapılır:
+77 sabit soru gerçek modele sorulur. Her soru için üç kontrol yapılır:
 
 1. **Çağrı:** Model beklenen argument'leri mi yazdı?
 2. **Rakam:** Sonuç, `eval/data.py` içinde ayrı ve bağımsız yazılmış bir pandas hesabıyla aynı mı?

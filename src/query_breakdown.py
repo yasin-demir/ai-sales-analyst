@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .query_rank import GROUPS, RANK_METRICS, _period_label, _table, load_period_frame
+from .query_rank import GROUPS, RANK_METRICS, _period_label, _table, keep_sign, load_period_frame, sign_word
 from .query_ratios import PERCENT_RATIOS, RATIOS, _aggregate, _load, _lower, _parts, _points, _source
 from .query_trend import _month_label, _month_table, _signed_percent, calendar_months, joined, month_runs
 from .sales_assistant import _amount, _number
@@ -262,11 +262,13 @@ def _difference_text(metric, difference, unit):
 
 
 def grouped_compare_answer(path, config, period, previous_period, metric, group_by, *, order='desc', limit=10,
-                           returns_rule=None):
+                           returns_rule=None, sort_by='value', only=None):
     """Her grubun iki dönemdeki değeri ve farkı. {'status', 'period', 'compare_to', 'comparisons', 'text'}.
 
-    Satırlar yeni dönemin değerine göre sıralanır; yalnızca önceki dönemde görünen gruplar da tabloya girer
-    (yeni dönemde değeri 0). En çok artan ve en çok düşen grup bütün gruplar içinden seçilir.
+    Satırlar yeni dönemin değerine (sort_by='value') veya iki dönem arasındaki farka (sort_by='change') göre
+    sıralanır; yalnızca önceki dönemde görünen gruplar da tabloya girer (yeni dönemde değeri 0). only, listeyi
+    sıralamanın dayandığı değerin işaretine göre süzer ('change' ile: yalnızca düşen/artan gruplar). En çok artan
+    ve en çok düşen grup bütün gruplar içinden seçilir.
     """
     result = {'status': 'unavailable', 'period': period, 'compare_to': previous_period, 'comparisons': []}
     if metric == 'returns':
@@ -297,18 +299,33 @@ def grouped_compare_answer(path, config, period, previous_period, metric, group_
             table.append({'label': label, 'current': value_now, 'previous': value_before,
                           'difference': difference, 'change_percent': percent,
                           'only_now': label not in before.index, 'only_before': label not in now.index})
+        basis = 'difference' if sort_by == 'change' else 'current'
         ranked = sorted(table, key=lambda row: row['label'])
-        ranked.sort(key=lambda row: (row['current'] is None,
-                                     0 if row['current'] is None else
-                                     (-row['current'] if order == 'desc' else row['current'])))
+        ranked.sort(key=lambda row: (row[basis] is None,
+                                     0 if row[basis] is None else
+                                     (-row[basis] if order == 'desc' else row[basis])))
+        if only:
+            ranked = [row for row in ranked if row[basis] is not None and keep_sign(row[basis], only)]
         shown = ranked[:limit]
         for rank, row in enumerate(shown, 1):
             row['rank'] = rank
         comparisons.append({'metric': metric, 'group_by': group_by, 'order': order, 'limit': limit, 'unit': unit,
-                            'total_groups': len(table), 'rows': shown})
+                            'sort_by': sort_by, 'total_groups': len(table), 'rows': shown,
+                            **({'only': only, 'matching_groups': len(ranked)} if only else {})})
 
-        count = f'{len(table)} {_lower(group_label)} içinden {now_label} değerine göre ilk {len(shown)}' \
-            if len(shown) < len(table) else f'{len(table)} {_lower(group_label)}'
+        if sort_by == 'change':
+            sort_text = 'farka göre, ' + ('en çok artandan' if order == 'desc' else 'en çok düşenden')
+        else:
+            sort_text = f'{now_label} değerine göre'
+        word = sign_word(metric, only, change=sort_by == 'change') if only else None
+        group_word = _lower(group_label)
+        if only:
+            count = f'{len(table)} {group_word} içinden {word} {len(ranked)}' + (
+                f'; {sort_text} ilk {len(shown)}' if len(shown) < len(ranked) else f'; {sort_text} sıralı')
+        elif len(shown) < len(table):
+            count = f'{len(table)} {group_word} içinden {sort_text} ilk {len(shown)}'
+        else:
+            count = f'{len(table)} {group_word}' + ('; farka göre sıralı' if sort_by == 'change' else '')
         heading = (f'Karşılaştırma ({_label(metric)}, {_lower(group_label)} bazında): {now_label} ile {before_label}; '
                    f'{count}. {_unit_note(metric, unit)}')
         if current.unit_split and len(current.parts) > 1:
@@ -324,7 +341,12 @@ def grouped_compare_answer(path, config, period, previous_period, metric, group_
                         + ([] if metric in PERCENT_RATIOS else [percent]))
         header = ['Sıra', group_label, now_label, before_label, change_header] \
             + ([] if metric in PERCENT_RATIOS else ['Değişim'])
-        lines = [heading, '', *_table(header, body)]
+        if shown:
+            lines = [heading, '', *_table(header, body)]
+        elif sort_by == 'change':
+            lines = [heading, f'{now_label} ile {before_label} arasında {word} {group_word} yok.']
+        else:
+            lines = [heading, f'{now_label} döneminde {word} {group_word} yok.']
 
         if metric in ('sales', 'units', 'profit'):
             total_now, total_before = float(now.value.sum()), float(before.value.sum())

@@ -79,9 +79,13 @@ def _describe_spec(spec):
         if spec.breakdown:
             parts.append(f'breakdown={spec.breakdown}')
         if spec.group_by != 'month' or spec.breakdown:
-            parts.append(f'order={spec.order}')
+            parts.append(f"order={'/'.join(_orders(spec))}")
             if spec.limit is not None:
                 parts.append(f'limit={spec.limit}')
+        if spec.only:
+            parts.append(f'only={spec.only}')
+        if spec.sort_by != 'value':
+            parts.append(f'sort_by={spec.sort_by}')
     if spec.filters:
         parts.append('filtre: ' + ', '.join(f'{k}={"+".join(v)}' for k, v in spec.filters.items()))
     if spec.unsupported:
@@ -100,12 +104,20 @@ def _describe_item(item, call):
         if call['group_by'] != 'month' or call.get('breakdown'):
             parts.append(f"order={call.get('order')}")
             parts.append(f"limit={call.get('limit')}")
+        if call.get('only'):
+            parts.append(f"only={call['only']}")
+        if call.get('sort_by'):
+            parts.append(f"sort_by={call['sort_by']}")
     if item.get('filters'):
         grouped = {}
         for applied in item['filters']:
             grouped.setdefault(applied['field'], []).extend(applied['labels'])
         parts.append('filtre: ' + ', '.join(f'{k}={"+".join(v)}' for k, v in grouped.items()))
     return ' · '.join(parts)
+
+
+def _orders(spec):
+    return spec.order if isinstance(spec.order, tuple) else (spec.order,)
 
 
 def _metrics(spec):
@@ -130,10 +142,16 @@ def _check_spec(spec, item, call, frame, problems):
         problems.append(f"breakdown={(call or {}).get('breakdown')} (beklenen {spec.breakdown})")
     ordered = spec.group_by != 'month' or spec.breakdown
     if spec.group_by and ordered and call and call.get('group_by') == spec.group_by             and call.get('breakdown') == spec.breakdown:
-        if call.get('order') != spec.order:
-            problems.append(f"order={call.get('order')} (beklenen {spec.order})")
+        if call.get('order') not in _orders(spec):
+            problems.append(f"order={call.get('order')} (beklenen {'/'.join(_orders(spec))})")
         if spec.limit is not None and call.get('limit') != spec.limit:
             problems.append(f"limit={call.get('limit')} (beklenen {spec.limit})")
+    if call and call.get('only') != spec.only:
+        problems.append(f"only={call.get('only')} (beklenen {spec.only})")
+    if call and call.get('sort_by', 'value') != spec.sort_by:
+        problems.append(f"sort_by={call.get('sort_by', 'value')} (beklenen {spec.sort_by})")
+    # İki yön de kabul ediliyorsa beklenen sıra modelin seçtiği yöne göre hesaplanır.
+    order = call.get('order') if call and call.get('order') in _orders(spec) else _orders(spec)[0]
     applied = {}
     for entry in item.get('filters', []):
         applied.setdefault(entry['field'], set()).update(entry['labels'])
@@ -149,7 +167,7 @@ def _check_spec(spec, item, call, frame, problems):
 
     limit = (call.get('limit') if spec.limit is None and call else spec.limit) or 10
     if spec.breakdown:
-        expected = data.breakdown(rows_now, metric, spec.breakdown, *spec.period, spec.order, limit)
+        expected = data.breakdown(rows_now, metric, spec.breakdown, *spec.period, order, limit)
         tables = answer.get('tables') if answer.get('status') == 'ok' else None
         table = (tables or [{}])[0]
         actual = [(label, {row['month']: row['values'][label] for row in table.get('rows', [])})
@@ -169,7 +187,8 @@ def _check_spec(spec, item, call, frame, problems):
 
     if spec.group_by and spec.compare:
         rows_before = data.select(frame, *spec.compare, spec.filters)
-        expected = data.grouped_compare(rows_now, rows_before, metric, spec.group_by, spec.order, limit)
+        expected = data.grouped_compare(rows_now, rows_before, metric, spec.group_by, order, limit,
+                                        spec.sort_by, spec.only)
         comparisons = answer.get('comparisons') if answer.get('status') == 'ok' else None
         actual = [(row['label'], row['current'], row['previous']) for row in (comparisons or [{}])[0].get('rows', [])]
         if [row[0] for row in actual] != [row[0] for row in expected] or                 not all(_same(e[1], a[1]) and _same(e[2], a[2]) for e, a in zip(expected, actual)):
@@ -189,7 +208,7 @@ def _check_spec(spec, item, call, frame, problems):
                 '; '.join(f'{m}: {_number(v)}' for m, v in actual.items()) or '—')
 
     if spec.group_by:
-        expected = data.ranking(rows_now, metric, spec.group_by, spec.order, limit)
+        expected = data.ranking(rows_now, metric, spec.group_by, order, limit, spec.only)
         rankings = answer.get('rankings') or [{}] if answer.get('status') == 'ok' else [{}]
         actual = [(row['label'], row['value']) for row in rankings[0].get('rows', [])]
         if [label for label, _ in actual] != [label for label, _ in expected] or \

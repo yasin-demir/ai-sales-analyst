@@ -15,6 +15,7 @@ Bu testler `src/sales_tools.py` ve ona bağlı hesap modüllerini, gerçek model
 - `test_sales_tools.py`: `query` şeması, modelin çağrısının doğrulanması (bilinmeyen araç, `enum` dışı değer, eksik zorunlu alan), argument'lere göre hesap fonksiyonunun seçilmesi ve uçtan uca `answer_with_tools`.
 - `test_period_resolver.py`: dönem formlarının tarih aralığına çevrilmesi, gelecekteki ve belirsiz dönemler, sorudaki yıl/ay ile modelin yazdığı formun karşılaştırılması.
 - `test_query_rank.py`, `test_query_trend_filters.py`, `test_query_ratios.py`, `test_query_breakdown.py`: sıralama, aylık trend, filtreler, oranlar, kırılımlı trend ve gruplu dönem karşılaştırması.
+- `test_query_sign_change.py`: yalnızca zararda/kârda olanları süzme (`only`) ve gruplu karşılaştırmayı farka göre sıralama (`sort_by`).
 - `test_period_sales.py`, `test_period_profit.py`, `test_period_quantity.py`, `test_order_counts.py`: tek dönem toplamları.
 - `test_llm_openrouter.py`: OpenRouter isteğinin biçimi ve sağlayıcı ayarları.
 

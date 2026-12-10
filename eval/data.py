@@ -92,10 +92,15 @@ def value(rows, metric):
     raise ValueError(metric)
 
 
-def ranking(rows, metric, group_by, order, limit):
+def _sign_ok(number, only):
+    """only yoksa her değer; 'negative' yalnızca < 0, 'positive' yalnızca > 0 (sıfır ikisine de girmez)."""
+    return only is None or (number is not None and (number < 0 if only == 'negative' else number > 0))
+
+
+def ranking(rows, metric, group_by, order, limit, only=None):
     """[(etiket, değer), ...] — araçla aynı sıra: değer, eşitlikte etiket alfabetik."""
     values = [(str(label), value(part, metric)) for label, part in rows.groupby(group_by)]
-    values = [item for item in values if item[1] is not None]
+    values = [item for item in values if item[1] is not None and _sign_ok(item[1], only)]
     values.sort(key=lambda item: item[0])
     values.sort(key=lambda item: item[1], reverse=order == 'desc')
     return values[:limit]
@@ -131,8 +136,9 @@ def breakdown(rows, metric, group_by, start, end, order, limit):
             for label, _ in totals[:limit]]
 
 
-def grouped_compare(rows_now, rows_before, metric, group_by, order, limit):
-    """[(etiket, yeni değer, önceki değer)] — iki dönemde görünen bütün gruplar, yeni değere göre sıralı.
+def grouped_compare(rows_now, rows_before, metric, group_by, order, limit, sort_by='value', only=None):
+    """[(etiket, yeni değer, önceki değer)] — iki dönemde görünen bütün gruplar, yeni değere (sort_by='value')
+    veya farka (sort_by='change') göre sıralı; only o değerin işaretine göre süzer.
 
     Bir dönemde kaydı olmayan grubun değeri toplam ölçülerde 0, oranlarda None.
     """
@@ -144,6 +150,12 @@ def grouped_compare(rows_now, rows_before, metric, group_by, order, limit):
         return value(part, metric) if not part.empty else (None if ratio else 0.0)
 
     table = [(label, of(rows_now, label), of(rows_before, label)) for label in labels]
-    table.sort(key=lambda item: (item[1] is None,
-                                 0 if item[1] is None else (-item[1] if order == 'desc' else item[1])))
-    return table[:limit]
+
+    def basis(item):
+        if sort_by == 'change':
+            return None if item[1] is None or item[2] is None else item[1] - item[2]
+        return item[1]
+
+    table.sort(key=lambda item: (basis(item) is None,
+                                 0 if basis(item) is None else (-basis(item) if order == 'desc' else basis(item))))
+    return [item for item in table if _sign_ok(basis(item), only)][:limit]

@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 from .importing import prepare, read_input
-from .query_rank import GROUPS, _count, _period_label, _table
+from .query_rank import GROUPS, _count, _period_label, _table, keep_sign, sign_word
 from .query_trend import MONTH_NAMES, _month_table, calendar_months, joined, month_runs
 from .questions import apply_filters
 from .returns import _returned_rows, _validate_rule
@@ -215,7 +215,7 @@ def ratio_answer(path, config, period, metric, *, returns_rule=None):
 
 
 def ratio_ranked_answer(path, config, period, metric, group_by, *, order='desc', limit=10, returns_rule=None,
-                        whole_file=False):
+                        whole_file=False, only=None):
     """Oranın ürün/kategori/bölge sıralaması. Paydası sıfır olan gruplar sıralamaya girmez, sayısı yazılır."""
     candidates, group_label = GROUPS[group_by]
     group_field = next((name for name in candidates if name in config.mapping), None)
@@ -238,6 +238,9 @@ def ratio_ranked_answer(path, config, period, metric, group_by, *, order='desc',
         skipped = int(table.value.isna().sum())
         table = table.loc[table.value.notna()].sort_index(kind='stable')
         table = table.sort_values('value', ascending=order == 'asc', kind='stable')
+        all_groups = len(table)
+        if only:
+            table = table.loc[keep_sign(table.value, only)]
         shown = table.head(limit)
         total = _aggregate(part, metric, setup.basis, pd.Series(0, index=part.index)).iloc[0]
         rows = [{'rank': rank, 'label': label, 'value': float(row.value), 'numerator': float(row.numerator),
@@ -245,7 +248,8 @@ def ratio_ranked_answer(path, config, period, metric, group_by, *, order='desc',
                 for rank, (label, row) in enumerate(shown.iterrows(), 1)]
         rankings.append({'metric': metric, 'group_by': group_by, 'order': order, 'limit': limit, 'unit': unit,
                          'overall': None if pd.isna(total.value) else float(total.value),
-                         'total_groups': len(table), 'records': len(part), 'rows': rows})
+                         'total_groups': all_groups, 'records': len(part), 'rows': rows,
+                         **({'only': only, 'matching_groups': len(table)} if only else {})})
 
         _, _, base_label = _base_texts(setup, unit)
         direction = 'en yüksekten' if order == 'desc' else 'en düşükten'
@@ -253,15 +257,21 @@ def ratio_ranked_answer(path, config, period, metric, group_by, *, order='desc',
                 if whole_file else _period_label(period))
         count = f'{len(table)} {_lower(group_label)} içinden ilk {len(rows)}' if len(rows) < len(table) \
             else f'{len(table)} {_lower(group_label)}'
+        if only:
+            count = f'{all_groups} {_lower(group_label)} içinden {sign_word(metric, only)} {len(table)}' + (
+                f'; ilk {len(rows)} gösteriliyor' if len(rows) < len(table) else '')
         heading = f'{span} · {group_label} sıralaması ({RATIOS[metric]}, {direction}): {count}.'
         if len(_parts(setup, config)) > 1:
             heading += f' Para birimi: {unit}.'
         body = [[str(row['rank']), row['label'], _value_text(metric, row['value'], unit),
                  _base_cell(setup, unit, row['denominator'])] for row in rows]
-        lines = [heading, '', *_table(['Sıra', group_label, RATIOS[metric], base_label], body)]
+        if rows:
+            lines = [heading, '', *_table(['Sıra', group_label, RATIOS[metric], base_label], body)]
+        else:
+            lines = [heading, f'Bu dönemde {sign_word(metric, only)} {_lower(group_label)} yok.']
         if not pd.isna(total.value):
             lines.append(f'Genel {_lower(RATIOS[metric])}: {_value_text(metric, total.value, unit)}.')
-        if metric == 'margin':
+        if metric == 'margin' and not only:
             losing = int((table.value < 0).sum())
             if losing:
                 lines.append(f'{losing} {_lower(group_label)} eksi marjda (zararda).')
