@@ -23,3 +23,6 @@ dist/
 
 # Değerlendirme seti çıktıları (python -m eval)
 eval/reports/
+
+# Kişisel ders ve deneme dosyaları (repoya girmez)
+learning/
