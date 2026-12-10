@@ -38,10 +38,11 @@ def openrouter_model(model=None):
     return model.strip()
 
 
-def build_payload(system_prompt, question, tools, model=None):
+def build_payload(system_prompt, question, tools, model=None, history=()):
+    """history: system ile yeni soru arasına girecek önceki sohbet mesajları (OpenAI formatında)."""
     return {
         'model': openrouter_model(model),
-        'messages': [{'role': 'system', 'content': system_prompt},
+        'messages': [{'role': 'system', 'content': system_prompt}, *history,
                      {'role': 'user', 'content': question.strip()}],
         'tools': tools, 'tool_choice': 'auto',
         # max_tokens düşünme (reasoning) token'larını da kapsar. DeepSeek V4 Flash araç çağırmadan önce düşünür;

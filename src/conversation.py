@@ -18,8 +18,10 @@ def _help(previous):
     return text + '\nBu cevapta kısa takip önerisi yok. Türkçe bir analiz sorusu yazabilirsin.'
 
 
-def _question_examples(trendyol_returns, has_sales_file):
-    if trendyol_returns:
+def _question_examples(trendyol_returns, has_sales_file, examples=None):
+    if examples:
+        examples = list(examples)
+    elif trendyol_returns:
         examples = ['Bu ay hangi ürünlerden iade geldi?', 'Geçen ay hangi ürünlere iade talebi açıldı?']
         if has_sales_file:
             examples.append('Geçen ay sattıklarımın yüzde kaçı iade edildi?')
@@ -31,7 +33,7 @@ def _question_examples(trendyol_returns, has_sales_file):
                        'Cevap için dosyada gereken alanların bulunması gerekir.'])
 
 
-def run_conversation(initial_question, answer, *, trendyol_returns=False, has_sales_file=False):
+def run_conversation(initial_question, answer, *, trendyol_returns=False, has_sales_file=False, examples=None):
     """Başarılı cevapları yeniden hesaplamadan aç, yeni soruları görünen cevaba bağla."""
     history = []
     position = -1
@@ -49,7 +51,7 @@ def run_conversation(initial_question, answer, *, trendyol_returns=False, has_sa
             if result is None:
                 result = {'status': 'ok', 'text': text}
         elif command == 'sorular':
-            text = _question_examples(trendyol_returns, has_sales_file)
+            text = _question_examples(trendyol_returns, has_sales_file, examples)
             if result is None:
                 result = {'status': 'ok', 'text': text}
         elif command in ('geri', 'ileri', 'ozet', 'tekrar'):

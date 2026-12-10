@@ -177,7 +177,7 @@ Modelin doğru seçim yaptığı varsayılmaz, ölçülür.
 .venv\Scripts\python -m eval
 ```
 
-77 sabit soru gerçek modele sorulur. Her soru için üç kontrol yapılır:
+83 sabit soru gerçek modele sorulur. Her soru için üç kontrol yapılır:
 
 1. **Çağrı:** Model beklenen argument'leri mi yazdı?
 2. **Rakam:** Sonuç, `eval/data.py` içinde ayrı ve bağımsız yazılmış bir pandas hesabıyla aynı mı?
@@ -191,9 +191,23 @@ Kapı soruyu alır, beyne (`answer_with_tools`) verir ve cevabı gösterir. Kap�
 
 | Kapı | Dosya | Bu akışa bağlı mı? |
 |---|---|---|
-| Terminal | `src/cli.py` | ✅ `ask-ai --tools` ile |
+| Terminal | `src/cli.py` | ✅ `ask-ai --tools` ile; `--interactive` ile sohbet |
 | Masaüstü uygulaması | `src/app.py` | ❌ Dosya yükleme ve rapor üretme |
 | Yerel API | `src/api.py` | ❌ Yapılandırılmış istek alır |
+
+**Sohbet hafızası.** Hafızayı model değil Python tutar. `answer_with_tools` her cevapta bir `conversation` listesi döndürür; kapı bunu bir sonraki soruda `history` olarak geri verir (terminalde `tool_conversation` bunu yapar). Python bu listeyi `history_messages` ile OpenAI mesajlarına çevirir:
+
+```
+system:    kurallar (+ geçmiş varsa takip kuralları)
+user:      "Kasım'da en çok satan 3 ürün"
+assistant: tool_calls → query(metric=sales, period=Kasım, group_by=product, limit=3)
+tool:      "Sonuç kullanıcıya gösterildi."      ← rakam ve ürün adı yok
+user:      "Peki Ekim?"
+```
+
+- Yalnızca son 3 tur gönderilir (`MAX_TURNS`).
+- Takip kuralları (`FOLLOW_UP_RULES`) yalnızca geçmiş varsa prompt'a eklenir. Her istekte gönderildiklerinde tek soruların çoğu araçsız döndü (eval 45/83).
+- Yıl hizalaması sohbetteki bütün sorulara bakar ("2025 Kasım satışım" → "bir de kârı" yılı korur). "Sorudaki her ay/yıl kullanıldı mı" kontrolü yalnızca yeni soruya bakar ("Peki Ekim?" Kasım'ı kullanmak zorunda değildir).
 
 Beyin kapılardan ayrı tutulduğu için yeni bir kapı (web arayüzü, mesajlaşma botu) eklemek beyni değiştirmeyi gerektirmez. Bu akışı API'ye ve bir web arayüzüne bağlamak planın bir sonraki aşamasıdır (`docs/ACTION_PLAN.md`, P4).
 

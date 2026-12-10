@@ -28,9 +28,15 @@ Desteklenen sorular:
 - **Dönemler:** bu ay, geçen ay, "Mart 2025", "18 Kasım", "1–15 Ekim arası", son 7 gün, son 3 ay, yılbaşından beri...
 - **Analizler:** iki dönemi karşılaştırma, ürün/kategori/şehir sıralaması, aylık trend, ürün bazında aylık trend, belirli bir ürün/kategori/şehirle sınırlama
 
+**Sohbet:** `--interactive` eklenirse terminal açık kalır ve takip soruları önceki soruya göre anlaşılır: "Kasım'da en çok satan 3 ürün" → "Peki Ekim?" → "Bir de kâra göre sırala" → "Sadece Ankara'da?". Modele son 3 sorunun metni ve modelin seçtiği `query` argümanları gider; hesaplanan rakamlar ve dosyadaki ürün adları gitmez.
+
+```powershell
+python -m src.cli ask-ai examples/synthetic_sales.csv --config examples/synthetic_mapping.json --reference-date 2026-04-15 --tools --interactive --question "Mart'ta en çok satan ürünler"
+```
+
 Dönem eksikse, dosyada olmayan bir ürün veya şehir sorulursa ya da istek desteklenmiyorsa sistem tahmin yürütmez: kullanıcıya sorar veya neyin desteklenmediğini söyler.
 
-`--tools` seçeneği OpenRouter anahtarı ister: `.env.example` dosyasını `.env` olarak kopyalayıp `OPENROUTER_API_KEY` değerini girin. Soru başına maliyet yaklaşık $0.0001'dir. Modele yalnızca soru metni gider; satış dosyası gönderilmez.
+`--tools` seçeneği OpenRouter anahtarı ister: `.env.example` dosyasını `.env` olarak kopyalayıp `OPENROUTER_API_KEY` değerini girin. Soru başına maliyet yaklaşık $0.0001'dir. Modele yalnızca soru metni (sohbette önceki soruların metni ve seçilen argümanlar) gider; satış dosyası ve hesaplanan rakamlar gönderilmez.
 
 - Sistemin nasıl çalıştığı: [mimari](docs/ARCHITECTURE.md)
 - Model ve sağlayıcı seçimi: [model seçimi](docs/MODEL_SELECTION.md)
@@ -97,7 +103,7 @@ Testler sentetik veri kullanır ve [CI](.github/workflows/tests.yml) içinde ça
 
 ## Model değerlendirmesi
 
-Birim testler Python hesabını model çağırmadan doğrular. Değerlendirme seti ise soruyu gerçek modele sorar ve sonucu baştan sona kontrol eder. Set 77 Türkçe sorudan oluşur. Gruplar şunlardır: dönem, karşılaştırma, sıralama, trend, filtre, oran, kırılım, süzme ve davranış. Her soru için üç şey kontrol edilir:
+Birim testler Python hesabını model çağırmadan doğrular. Değerlendirme seti ise soruyu gerçek modele sorar ve sonucu baştan sona kontrol eder. Set 83 Türkçe sorudan oluşur. Gruplar şunlardır: dönem, karşılaştırma, sıralama, trend, filtre, oran, kırılım, süzme, takip ve davranış. Takip sorularında önce bir soru sorulur, ardından aynı sohbette "Peki Ekim?" gibi bir devam sorusu gelir. Her soru için üç şey kontrol edilir:
 
 - Model `query` tool'una doğru argument'leri yazdı mı?
 - Sonuçtaki rakam, sabit bir test dosyası üzerinde bağımsız pandas hesabıyla aynı mı?
@@ -110,7 +116,7 @@ python -m eval --group Oran
 python -m eval --model z-ai/glm-5.3-flash --quant fp4
 ```
 
-Güncel sonuç: varsayılan model `deepseek/deepseek-v4-flash` (yalnızca fp8/bf16 sağlayıcılar) ile 77/77. Bir çalıştırma yaklaşık $0.009 tutar.
+Güncel sonuç: varsayılan model `deepseek/deepseek-v4-flash` (yalnızca fp8/bf16 sağlayıcılar) ile 83/83. Bir çalıştırma yaklaşık $0.010 tutar.
 
 - Sorular ve beklenen çağrılar: [eval/cases.py](eval/cases.py)
 - Bağımsız hesap: [eval/data.py](eval/data.py)
@@ -120,9 +126,9 @@ Her çalıştırma `eval/reports/` altına HTML ve JSON raporu yazar ve önceki 
 
 ## Devam planı
 
-Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Türkçe soru akışı komut satırında çalışıyor ve gerçek modelle 77 soruluk değerlendirme setinden geçiyor. Sıradaki adımlar:
+Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Türkçe soru akışı komut satırında çalışıyor ve gerçek modelle 83 soruluk değerlendirme setinden geçiyor. Sohbet hafızası (devam soruları) eklendi. Sıradaki adımlar:
 
-1. Sohbet hafızası: "peki geçen ay?" gibi devam sorularının önceki soruya göre anlaşılması.
+1. Eski akıştaki Trendyol iade kuralı ve sipariş biçimi seçeneklerinin yeni akışa taşınması.
 2. Türkçe soru akışının yerel API'ye bağlanması ve cevabın biçimine göre grafik seçen bir web arayüzü.
 3. Paketleme ve pazaryeri dosyaları (örneğin Trendyol) için hazır ayarlar.
 

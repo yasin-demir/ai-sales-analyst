@@ -367,8 +367,8 @@ def main(argv=None):
     log, original, original_build = [], tools.send, tools.build_payload
     quant = [part.strip() for part in args.quant.split(',') if part.strip()] if args.quant else None
 
-    def build(question, model=None):
-        payload = original_build(question, model)
+    def build(question, model=None, history=()):
+        payload = original_build(question, model, history)
         if quant:
             payload['provider'] = {**payload['provider'], 'quantizations': quant}
         return payload
@@ -383,12 +383,17 @@ def main(argv=None):
     try:
         for number, case in enumerate(cases, 1):
             try:
+                history = []
+                for earlier in case.before:  # takip sorusu: önceki sorular aynı sohbette sorulur
+                    history = tools.answer_with_tools(earlier, path, config, data.TODAY, model=args.model,
+                                                      returns_rule=data.RETURN_RULE, history=history)['conversation']
                 result = tools.answer_with_tools(case.question, path, config, data.TODAY, model=args.model,
-                                                 returns_rule=data.RETURN_RULE)
+                                                 returns_rule=data.RETURN_RULE, history=history)
             except Exception as exc:  # bağlantı veya beklenmeyen hata: soruyu yanlış say, devam et
                 result = {'status': 'error', 'tool_calls': [], 'text': f'{type(exc).__name__}: {exc}'}
             verdict = check(case, result, frame)
-            rows.append({'id': case.id, 'group': case.group, 'question': case.question,
+            rows.append({'id': case.id, 'group': case.group,
+                         'question': ' → '.join([*case.before, case.question]),
                          'status': result.get('status'), 'text': result.get('text', ''), **verdict})
             print(f"\r{number}/{len(cases)} soruldu", end='', flush=True)
     finally:

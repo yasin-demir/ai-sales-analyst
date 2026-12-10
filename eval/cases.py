@@ -21,6 +21,8 @@ S(...) alanları:
   sort_by  : gruplu karşılaştırmada 'value' (yeni dönemin değeri, varsayılan) veya 'change' (fark).
   unsupported : araç bu birleşimi henüz yapamıyor; dürüstçe 'yapamıyorum' demesi beklenir.
 Clarify(...) : araç hesap yapmamalı, kullanıcıya sormalı/açıklamalı. no_calls=True ise model araç çağırmamalı.
+Q.before     : takip soruları için önce sorulan sorular. Sırayla gerçek modele sorulur, cevapları kontrol edilmez;
+               yalnızca son sorunun (question) çağrısı ve rakamı beklenenle karşılaştırılır.
 """
 from dataclasses import dataclass, field
 
@@ -52,6 +54,7 @@ class Q:
     group: str
     question: str
     expect: tuple   # S'lerden oluşan demet veya tek bir Clarify
+    before: tuple = ()
 
 
 WHOLE = ('2026-06-01', '2026-12-08')
@@ -186,6 +189,18 @@ CASES = [
     Q(77, 'Süzme', "Ekim'e göre Kasım'da satışı düşen ürünler hangileri?",
       (S('sales', NOV, compare=OCT, group_by='product', order=('asc', 'desc'), limit=None, sort_by='change',
          only='negative'),)),
+
+    # --- Takip soruları: önceki turun argümanları taşınır (P2 sohbet hafızası) -----------------------------------
+    Q(78, 'Takip', "Peki Ekim'de?", (S('sales', OCT, group_by='product', limit=3),),
+      before=("Kasım'da en çok satan 3 ürün hangisi?",)),
+    Q(79, 'Takip', 'Bir de kâra göre sırala', (S('profit', NOV, group_by='product', limit=3),),
+      before=("Kasım'da en çok satan 3 ürün hangisi?",)),
+    Q(80, 'Takip', "Peki sadece Ankara'da?", (S('sales', NOV, filters={'region': ['Ankara']}),),
+      before=('Geçen ay ne kadar sattım?',)),
+    Q(81, 'Takip', 'Geçen ay', (S('margin', NOV),), before=('Kâr marjım ne?',)),
+    Q(82, 'Takip', 'Geçen ayla karşılaştır', (S('orders', DEC, compare=NOV),), before=('Bu ay kaç sipariş aldım?',)),
+    Q(83, 'Takip', 'Tüm bölgelerde?', (S('sales', NOV, group_by='product', limit=None),),
+      before=("Ankara'da geçen ay en çok satan ürünler hangileri?",)),
 
     # --- Davranış: hesap yerine soru/açıklama ---------------------------------------------------------------------
     Q(58, 'Davranış', 'Ne kadar sattım?', Clarify(contains='dönem')),
