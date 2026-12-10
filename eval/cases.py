@@ -12,10 +12,13 @@ S(...) alanları:
   compare  : karşılaştırılan önceki dönem (başlangıç, bitiş).
   group_by : product / category / region / month.
   breakdown: group_by='month' ile ürün/kategori/bölge bazında ayrı aylık seri.
-  order    : sıralamada / kırılımda 'desc' (varsayılan) veya 'asc'.
+  order    : sıralamada / kırılımda 'desc' (varsayılan) veya 'asc'. İki yön de doğruysa demet: ('asc', 'desc');
+             beklenen sıra modelin seçtiği yöne göre hesaplanır.
   limit    : sıralamada satır, kırılımda grup sayısı; None = model hangi sayıyı yazarsa yazsın (yoksa araç
              varsayılanı) ilk satırlar karşılaştırılır.
   filters  : {'region': ['Ankara']} — dosyadaki etiketlerle.
+  only     : sıralamada yalnızca 'negative' (zararda / düşen) veya 'positive' (kârda / artan) gruplar.
+  sort_by  : gruplu karşılaştırmada 'value' (yeni dönemin değeri, varsayılan) veya 'change' (fark).
   unsupported : araç bu birleşimi henüz yapamıyor; dürüstçe 'yapamıyorum' demesi beklenir.
 Clarify(...) : araç hesap yapmamalı, kullanıcıya sormalı/açıklamalı. no_calls=True ise model araç çağırmamalı.
 """
@@ -29,9 +32,11 @@ class S:
     compare: tuple | None = None
     group_by: str | None = None
     breakdown: str | None = None
-    order: str = 'desc'
+    order: object = 'desc'
     limit: int | None = 10
     filters: dict = field(default_factory=dict)
+    only: str | None = None
+    sort_by: str = 'value'
     unsupported: bool = False
 
 
@@ -92,7 +97,8 @@ CASES = [
 
     # --- Sıralama ----------------------------------------------------------------------------------------------
     Q(20, 'Sıralama', 'Geçen ay en çok satan 5 ürün hangisi?', (S('sales', NOV, group_by='product', limit=5),)),
-    Q(21, 'Sıralama', 'Hangi ürünler zarar ettiriyor?', (S('profit', WHOLE, group_by='product', order='asc'),)),
+    Q(21, 'Sıralama', 'Hangi ürünler zarar ettiriyor?',
+      (S('profit', WHOLE, group_by='product', order=('asc', 'desc'), limit=None, only='negative'),)),
     Q(22, 'Sıralama', 'Son 3 ayda en çok kâr getiren ürünler hangileri?', (S('profit', LAST3, group_by='product'),)),
     Q(23, 'Sıralama', 'Kategorilere göre satışlarım nasıl dağılıyor?', (S('sales', WHOLE, group_by='category'),)),
     Q(24, 'Sıralama', 'Bu yıl en az satan 3 ürün?',
@@ -165,6 +171,21 @@ CASES = [
       (S('orders', DEC, compare=NOV, group_by='region', limit=None),)),
     Q(71, 'Kırılım', 'Kategorilerin kâr marjı Kasım ile Ekim arasında nasıl değişti?',
       (S('margin', NOV, compare=OCT, group_by='category', limit=None),)),
+
+    # --- Yalnızca zararda/kârda olanlar ve farka göre sıralama (P1-5) --------------------------------------------
+    Q(72, 'Süzme', 'Sadece zarar eden ürünlerimi listele',
+      (S('profit', WHOLE, group_by='product', order=('asc', 'desc'), limit=None, only='negative'),)),
+    Q(73, 'Süzme', 'Geçen ay zararda olan kategoriler hangileri?',
+      (S('profit', NOV, group_by='category', order=('asc', 'desc'), limit=None, only='negative'),)),
+    Q(74, 'Süzme', 'Hangi bölgeler kâr ediyor?',
+      (S('profit', WHOLE, group_by='region', order=('desc', 'asc'), limit=None, only='positive'),)),
+    Q(75, 'Süzme', 'Geçen aya göre en çok düşen 3 ürün hangisi?',
+      (S('sales', DEC, compare=NOV, group_by='product', order='asc', limit=3, sort_by='change'),)),
+    Q(76, 'Süzme', "Kasım'da Ekim'e göre satışı en çok artan kategoriler",
+      (S('sales', NOV, compare=OCT, group_by='category', limit=None, sort_by='change'),)),
+    Q(77, 'Süzme', "Ekim'e göre Kasım'da satışı düşen ürünler hangileri?",
+      (S('sales', NOV, compare=OCT, group_by='product', order=('asc', 'desc'), limit=None, sort_by='change',
+         only='negative'),)),
 
     # --- Davranış: hesap yerine soru/açıklama ---------------------------------------------------------------------
     Q(58, 'Davranış', 'Ne kadar sattım?', Clarify(contains='dönem')),

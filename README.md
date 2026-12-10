@@ -97,7 +97,7 @@ Testler sentetik veri kullanır ve [CI](.github/workflows/tests.yml) içinde ça
 
 ## Model değerlendirmesi
 
-Birim testler Python hesabını model çağırmadan doğrular. Değerlendirme seti ise soruyu gerçek modele sorar ve sonucu baştan sona kontrol eder. Set 71 Türkçe sorudan oluşur. Gruplar şunlardır: dönem, karşılaştırma, sıralama, trend, filtre, oran, kırılım ve davranış. Her soru için üç şey kontrol edilir:
+Birim testler Python hesabını model çağırmadan doğrular. Değerlendirme seti ise soruyu gerçek modele sorar ve sonucu baştan sona kontrol eder. Set 77 Türkçe sorudan oluşur. Gruplar şunlardır: dönem, karşılaştırma, sıralama, trend, filtre, oran, kırılım, süzme ve davranış. Her soru için üç şey kontrol edilir:
 
 - Model `query` tool'una doğru argument'leri yazdı mı?
 - Sonuçtaki rakam, sabit bir test dosyası üzerinde bağımsız pandas hesabıyla aynı mı?
@@ -110,7 +110,7 @@ python -m eval --group Oran
 python -m eval --model z-ai/glm-5.3-flash --quant fp4
 ```
 
-Güncel sonuç: varsayılan model `deepseek/deepseek-v4-flash` (yalnızca fp8/bf16 sağlayıcılar) ile 71/71. Bir çalıştırma yaklaşık $0.007 tutar.
+Güncel sonuç: varsayılan model `deepseek/deepseek-v4-flash` (yalnızca fp8/bf16 sağlayıcılar) ile 77/77. Bir çalıştırma yaklaşık $0.009 tutar.
 
 - Sorular ve beklenen çağrılar: [eval/cases.py](eval/cases.py)
 - Bağımsız hesap: [eval/data.py](eval/data.py)
@@ -120,7 +120,7 @@ Her çalıştırma `eval/reports/` altına HTML ve JSON raporu yazar ve önceki 
 
 ## Devam planı
 
-Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Türkçe soru akışı komut satırında çalışıyor ve gerçek modelle 71 soruluk değerlendirme setinden geçiyor. Sıradaki adımlar:
+Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Türkçe soru akışı komut satırında çalışıyor ve gerçek modelle 77 soruluk değerlendirme setinden geçiyor. Sıradaki adımlar:
 
 1. Sohbet hafızası: "peki geçen ay?" gibi devam sorularının önceki soruya göre anlaşılması.
 2. Türkçe soru akışının yerel API'ye bağlanması ve cevabın biçimine göre grafik seçen bir web arayüzü.
