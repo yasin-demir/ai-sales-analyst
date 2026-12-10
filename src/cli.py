@@ -42,9 +42,10 @@ def main(argv=None):
                                       'openrouter reads OPENROUTER_API_KEY from .env and works only with --tools; '
                                       'ollama serves the older non-tool flow')
             command.add_argument('--model',help='Model name; defaults to the selected provider setting')
-            command.add_argument('--interactive',action='store_true',help='Continue the conversation with local Ollama')
+            command.add_argument('--interactive',action='store_true',help='Continue the conversation: with --tools on OpenRouter, otherwise with local Ollama')
             command.add_argument('--tools',action='store_true',
-                                 help='Use native tool calling (sales_tools) through OpenRouter: structured periods and comparisons')
+                                 help='Use native tool calling (sales_tools) through OpenRouter: structured periods and comparisons. '
+                                      'With --interactive, follow-up questions keep the previous query arguments')
             command.add_argument('--returns-rule',type=Path,help='Reviewed return marker rule for this file format')
             command.add_argument('--trendyol-returns',action='store_true',help='Read a Trendyol return XLSX without mapping settings')
             command.add_argument('--sales-file',type=Path,help='Sales XLSX for matching Trendyol returns to original orders')
@@ -83,9 +84,9 @@ def main(argv=None):
         if args.tools:
             if args.provider != 'openrouter':
                 parser.error('--tools runs on OpenRouter; omit --provider or use --provider openrouter.')
-            if (args.interactive or args.trendyol_returns or args.sales_total_per_order
+            if (args.trendyol_returns or args.sales_total_per_order
                     or args.one_row_per_order or args.order_count_column is not None):
-                parser.error('--tools cannot be combined with --interactive, --trendyol-returns or order format options yet.')
+                parser.error('--tools cannot be combined with --trendyol-returns or order format options yet.')
         if args.sales_file and args.sales_file.resolve() == args.file.resolve():
             parser.error('Satış ve iade için iki ayrı Excel dosyası seç.')
     if args.command=='questions':
@@ -127,7 +128,14 @@ def main(argv=None):
                 if args.returns_rule:
                     from .returns import load_return_rule
                     options['returns_rule'] = load_return_rule(args.returns_rule)
-                if args.tools:
+                if args.tools and args.interactive:
+                    # Yeni beyin, sohbet: her soru önceki turların query argümanlarıyla birlikte modele gider.
+                    from .conversation import run_conversation
+                    from .sales_tools import TOOL_EXAMPLES, tool_conversation
+                    answer_turn = tool_conversation(args.file, config, reference_date, model=args.model,
+                                                    returns_rule=options.get('returns_rule'))
+                    result = run_conversation(args.question or 'yardım', answer_turn, examples=TOOL_EXAMPLES)
+                elif args.tools:
                     # Yeni beyin: native tool calling. Model araç + dönem formu seçer, Python hesaplar.
                     from .sales_tools import answer_with_tools
                     result = answer_with_tools(args.question, args.file, config, reference_date, model=args.model,

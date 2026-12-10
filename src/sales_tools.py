@@ -195,6 +195,21 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
 - Tahmin, iptal oranı, dönüşüm oranı gibi aracın kapsamadığı isteklerde araç çağırma; bunun desteklenmediğini
   kısaca söyle.
 """
+# Yalnızca geçmiş varsa eklenir. Tek soruluk isteklerde bu satırlar modeli eksik bağlam aramaya itiyor: 10 Aralık 2026
+# denemesinde her istekte gönderildiğinde tek soruların çoğu araçsız ve boş döndü (eval 45/83); yalnızca geçmişle
+# gönderilince tek sorular eski prompt'la birebir aynı kaldı.
+FOLLOW_UP_RULES = """- Önceki mesajlar aynı sohbetin geçmişidir. Kısa bir takip sorusunda ('peki Ekim?', 'bir de kârı', 'sadece Ankara',
+  'geçen ayla karşılaştır') önceki query çağrısının argümanlarını koru ve yalnızca kullanıcının değiştirdiğini
+  değiştir; takipte dönem söylenmediyse önceki dönemi kullan. Kullanıcı bir şeyi kaldırırsa ('tüm bölgelerde') onu
+  çıkar. Kendi başına anlaşılan yeni bir soruda geçmişten argüman taşıma.
+- Önceki turda kullanıcıya bir şey sorulduysa (dönem gibi), bu cevabı o soruyla birlikte tamamla.
+"""
+
+# Sohbet hafızası: modele son MAX_TURNS tur gider. Bir tur = kullanıcının sorusu + modelin seçtiği query
+# argümanları. Hesap sonucu (rakamlar, ürün adları) GİTMEZ; tool mesajında yalnızca ne olduğu yazılır.
+MAX_TURNS = 3
+RESULT_SHOWN = 'Sonuç kullanıcıya gösterildi.'
+RESULT_ASKED = 'Hesap yapılmadı; kullanıcıdan açıklama istendi.'
 
 
 def tool_schemas():
@@ -203,8 +218,32 @@ def tool_schemas():
                                               'parameters': QUERY_PARAMETERS}}]
 
 
-def build_payload(question, model=None):
-    return _openrouter_payload(SYSTEM_PROMPT, question, tool_schemas(), model)
+def build_payload(question, model=None, history=()):
+    messages = history_messages(history)
+    prompt = SYSTEM_PROMPT + FOLLOW_UP_RULES if messages else SYSTEM_PROMPT
+    return _openrouter_payload(prompt, question, tool_schemas(), model, messages)
+
+
+def history_messages(turns):
+    """Kayıtlı turları OpenAI mesajlarına çevir: user → assistant (tool_calls) → tool, ya da user → assistant metni."""
+    messages = []
+    for number, turn in enumerate(list(turns)[-MAX_TURNS:]):
+        messages.append({'role': 'user', 'content': turn['question']})
+        if not turn['calls']:
+            messages.append({'role': 'assistant', 'content': turn['reply']})
+            continue
+        ids = [f'call_{number}_{index}' for index in range(len(turn['calls']))]
+        messages.append({'role': 'assistant', 'content': '', 'tool_calls': [
+            {'id': call_id, 'type': 'function',
+             'function': {'name': 'query', 'arguments': json.dumps(call, ensure_ascii=False)}}
+            for call_id, call in zip(ids, turn['calls'])]})
+        messages += [{'role': 'tool', 'tool_call_id': call_id, 'content': turn['reply']} for call_id in ids]
+    return messages
+
+
+def _turn(history, question, calls, reply):
+    """Geçmişe yeni turu ekle; yalnızca son MAX_TURNS tur saklanır."""
+    return [*list(history), {'question': question.strip(), 'calls': calls, 'reply': reply}][-MAX_TURNS:]
 
 
 def parse_tool_calls(response):
@@ -335,14 +374,18 @@ def _json_object(value):
     return value
 
 
-def choose_tools(question, *, model=None, transport=None):
+def choose_tools(question, *, model=None, transport=None, history=()):
     """Soruyu modele gönder ve doğrulanmış araç seçimini döndür. transport testlerde sahte cevap verir.
 
     Modelin yazdığı yıllar sorudaki yıllarla karşılaştırılır; yerleştirilemeyen bir yıl PeriodError yükseltir.
+    Takip sorusunda yıl önceki sorulardan gelebilir ('2025 Kasım satışım' → 'bir de kârı'). Bu yüzden yıl hizalaması
+    sohbetteki bütün sorulara bakar. 'Sorudaki her yıl/ay kullanıldı mı' kontrolü ise yalnızca yeni soruya bakar:
+    'Peki Ekim?' Kasım'ı kullanmak zorunda değildir.
     """
     if not isinstance(question, str) or not 1 <= len(question.strip()) <= 4000:
         raise ValueError('Question must contain 1–4000 characters.')
-    payload, transport = build_payload(question, model), transport or send
+    payload, transport = build_payload(question, model, history), transport or send
+    context = ' '.join([turn['question'] for turn in list(history)[-MAX_TURNS:]] + [question])
     try:
         choice = parse_tool_calls(transport(payload))
     except ValueError:
@@ -352,7 +395,7 @@ def choose_tools(question, *, model=None, transport=None):
     for call in choice['calls']:
         for field in ('period', 'compare_to'):
             if field in call:
-                call[field] = align_period_years(question, call[field])
+                call[field] = align_period_years(context, call[field])
     if choice['calls']:
         forms = [call[field] for call in choice['calls'] for field in ('period', 'compare_to') if field in call]
         ensure_question_years_used(question, forms)
@@ -542,23 +585,58 @@ def _result_text(item):
     return '\n\n'.join(parts)
 
 
-def answer_with_tools(question, path, config, reference_date, *, model=None, transport=None, returns_rule=None):
-    """Seç → çalıştır → Python metinlerini birleştir. Araç yoksa modelin sorusunu/açıklamasını döndür."""
+def answer_with_tools(question, path, config, reference_date, *, model=None, transport=None, returns_rule=None,
+                      history=()):
+    """Seç → çalıştır → Python metinlerini birleştir. Araç yoksa modelin sorusunu/açıklamasını döndür.
+
+    history: önceki cevabın 'conversation' alanı. Dönen sözlüğün 'conversation' alanı bir sonraki soruya verilir.
+    """
     try:
-        choice = choose_tools(question, model=model, transport=transport)
+        choice = choose_tools(question, model=model, transport=transport, history=history)
     except PeriodError as exc:
-        return {'status': 'needs_clarification', 'tool_calls': [], 'text': str(exc)}
+        text = str(exc)  # yalnızca tarih kuralı; dosyadan bilgi içermez
+        return {'status': 'needs_clarification', 'tool_calls': [], 'text': text,
+                'conversation': _turn(history, question, [], text)}
     if not choice['calls']:
-        return {'status': 'needs_clarification', 'tool_calls': [],
-                'text': choice['text'] or 'Hangi dönemi ve hangi ölçüyü istediğini biraz daha açar mısın?'}
+        text = choice['text'] or 'Hangi dönemi ve hangi ölçüyü istediğini biraz daha açar mısın?'
+        return {'status': 'needs_clarification', 'tool_calls': [], 'text': text,
+                'conversation': _turn(history, question, [], text)}
     try:
         results = run_tool_calls(choice['calls'], path, config, reference_date, returns_rule=returns_rule)
     except (PeriodError, FilterError) as exc:
         # Dönem yok, geçersiz veya gelecekte: başka bir dönemin rakamını göstermek yerine kullanıcıya sor.
-        return {'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc)}
+        # Filtre mesajı dosyadaki adları içerebilir; modele yalnızca 'açıklama istendi' gider.
+        return {'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc),
+                'conversation': _turn(history, question, choice['calls'], RESULT_ASKED)}
     statuses = {item['answer'].get('status') for item in results}
     return {
         'status': 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable',
         'tool_calls': choice['calls'], 'results': results,
         'text': '\n\n'.join(text for text in map(_result_text, results) if text),
+        'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN),
     }
+
+
+TOOL_EXAMPLES = ('Geçen ay ne kadar sattım?', "Kasım'da en çok satan 3 ürün hangisi?", 'Peki Ekim?',
+                 'Bir de kâra göre sırala', "Sadece Ankara'da?", 'Geçen ayla karşılaştır',
+                 'Sadece zarar eden ürünlerimi listele', 'Son 3 ayda aylık satış trendim')
+
+
+def tool_conversation(path, config, reference_date, *, model=None, transport=None, returns_rule=None):
+    """conversation.run_conversation için answer(question, previous) fonksiyonu.
+
+    Sohbet geçmişi burada tutulur ve her soruda güncellenir; 'hangi dönem?' gibi açıklama turları da geçmişe girer
+    ki kullanıcının 'geçen ay' cevabı önceki soruyla birlikte anlaşılsın. Model hatası sohbeti bitirmez.
+    """
+    state = {'turns': []}
+
+    def answer(question, previous):
+        try:
+            result = answer_with_tools(question, path, config, reference_date, model=model, transport=transport,
+                                       returns_rule=returns_rule, history=state['turns'])
+        except ValueError as exc:
+            return {'status': 'error', 'tool_calls': [], 'text': f'Bu soruyu işleyemedim: {exc}'}
+        state['turns'] = result['conversation']
+        return result
+
+    return answer
