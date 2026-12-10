@@ -1,5 +1,7 @@
 # Anahtarsız yerel AI kullanımı
 
+> **Not:** Bu belge, projenin ilk soru akışını yerel Ollama ile çalıştırmayı anlatır. Güncel soru akışı (`ask-ai --tools`) 8 Aralık 2026'dan beri yalnızca OpenRouter ile çalışır. Bkz. [mimari](ARCHITECTURE.md) ve [model seçimi](MODEL_SELECTION.md).
+
 ## Kurulan sistem ve kontrol sonucu
 
 6 Kasım 2026 tarihinde bu bilgisayara Ollama 0.40.15 ve `qwen3:4b` kuruldu. Modelin kimliği `359d7dd4bcda`, indirme boyutu yaklaşık 2,5 GB. Yerel servis `127.0.0.1:11434` adresinde çalışıyor. Model soruyu yorumlar; tarihleri ve satış/kâr rakamlarını mevcut Python analiz kodu hesaplar. OpenAI anahtarı veya bulut modeline geçiş yoktur.

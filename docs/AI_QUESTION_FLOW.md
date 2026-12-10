@@ -1,5 +1,7 @@
 # İlk AI soru akışı: son iki tamamlanmış ay
 
+> **Not:** Bu belge projenin ilk ve dar kapsamlı soru akışını anlatır. Bu akış `ask-ai` komutunda `--tools` verilmediğinde hâlâ çalışır. Güncel soru akışı (`ask-ai --tools`, tek `query` aracı, OpenRouter) için bkz. [mimari](ARCHITECTURE.md).
+
 API anahtarı olmadan çalışan Ollama seçeneği de eklendi ve gerçek modelle kontrol edildi. Kurulum, kullanım ve kabul sonuçları için [yerel model rehberine](LOCAL_MODEL_SETUP.md) bakın. Aşağıdaki OpenAI talimatları yalnızca bulut seçeneği içindir.
 
 ## Uygulanan adımlar

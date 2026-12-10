@@ -2,6 +2,46 @@
 
 > Belgeler Türkçedir; kod adları ve commit'ler İngilizcedir.
 
+Kendi CSV veya Excel satış dosyanıza Türkçe soru sorup açıklamalı ve doğrulanabilir cevap alan Python projesi. Hedef kullanıcılar, satışlarını tablo olarak dışa aktaran küçük işletmeler ve pazaryeri satıcılarıdır.
+
+**Ana ilke: model seçer, Python hesaplar.** Dil modeli hiçbir hesap yapmaz ve hiçbir rakam üretmez. Sorudan yalnızca hangi ölçünün, hangi dönemin ve hangi kırılımın istendiğini çıkarır. Dosyayı okumak, dönemi tarihe çevirmek, hesaplamak ve cevabı yazmak Python'un işidir.
+
+## Türkçe soru sorma
+
+```powershell
+python -m src.cli ask-ai examples/synthetic_sales.csv --config examples/synthetic_mapping.json --reference-date 2026-04-15 --tools --question "En çok kâr eden ürün hangisi?"
+```
+
+```
+Dosyadaki tüm dönem (2026-01-10 – 2026-03-15; soruda dönem belirtilmediği için) · Ürün sıralaması (Kâr, en yüksekten)
+
+Sıra  Ürün          Kâr
+   1  Masa       270 TL
+   2  Lamba       80 TL
+   3  Sandalye  -150 TL
+1 ürün bu dönemde zararda (kârı sıfırın altında).
+```
+
+Desteklenen sorular:
+
+- **Ölçüler:** satış, adet, kâr, iade, sipariş sayısı, kâr marjı, ortalama sipariş tutarı, iade oranı
+- **Dönemler:** bu ay, geçen ay, "Mart 2025", "18 Kasım", "1–15 Ekim arası", son 7 gün, son 3 ay, yılbaşından beri...
+- **Analizler:** iki dönemi karşılaştırma, ürün/kategori/şehir sıralaması, aylık trend, ürün bazında aylık trend, belirli bir ürün/kategori/şehirle sınırlama
+
+Dönem eksikse, dosyada olmayan bir ürün veya şehir sorulursa ya da istek desteklenmiyorsa sistem tahmin yürütmez: kullanıcıya sorar veya neyin desteklenmediğini söyler.
+
+`--tools` seçeneği OpenRouter anahtarı ister: `.env.example` dosyasını `.env` olarak kopyalayıp `OPENROUTER_API_KEY` değerini girin. Soru başına maliyet yaklaşık $0.0001'dir. Modele yalnızca soru metni gider; satış dosyası gönderilmez.
+
+- Sistemin nasıl çalıştığı: [mimari](docs/ARCHITECTURE.md)
+- Model ve sağlayıcı seçimi: [model seçimi](docs/MODEL_SELECTION.md)
+- Doğruluğun nasıl ölçüldüğü: aşağıdaki [Model değerlendirmesi](#model-değerlendirmesi) bölümü
+
+Türkçe soru akışı şu an komut satırından kullanılır. Yerel API'ye ve bir web arayüzüne bağlanması sonraki aşamadır.
+
+`--tools` verilmezse `ask-ai`, projenin ilk ve dar kapsamlı akışını kullanır: yalnızca "son iki tamamlanmış ay" karşılaştırmasını OpenAI veya yerel Ollama ile yorumlar. Bkz. [ilk AI akışı](docs/AI_QUESTION_FLOW.md) ve [yerel model rehberi](docs/LOCAL_MODEL_SETUP.md).
+
+## Diğer özellikler
+
 Analiz sonuçları: [grafikli notebook](notebooks/01_sales_eda.ipynb) ve [indirilebilir HTML raporu](docs/reports/sales-eda.html). HTML raporu dokuz grafiği gömülü içerir; indirip tarayıcıda açabilirsiniz. [Rapor kapsamı ve yeniden üretme adımları](docs/reports/README.md).
 
 Yerel API: `python -m src.api`. Sunucunun ürettiği oturumlar, veri sahipliği, süre sonu, güvenli silme ve özel JSON rapor indirmeleri [yaşam döngüsü rehberinde](docs/OWNERSHIP_AND_LIFECYCLE.md) açıklanır. API yalnızca `127.0.0.1` üzerinde çalışır.
@@ -10,7 +50,7 @@ API hazırlığının ilk paketi: çekirdek tür hataları, altı analiz için k
 
 Hazırlanmış veri hizmeti; yükleme, önizleme, onay, hazırlama ve sürüme bağlı sorgulamayı ayırır. Tekrarlı sorgularda kaynak dosyayı yeniden okumaz. [Hizmet rehberi ve çalıştırılabilir örnek](docs/PREPARED_DATA_SERVICE.md) bulunur.
 
-Kendi CSV veya Excel satış dosyasından yerel, açıklamalı analiz raporu üreten Python projesi. Sütun isimleri Superstore ile aynı olmak zorunda değildir. Satış tutarı temel alandır; diğer analizler mevcut alanlara göre etkinleşir. Hesaplamalar yereldir; temel kullanımda dil modeli veya API anahtarı gerekmez. İsteğe bağlı `ask-ai` soruyu OpenAI veya yerel Ollama ile yorumlar. Anahtarsız kullanım için [yerel model rehberi](docs/LOCAL_MODEL_SETUP.md), ilk tasarım için [AI akışı rehberi](docs/AI_QUESTION_FLOW.md) bulunur.
+Proje, soru sormadan da kendi CSV veya Excel satış dosyasından yerel ve açıklamalı analiz raporu üretir. Sütun isimleri Superstore ile aynı olmak zorunda değildir. Satış tutarı temel alandır; diğer analizler mevcut alanlara göre etkinleşir. Raporlar yerelde hesaplanır ve dil modeli ya da API anahtarı gerektirmez.
 
 ## Kendi dosyanızla kullanım
 
@@ -33,7 +73,7 @@ Giderli pilot dosyalarında iki dönemin ürün katkısını karşılaştırabil
 
 Alternatif kurulum: `python -m pip install .` çekirdek aracı kurar; `python -m pip install ".[eda]"` notebook araçlarını da ekler. Kurulumdan sonra `sales-analyst` ve `sales-analyst-desktop` komutları bulunur. Bu Python paketidir; bağımsız Windows kurulum programı değildir.
 
-Superstore verisi için yerel analiz kütüphanesi, komut satırı raporları ve açıklamalı Jupyter EDA çalışması. İsteğe bağlı sınırlı doğal dil yorumlayıcısı CLI üzerinden kullanılabilir. Yerel API yapılandırılmış sorguları oturum sahipliğiyle çalıştırır; sohbet ekranı henüz eklenmemiştir.
+Superstore verisi için yerel analiz kütüphanesi, komut satırı raporları ve açıklamalı Jupyter EDA çalışması da bulunur. Yerel API yapılandırılmış sorguları oturum sahipliğiyle çalıştırır; Türkçe soru akışı ve sohbet ekranı henüz API'ye bağlanmamıştır.
 
 ## Kurulum
 
@@ -66,7 +106,7 @@ python -m src.main --report diagnostics --json
 python -m src.main --data "data/Sample - Superstore.csv" --report category --json
 ```
 
-Varsayılan özet eski hafif CSV okuyucusunu korur: Sales zorunlu, Profit isteğe bağlıdır ve toplamlar Decimal ile hesaplanır. Ayrıntılı raporlar tam veri sözleşmesini doğrular. JSON çıktısı kapsam ve ölçü birimlerini taşır; özetin kesin parasal değerleri metin olarak aktarılır. Yerel analiz komutları verileri dış servise göndermez. `ask-ai --provider ollama` yerel modeli kullanır; `--provider openai` yalnızca soru metnini OpenAI'ya gönderir.
+Varsayılan özet eski hafif CSV okuyucusunu korur: Sales zorunlu, Profit isteğe bağlıdır ve toplamlar Decimal ile hesaplanır. Ayrıntılı raporlar tam veri sözleşmesini doğrular. JSON çıktısı kapsam ve ölçü birimlerini taşır; özetin kesin parasal değerleri metin olarak aktarılır. Yerel analiz komutları verileri dış servise göndermez. `ask-ai --tools` yalnızca soru metnini OpenRouter'a gönderir. İlk akışta `ask-ai --provider ollama` yerel modeli kullanır; `--provider openai` yalnızca soru metnini OpenAI'ya gönderir.
 
 ## Notebook
 
@@ -126,7 +166,13 @@ Her çalıştırma `eval/reports/` altına HTML ve JSON raporu yazar ve önceki 
 
 ## Devam planı
 
-Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Sınırlı ilk AI akışı, son iki tamamlanmış ay karşılaştırmasını ve tam sipariş numaraları bulunduğunda satış değişiminin sipariş sayısı/ortalama sipariş tutarı ayrıştırmasını doğrulanmış fonksiyonlarla çalıştırır; rakamlar kod şablonundan gelir. Gerçek model kabulü API anahtarı/model yapılandırması ve ayrı canlı kontrol gerektirir. Servis yayını yapılmamıştır.
+Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Türkçe soru akışı komut satırında çalışıyor ve gerçek modelle 71 soruluk değerlendirme setinden geçiyor. Sıradaki adımlar:
+
+1. Sohbet hafızası: "peki geçen ay?" gibi devam sorularının önceki soruya göre anlaşılması.
+2. Türkçe soru akışının yerel API'ye bağlanması ve cevabın biçimine göre grafik seçen bir web arayüzü.
+3. Paketleme ve pazaryeri dosyaları (örneğin Trendyol) için hazır ayarlar.
+
+Servis yayını yapılmamıştır.
 
 
 ## Filtreli analiz ve soru fonksiyonları
@@ -138,7 +184,7 @@ python -m src.cli questions
 python -m src.cli ask examples/synthetic_sales.csv --config examples/synthetic_mapping.json --request examples/question_lowest_margin.json --output work/answer.json
 ```
 
-Fonksiyonlar, örnekler ve sonuç sözleşmesi [analitik soru rehberinde](docs/ANALYTICAL_QUESTIONS.md) açıklanır. Yerel FastAPI prototipi hazırlanmış veri üzerinde bu deterministik katmanı kullanır. İsteğe bağlı CLI LLM yorumlayıcısı yalnızca sınırlı dönem isteğini seçer; HTTP API yapılandırılmış sorgu alır.
+Fonksiyonlar, örnekler ve sonuç sözleşmesi [analitik soru rehberinde](docs/ANALYTICAL_QUESTIONS.md) açıklanır. Yerel FastAPI prototipi hazırlanmış veri üzerinde bu deterministik katmanı kullanır ve yapılandırılmış sorgu alır. Serbest Türkçe sorular için yukarıdaki [Türkçe soru sorma](#türkçe-soru-sorma) bölümüne bakın.
 
 Yerel API için dosya/veri/yanıt kotaları, sınırlı iş kuyruğu ve sonlandırılabilir hesaplama süreleri: [kaynak profili](docs/RESOURCE_LIMITS.md). Örnek yapılandırma `examples/resource-limits.json`; API başlatırken `--limits` ile seçilir.
 
