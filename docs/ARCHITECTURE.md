@@ -215,6 +215,8 @@ Beyin kapılardan ayrı tutulduğu için yeni bir kapı (web arayüzü, mesajla�
 
 Rakamlar kullanıcının yüklediği CSV veya Excel dosyasından gelir. `src/importing.py` dosyayı okur ve onaylanmış sütun eşlemesine göre alanları yerleştirir: tarih, satış, kâr, ürün, kategori, şehir... Model dosyayı hiçbir zaman görmez.
 
+Dosyanın sipariş biçimi de bu ayarda durur (`ImportConfig.orders`): siparişler sipariş numarasıyla mı, satırla mı, günlük özet sütunuyla mı sayılır ve tutar her ürün satırında tekrar eden sipariş toplamı mıdır. Bu, sorunun değil dosyanın özelliği olduğu için `query` aracında değil dosya ayarındadır; model onu hiç görmez. `order_options` ayarı hesap fonksiyonlarının argümanlarına çevirir. Ayarla doğru hesaplanamayan dökümlerde `_order_format_limit` yanlış rakam yerine nedenini söyler.
+
 ---
 
 ## Dosya haritası

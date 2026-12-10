@@ -1223,6 +1223,17 @@
             }
           ],
           "default": null
+        },
+        "orders": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OrderSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -1792,6 +1803,44 @@
         "records"
       ],
       "title": "MonthlyResult",
+      "type": "object"
+    },
+    "OrderSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "enum": [
+            "order_id",
+            "rows",
+            "column"
+          ],
+          "title": "Count",
+          "type": "string"
+        },
+        "column": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Column"
+        },
+        "total_per_order": {
+          "title": "Total Per Order",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "count",
+        "column",
+        "total_per_order"
+      ],
+      "title": "OrderSettings",
       "type": "object"
     },
     "PeriodInfo": {

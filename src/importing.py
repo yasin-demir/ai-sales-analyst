@@ -58,9 +58,14 @@ class ImportConfig:
     invalid_rows: str = 'stop'
     sheet: str | int = 0
     contribution: dict | None = None
+    # Dosyanın sipariş biçimi; sorunun değil dosyanın özelliğidir, eşlemeyle birlikte onaylanıp saklanır.
+    # {'count': 'order_id' | 'rows' | 'column', 'column': günlük özet sütunu, 'total_per_order': bool}
+    orders: dict | None = None
 
     # Geçersiz okuma, eşleme veya gider ayarlarını oluşturma sırasında bildir.
     def __post_init__(self):
+        if self.orders is not None:
+            self.orders = _order_settings(self.orders)
         if not isinstance(self.mapping,dict) or set(self.mapping)-set(FIELDS):
             raise ValueError('Mapping must contain supported canonical field names.')
         if any(not isinstance(v,str) or not v.strip() for v in self.mapping.values()):
@@ -97,8 +102,9 @@ class ImportConfig:
     # Ayarları JSON dosyasına yazılabilecek alanlara dönüştür.
     def payload(self):
         result = asdict(self)
-        if self.contribution is None:
-            result.pop('contribution')
+        for optional in ('contribution', 'orders'):
+            if result.get(optional) is None:
+                result.pop(optional, None)
         return result
 
     # Gözden geçirilen ayarları yeniden kullanılabilmeleri için JSON olarak kaydet.
@@ -114,6 +120,41 @@ class ImportConfig:
         unknown=set(data)-{f.name for f in fields(cls)}
         if unknown:raise ValueError(f'Unknown configuration settings: {sorted(unknown)}')
         return cls(**data)
+
+ORDER_COUNTS = ('order_id', 'rows', 'column')
+
+
+def _order_settings(value):
+    """Sipariş biçimi ayarını doğrula ve eksik alanları varsayılanla doldur.
+
+    count: siparişler nasıl sayılır. order_id = benzersiz sipariş numarası (varsayılan), rows = her satır bir
+    sipariş, column = günlük özet; o günün sipariş sayısı 'column' sütunundadır.
+    total_per_order: satış tutarı siparişin toplamıdır ve siparişin her ürün satırında tekrar eder.
+    """
+    if not isinstance(value, dict) or set(value) - {'count', 'column', 'total_per_order'}:
+        raise ValueError("Order settings accept only 'count', 'column' and 'total_per_order'.")
+    count, column = value.get('count', 'order_id'), value.get('column')
+    total = value.get('total_per_order', False)
+    if count not in ORDER_COUNTS:
+        raise ValueError("Order count must be 'order_id', 'rows' or 'column'.")
+    if (count == 'column') != (column is not None):
+        raise ValueError("A daily order column is given exactly when count is 'column'.")
+    if column is not None and (not isinstance(column, str) or not column.strip()):
+        raise ValueError('The daily order column must be a nonempty column name.')
+    if not isinstance(total, bool):
+        raise ValueError('total_per_order must be true or false.')
+    if total and count != 'order_id':
+        raise ValueError('An order total repeated on item rows needs order numbers to count it once.')
+    return {'count': count, 'column': column, 'total_per_order': total}
+
+
+def order_options(config):
+    """Dosya ayarındaki sipariş biçimini hesap fonksiyonlarının argümanlarına çevir."""
+    orders = config.orders or {}
+    return {'one_row_per_order': orders.get('count') == 'rows',
+            'count_column': orders.get('column') if orders.get('count') == 'column' else None,
+            'sales_total_per_order': bool(orders.get('total_per_order'))}
+
 
 # Kaynak başlıklarının analizde güvenilir biçimde seçilebilir olduğunu doğrula.
 def _headers(columns):

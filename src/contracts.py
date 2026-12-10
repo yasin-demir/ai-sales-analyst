@@ -672,6 +672,20 @@ class ContributionSettings(ContractModel):
         return value
 
 
+class OrderSettings(ContractModel):
+    count: Literal['order_id', 'rows', 'column']
+    column: Text | None
+    total_per_order: StrictBool
+
+    @model_validator(mode='after')
+    def consistent_order_format(self):
+        if (self.count == 'column') != (self.column is not None):
+            raise ValueError("A daily order column is given exactly when count is 'column'.")
+        if self.total_per_order and self.count != 'order_id':
+            raise ValueError('An order total repeated on item rows needs order numbers to count it once.')
+        return self
+
+
 class ImportSettings(ContractModel):
     mapping: dict[SourceField, Text]
     mapping_reviewed: StrictBool
@@ -686,13 +700,15 @@ class ImportSettings(ContractModel):
     invalid_rows: Literal['stop', 'exclude']
     sheet: StrictInt | Text
     contribution: ContributionSettings | None = None
+    orders: OrderSettings | None = None
 
-    # Kullanılmayan katkı ayarını kaydedilen veriye ekleme.
+    # Kullanılmayan katkı ve sipariş biçimi ayarını kaydedilen veriye ekleme.
     @model_serializer(mode='wrap')
     def omit_unused_contribution(self, handler):
         value = handler(self)
-        if self.contribution is None:
-            value.pop('contribution', None)
+        for optional in ('contribution', 'orders'):
+            if getattr(self, optional) is None:
+                value.pop(optional, None)
         return value
 
     # Onaylı sütun eşlemesinin alanlarını ve seçilen kaynak başlıklarını denetle.

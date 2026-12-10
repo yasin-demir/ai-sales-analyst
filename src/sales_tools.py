@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import date
 import json
 
-from .importing import parse_source_date, read_input
+from .importing import order_options, parse_source_date, read_input
 from .llm_openrouter import build_payload as _openrouter_payload, send
 from .order_counts import order_count_answer
 from .period_comparison import compare_answers
@@ -68,22 +68,27 @@ COMPARE_DESCRIPTION = (
 # Ölçü → (period_comparison'daki karşılaştırma anahtarı, Python hesabı). Hesap fonksiyonları ölçü katmanıdır:
 # her biri kendi kurallarını (iade/iptal ayrımı, benzersiz sipariş kimliği, eksik gider uyarısı) bilir.
 METRICS = {
+    # Sipariş biçimi (order_options) dosya ayarından gelir: tutar sipariş başına tekrar ediyorsa bir kez sayılır,
+    # sipariş numarası yoksa satırlar veya günlük özet sütunu sayılır.
     'sales': ('get_total_sales',
-              lambda ctx, period: period_sales_answer(ctx['path'], ctx['config'], period,
-                                                      returns_rule=ctx.get('returns_rule'))),
+              lambda ctx, period: period_sales_answer(
+                  ctx['path'], ctx['config'], period, returns_rule=ctx.get('returns_rule'),
+                  sales_total_per_order=order_options(ctx['config'])['sales_total_per_order'])),
     'units': ('get_units_sold',
               lambda ctx, period: period_quantity_answer(ctx['path'], ctx['config'], period,
                                                          returns_rule=ctx.get('returns_rule'),
                                                          completed_month=ctx['period_rule'] == 'complete_month')),
     'profit': ('get_net_profit',
-               lambda ctx, period: period_profit_answer(ctx['path'], ctx['config'], period,
-                                                        returns_rule=ctx.get('returns_rule'))),
+               lambda ctx, period: period_profit_answer(
+                   ctx['path'], ctx['config'], period, returns_rule=ctx.get('returns_rule'),
+                   sales_total_per_order=order_options(ctx['config'])['sales_total_per_order'])),
     'returns': ('get_returns',
                 lambda ctx, period: product_returns_answer(ctx['path'], ctx['config'], period,
                                                            ctx.get('returns_rule'))),
     'orders': ('get_order_count',
                lambda ctx, period: order_count_answer(ctx['path'], ctx['config'], period,
-                                                      allow_average=ctx.get('returns_rule') is None)),
+                                                      allow_average=ctx.get('returns_rule') is None,
+                                                      **order_options(ctx['config']))),
 }
 # Oranlar (query_ratios): karşılaştırma anahtarı yok, iki dönemi compare_ratios kıyaslar.
 for _ratio in RATIOS:
@@ -476,6 +481,14 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
             item['breakdown'] = call['breakdown']
         if applied:
             item['filters'] = applied
+        limit_text = _order_format_limit(call, config)
+        if limit_text:
+            # Dosyanın sipariş biçimi bu hesabı desteklemiyor: yanlış rakam yerine nedenini ve sorulabileni söyle.
+            item['answer'] = {'status': 'unavailable', 'text': limit_text}
+            if previous is not None:
+                item['compare_to'] = previous
+            results.append(item)
+            continue
         if previous is not None and call.get('group_by') == 'month':
             # İki dönemin aylık trendini yan yana koymak henüz yok: yanlış bir tablo yerine bunu açıkça söyle.
             item['answer'] = {'status': 'unavailable', 'text': (
@@ -510,6 +523,29 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
             item['missing_months'] = sorted(set(missing))
         results.append(item)
     return results
+
+
+def _order_format_limit(call, config):
+    """Dosyanın sipariş biçimiyle henüz doğru hesaplanamayan bir istekse kullanıcıya gösterilecek metin, yoksa None.
+
+    Tek dönem toplamları (satış, kâr, sipariş sayısı) sipariş biçimini bilir. Sıralama, trend, kırılım ve oranlar
+    ise tutarları satır satır toplar ve siparişleri sipariş numarasıyla sayar; bu biçimlerde yanlış sonuç verirdi.
+    """
+    options = order_options(config)
+    grouped = 'group_by' in call or 'breakdown' in call
+    metric = call['metric']
+    if options['sales_total_per_order'] and metric in ('sales', 'profit', 'margin', 'avg_order_value') \
+            and (grouped or metric in RATIOS):
+        what = 'oranları' if not grouped else 'ürün, kategori, bölge veya ay bazında dökümü'
+        return (f'Bu dosyada satış tutarı siparişin toplamı ve siparişin her ürün satırında tekrar ediyor '
+                f'(dosya ayarı: sipariş başına toplam). Bu yüzden tutarın {what} henüz hesaplayamıyorum; satırları '
+                f'toplamak tutarı şişirirdi. Dönem toplamını sorabilirsin, örneğin "Geçen ay ne kadar sattım?".')
+    if (options['one_row_per_order'] or options['count_column']) and metric in ('orders', 'avg_order_value') \
+            and (grouped or metric in RATIOS):
+        source = 'her satır bir sipariş' if options['one_row_per_order'] else 'günlük sipariş özeti'
+        return (f'Bu dosyada sipariş numarası yerine {source} kullanılıyor (dosya ayarı). Bu biçimde sipariş '
+                f'sayısını yalnızca dönem toplamı olarak hesaplayabiliyorum; örneğin "Geçen ay kaç sipariş aldım?".')
+    return None
 
 
 def _is_ranking(call):
