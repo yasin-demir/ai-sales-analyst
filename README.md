@@ -38,11 +38,9 @@ Dönem eksikse, dosyada olmayan bir ürün veya şehir sorulursa ya da istek des
 
 Türkçe soru akışı şu an komut satırından kullanılır. Yerel API'ye ve bir web arayüzüne bağlanması sonraki aşamadır.
 
-`--tools` verilmezse `ask-ai`, projenin ilk ve dar kapsamlı akışını kullanır: yalnızca "son iki tamamlanmış ay" karşılaştırmasını OpenAI veya yerel Ollama ile yorumlar. Bkz. [ilk AI akışı](docs/AI_QUESTION_FLOW.md) ve [yerel model rehberi](docs/LOCAL_MODEL_SETUP.md).
+`--tools` verilmezse `ask-ai`, projenin ilk ve dar kapsamlı akışını kullanır: yalnızca "son iki tamamlanmış ay" karşılaştırmasını OpenAI veya yerel Ollama ile yorumlar. `--provider ollama` yerel modeli kullanır; `--provider openai` yalnızca soru metnini OpenAI'ya gönderir. Bkz. [ilk AI akışı](docs/AI_QUESTION_FLOW.md) ve [yerel model rehberi](docs/LOCAL_MODEL_SETUP.md).
 
 ## Diğer özellikler
-
-Analiz sonuçları: [grafikli notebook](notebooks/01_sales_eda.ipynb) ve [indirilebilir HTML raporu](docs/reports/sales-eda.html). HTML raporu dokuz grafiği gömülü içerir; indirip tarayıcıda açabilirsiniz. [Rapor kapsamı ve yeniden üretme adımları](docs/reports/README.md).
 
 Yerel API: `python -m src.api`. Sunucunun ürettiği oturumlar, veri sahipliği, süre sonu, güvenli silme ve özel JSON rapor indirmeleri [yaşam döngüsü rehberinde](docs/OWNERSHIP_AND_LIFECYCLE.md) açıklanır. API yalnızca `127.0.0.1` üzerinde çalışır.
 
@@ -73,7 +71,7 @@ Giderli pilot dosyalarında iki dönemin ürün katkısını karşılaştırabil
 
 Alternatif kurulum: `python -m pip install .` çekirdek aracı kurar; `python -m pip install ".[eda]"` notebook araçlarını da ekler. Kurulumdan sonra `sales-analyst` ve `sales-analyst-desktop` komutları bulunur. Bu Python paketidir; bağımsız Windows kurulum programı değildir.
 
-Superstore verisi için yerel analiz kütüphanesi, komut satırı raporları ve açıklamalı Jupyter EDA çalışması da bulunur. Yerel API yapılandırılmış sorguları oturum sahipliğiyle çalıştırır; Türkçe soru akışı ve sohbet ekranı henüz API'ye bağlanmamıştır.
+Yerel API yapılandırılmış sorguları oturum sahipliğiyle çalıştırır; Türkçe soru akışı ve sohbet ekranı henüz API'ye bağlanmamıştır.
 
 ## Kurulum
 
@@ -85,50 +83,6 @@ python -m venv .venv
 ```
 
 Geniş sürüm aralıkları desteklenen bağımlılıkları belirtir. Aynı Windows/Python 3.13 ortamını kurmak için `requirements-windows.lock.txt` tüm kurulu paketlerin tam sürüm kaydını içerir. Bu kayıt mevcut çalışan geliştirme ortamından üretilmiştir. Çekirdek wheel paketi temiz bir Windows/Python 3.13 ortamına kurulmuştur; çalıştırma sırasında Windows Uygulama Denetimi yeni indirilen pandas DLL dosyasını engellemiştir. Bu nedenle temiz ortamda çalışma doğrulanmış değildir. Paket içeriği ayrıca mevcut çalışan bağımlılıklarla test edilir; tam notebook ortamı kilidinin temiz kurulumu yapılmamıştır. Diğer işletim sistemlerinde platforma özgü paketler nedeniyle `requirements.txt` kullanılır.
-
-## Veri
-
-CSV yerelde `data/Sample - Superstore.csv` konumundadır ve Git'e eklenmez. Kaynak, sürüm ve kullanım koşulları için [veri notları](data/README.md), kullanılan dosyanın kimliği için [parmak izi](data/source_manifest.json) bulunur. Kaynak indirme bağlantısı ve yeniden dağıtım izni henüz doğrulanmamıştır.
-
-Tam analiz sözleşmesi: gerekli kimlikler dolu, Row ID benzersiz, Sales pozitif, Quantity pozitif tam sayı, Discount 0–1 aralığında, sayılar sonlu ve Ship Date >= Order Date. Profit negatif veya sıfır olabilir. Tarih metinleri ay/gün/yıl biçimindedir. Eksik satırlar sessizce atılmaz; geçersiz veri hata verir. CSV UTF-8, cp1252 veya Latin-1 olarak okunabilir. Postal Code metin olarak korunur.
-
-## Çalıştırma
-
-Komutlar proje kökünden çalıştırılır:
-
-```powershell
-python -m src.main
-python -m src.main --report category
-python -m src.main --report region
-python -m src.main --report losses
-python -m src.main --report time
-python -m src.main --report diagnostics --json
-python -m src.main --data "data/Sample - Superstore.csv" --report category --json
-```
-
-Varsayılan özet eski hafif CSV okuyucusunu korur: Sales zorunlu, Profit isteğe bağlıdır ve toplamlar Decimal ile hesaplanır. Ayrıntılı raporlar tam veri sözleşmesini doğrular. JSON çıktısı kapsam ve ölçü birimlerini taşır; özetin kesin parasal değerleri metin olarak aktarılır. Yerel analiz komutları verileri dış servise göndermez. `ask-ai --tools` yalnızca soru metnini OpenRouter'a gönderir. İlk akışta `ask-ai --provider ollama` yerel modeli kullanır; `--provider openai` yalnızca soru metnini OpenAI'ya gönderir.
-
-## Notebook
-
-```powershell
-python -m notebook
-```
-
-Ana çalışma `notebooks/01_sales_eda.ipynb` dosyasıdır. Jupyter proje kökünden veya `notebooks` klasöründen açılabilir. Hesaplama fonksiyonları `src/analysis.py`, okuma ve doğrulama `src/data.py` içindedir. Notebook açıklama, tablo, grafik ve çalıştırma sırasında üretilen sayısal bulguları birleştirir.
-
-Çalışma; veri kalitesi, genel KPI'lar, kategori/alt kategori, bölge, indirim dağılımları, ürün zarar yoğunlaşması, kategori-bölge brüt zararı ve zaman performansını içerir. Dokuz grafik bulunur. Son tanısal bölüm ürün-bölge zarar örtüşmesini, en büyük zarar havuzlarındaki ürünleri ve 2016–2017 kategori marj değişimi ayrıştırmasını içerir.
-
-Bu notebook, 2014–2017 Superstore örnek olayının anlatımını ve belirli segmentlerini korur. Genel hesaplama fonksiyonları farklı doğrulanmış girdileri destekler; notebook'un bütün görsel yerleşimlerinin ve örnek segmentlerinin rastgele bir veri kümesi için otomatik uygun olduğu iddia edilmez. Yeni dönem veya segmentler için anlatım kapsamı ve grafik düzeni ayrıca gözden geçirilir. Kişisel keşif notebook'u ana çalışmaya dahil edilmemiştir.
-
-## Metrik sözleşmesi
-
-- Net kâr: Profit toplamı. Muhasebe maliyet kapsamı bağımsız olarak doğrulanmamıştır.
-- Brüt zarar: yalnızca negatif Profit satırlarının pozitif büyüklüğü; muhasebedeki brüt kâr değildir.
-- Marj: toplam Profit / toplam Sales × 100. Sıfır payda için sonuç tanımsızdır.
-- Ürün: Category + Sub-Category + Product ID + Product Name bileşik anahtarı. İsim çatışmaları otomatik birleştirilmez.
-- Top-N payları iç içedir; toplanmaz. Kategori-bölge payı tüm brüt zararı, örtüşme tablosu ise ilgili havuzun zararını payda alır.
-- İndirim özetleri satır ağırlıksızdır. Takvim ayı ortalamaları gözlenen yıllık aylık toplamlardan hesaplanır; eksik aylar sıfırla doldurulmaz.
-- Marj köprüsü yüzde puan cinsinden betimsel ayrıştırmadır; nedensellik veya tasarruf tahmini değildir.
 
 ## Doğrulama
 
@@ -191,3 +145,63 @@ Yerel API için dosya/veri/yanıt kotaları, sınırlı iş kuyruğu ve sonland�
 Yükle → incele → eşleştirmeyi onayla → hazırla → aynı veride iki sorgu → sil kullanım örnekleri: [ilk API akışı](docs/FIRST_API_FLOW.md). Sunucu açıkken etkileşimli endpoint ekranı: `http://127.0.0.1:8000/docs`.
 
 Grafik içeren HTML raporu, `/reports` isteğinde `format: "html"` ile ayrı ve sınırlı bir render işi olarak oluşturulur. Sayısal `/questions` endpoint'i grafik üretmez. [Grafik izolasyonu ve hata temizliği](docs/RENDERING.md).
+
+
+## Başlangıç: Superstore vaka çalışması
+
+Bu proje, ABD'deki Superstore örnek satış verisi üzerinde yapılan keşifsel bir veri analiziyle başladı. Bugünkü Türkçe soru akışının hesap ve doğrulama temeli (veri sözleşmesi, ağırlıklı marj, brüt zarar, dönem kuralları) bu çalışmada kuruldu. Çalışma tarihî bir vaka olarak korunur; **notebook ve HTML raporu İngilizcedir.**
+
+- [Grafikli notebook](notebooks/01_sales_eda.ipynb) (GitHub'da doğrudan görüntülenir)
+- [İndirilebilir HTML raporu](docs/reports/sales-eda.html): dokuz grafik gömülüdür; indirip tarayıcıda açın. [Rapor kapsamı ve yeniden üretme adımları](docs/reports/README.md)
+
+Öne çıkan bulgular (2014–2017, 9.994 sipariş satırı):
+
+- **Genel tablo:** Satış 2,30 milyon $, net kâr 286 bin $, ağırlıklı kâr marjı %12,47.
+- **Kategori:** Mobilya en düşük marjlı kategori (%2,49), Teknoloji en yüksek (%17,40). Mobilyada Masalar alt kategorisi net zararda (marj −%8,56). Zararlı mobilya satırlarında medyan indirim %30, kârlı satırlarda %0. Bu bir ilişkidir, indirimin zarara yol açtığını tek başına kanıtlamaz.
+- **Bölge:** Merkez bölgenin marjı en düşük (%7,92), Batı'nınki en yüksek (%14,94).
+- **Zarar yoğunlaşması:** Toplam brüt zararın %57'si yalnızca 50 ürün grubundan geliyor.
+- **Zaman:** 2014'ten 2017'ye satış 484 bin $'dan 733 bin $'a, net kâr 49,5 bin $'dan 93,4 bin $'a çıktı.
+
+### Veri
+
+CSV yerelde `data/Sample - Superstore.csv` konumundadır ve Git'e eklenmez. Kaynak, sürüm ve kullanım koşulları için [veri notları](data/README.md), kullanılan dosyanın kimliği için [parmak izi](data/source_manifest.json) bulunur. Kaynak indirme bağlantısı ve yeniden dağıtım izni henüz doğrulanmamıştır.
+
+Tam analiz sözleşmesi: gerekli kimlikler dolu, Row ID benzersiz, Sales pozitif, Quantity pozitif tam sayı, Discount 0–1 aralığında, sayılar sonlu ve Ship Date >= Order Date. Profit negatif veya sıfır olabilir. Tarih metinleri ay/gün/yıl biçimindedir. Eksik satırlar sessizce atılmaz; geçersiz veri hata verir. CSV UTF-8, cp1252 veya Latin-1 olarak okunabilir. Postal Code metin olarak korunur.
+
+### Komut satırı raporları
+
+Komutlar proje kökünden çalıştırılır:
+
+```powershell
+python -m src.main
+python -m src.main --report category
+python -m src.main --report region
+python -m src.main --report losses
+python -m src.main --report time
+python -m src.main --report diagnostics --json
+python -m src.main --data "data/Sample - Superstore.csv" --report category --json
+```
+
+Varsayılan özet eski hafif CSV okuyucusunu korur: Sales zorunlu, Profit isteğe bağlıdır ve toplamlar Decimal ile hesaplanır. Ayrıntılı raporlar tam veri sözleşmesini doğrular. JSON çıktısı kapsam ve ölçü birimlerini taşır; özetin kesin parasal değerleri metin olarak aktarılır. Yerel analiz komutları verileri dış servise göndermez.
+
+### Notebook
+
+```powershell
+python -m notebook
+```
+
+Ana çalışma `notebooks/01_sales_eda.ipynb` dosyasıdır. Jupyter proje kökünden veya `notebooks` klasöründen açılabilir. Hesaplama fonksiyonları `src/analysis.py`, okuma ve doğrulama `src/data.py` içindedir. Notebook açıklama, tablo, grafik ve çalıştırma sırasında üretilen sayısal bulguları birleştirir.
+
+Çalışma; veri kalitesi, genel KPI'lar, kategori/alt kategori, bölge, indirim dağılımları, ürün zarar yoğunlaşması, kategori-bölge brüt zararı ve zaman performansını içerir. Dokuz grafik bulunur. Son tanısal bölüm ürün-bölge zarar örtüşmesini, en büyük zarar havuzlarındaki ürünleri ve 2016–2017 kategori marj değişimi ayrıştırmasını içerir.
+
+Bu notebook, 2014–2017 Superstore örnek olayının anlatımını ve belirli segmentlerini korur. Genel hesaplama fonksiyonları farklı doğrulanmış girdileri destekler; notebook'un bütün görsel yerleşimlerinin ve örnek segmentlerinin rastgele bir veri kümesi için otomatik uygun olduğu iddia edilmez. Yeni dönem veya segmentler için anlatım kapsamı ve grafik düzeni ayrıca gözden geçirilir. Kişisel keşif notebook'u ana çalışmaya dahil edilmemiştir.
+
+### Metrik sözleşmesi
+
+- Net kâr: Profit toplamı. Muhasebe maliyet kapsamı bağımsız olarak doğrulanmamıştır.
+- Brüt zarar: yalnızca negatif Profit satırlarının pozitif büyüklüğü; muhasebedeki brüt kâr değildir.
+- Marj: toplam Profit / toplam Sales × 100. Sıfır payda için sonuç tanımsızdır.
+- Ürün: Category + Sub-Category + Product ID + Product Name bileşik anahtarı. İsim çatışmaları otomatik birleştirilmez.
+- Top-N payları iç içedir; toplanmaz. Kategori-bölge payı tüm brüt zararı, örtüşme tablosu ise ilgili havuzun zararını payda alır.
+- İndirim özetleri satır ağırlıksızdır. Takvim ayı ortalamaları gözlenen yıllık aylık toplamlardan hesaplanır; eksik aylar sıfırla doldurulmaz.
+- Marj köprüsü yüzde puan cinsinden betimsel ayrıştırmadır; nedensellik veya tasarruf tahmini değildir.

@@ -1,7 +1,8 @@
 @echo off
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
-  echo Python environment not found. See README.md setup instructions.
+  chcp 65001 >nul
+  echo Python ortamı bulunamadı. Kurulum adımları için README.md dosyasına bakın.
   pause
   exit /b 1
 )

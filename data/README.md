@@ -1,9 +1,9 @@
-# Local data and provenance
+# Yerel veri ve kaynağı
 
-The working extract is `Sample - Superstore.csv`; data files are excluded from Git. `source_manifest.json` records the local snapshot fingerprint, shape, and date range. A hash establishes file identity, not authenticity or permission to redistribute.
+Çalışılan veri `Sample - Superstore.csv` dosyasıdır; veri dosyaları Git'e eklenmez. `source_manifest.json`, yerel anlık görüntünün parmak izini, boyutunu ve tarih aralığını kaydeder. Bir özet değeri (hash) dosyanın kimliğini belirler; dosyanın gerçekliğini veya yeniden dağıtım iznini kanıtlamaz.
 
-The original download URL, publisher/version, and redistribution license have not been independently verified. No source link or license is invented. These fields remain explicitly unknown in the manifest and should be documented before dataset redistribution. Raw customer/order rows are not included in the repository or synthetic tests.
+Orijinal indirme adresi, yayıncı/sürüm ve yeniden dağıtım lisansı bağımsız olarak doğrulanmamıştır. Hiçbir kaynak bağlantısı veya lisans uydurulmamıştır. Bu alanlar manifest dosyasında açıkça "bilinmiyor" olarak kalır ve veri yeniden dağıtılmadan önce belgelenmelidir. Ham müşteri ve sipariş satırları ne depoda ne de sentetik testlerde bulunur.
 
-Dollar presentation follows the project's Superstore convention; the CSV has no independently verified currency or cost-coverage metadata. The analysis does not represent current company-wide accounting results.
+Tutarların dolar olarak gösterilmesi projenin Superstore kuralını izler; CSV'de bağımsız olarak doğrulanmış bir para birimi veya maliyet kapsamı bilgisi yoktur. Analiz, bir şirketin güncel genel muhasebe sonuçlarını temsil etmez.
 
-Validation retains negative and zero Profit lines, rejects missing required identifiers and invalid numeric/date values, and preserves multiple names per Product ID as composite product groups. It does not silently deduplicate or repair business records. The CLI summary intentionally has a smaller Sales/optional-Profit contract than full analytical reports.
+Doğrulama; negatif ve sıfır kârlı satırları korur, eksik zorunlu kimlikleri ve geçersiz sayı/tarih değerlerini reddeder ve aynı Product ID'ye ait birden fazla adı bileşik ürün grupları olarak saklar. İş kayıtlarını sessizce tekilleştirmez veya onarmaz. CLI özeti, tam analitik raporlardan bilerek daha dar bir sözleşmeye sahiptir: Sales zorunlu, Profit isteğe bağlıdır.
