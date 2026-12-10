@@ -8,7 +8,7 @@
 
 ## Herkese açık yayından önce
 
-1. Proje sahibinin açık bir kod lisansı seçmesi gerekiyor; sahip adına hiçbir fikrî mülkiyet lisansı belirlenmedi. Superstore verisinin yeniden dağıtım hakları ve indirme kaynağı ayrı bir konudur ve doğrulanmamıştır. Sentetik örnekler, gerçek veriyi içermeden iş akışını gösterebilir.
+1. Kod lisansı seçildi: [MIT](../LICENSE) (2026-12-10). Superstore verisinin yeniden dağıtım hakları ve indirme kaynağı ayrı bir konudur ve doğrulanmamıştır. Sentetik örnekler, gerçek veriyi içermeden iş akışını gösterebilir.
 2. Hedef kullanıcılardan 3–5 kişi ve onların hassas olmayan örnek dışa aktarımlarıyla kısa bir pilot yapılmalı. Pilot; eşleme terimlerini, tarih ve indirim ayarlarını ve raporun anlaşılırlığını doğrulamalı. Başarı ölçütü: kullanıcıların kodda değişiklik yapmadan akışı tamamlaması ve sonuçların paydasını ve sınırlarını açıklayabilmesi.
 3. Türkçe ve İngilizce rapor/arayüz dili seçenekleri, erişilebilir renkler ve metinler, klavyeyle gezinme, küçük ekran düzeni ve işe yarar hata mesajları kullanıcı kabul testlerinden geçmeli. İnsanların gerçek kullanımı, programatik bir duman testinden daha geniştir.
 4. İmzalı ya da başka bir yolla doğrulanmış bir Windows çalıştırılabilir dosyası veya kurulum programı, Python kurma engelini ortadan kaldırır. Bu; ayrı paketleme, güncelleme, bütünlük ve antivirüs kontrolleri gerektirir. Mevcut wheel bağımsız bir çalıştırılabilir dosya değil, kurulabilir bir Python paketidir.

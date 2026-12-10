@@ -205,3 +205,7 @@ Bu notebook, 2014–2017 Superstore örnek olayının anlatımını ve belirli s
 - Top-N payları iç içedir; toplanmaz. Kategori-bölge payı tüm brüt zararı, örtüşme tablosu ise ilgili havuzun zararını payda alır.
 - İndirim özetleri satır ağırlıksızdır. Takvim ayı ortalamaları gözlenen yıllık aylık toplamlardan hesaplanır; eksik aylar sıfırla doldurulmaz.
 - Marj köprüsü yüzde puan cinsinden betimsel ayrıştırmadır; nedensellik veya tasarruf tahmini değildir.
+
+## Lisans
+
+[MIT](LICENSE). Kodu kullanabilir, değiştirebilir ve dağıtabilirsiniz; telif ve lisans notunun korunması yeterlidir. Lisans yalnızca kodu kapsar; Superstore verisinin dağıtım hakları ayrıdır (bkz. [veri notları](data/README.md)).
