@@ -56,8 +56,12 @@ def build_payload(system_prompt, question, tools, model=None, history=()):
         # quantizations: yalnızca fp8/bf16 çalıştıran sağlayıcılar. En ucuz sağlayıcılar modeli fp4'e sıkıştırıyor;
         # 8 Aralık 2026 değerlendirmesinde (python -m eval, 62 soru) fp4 ile 58/62, fp8 ile 62/62 çıktı. fp4'te
         # model filtreyle birlikte group_by yazmayı unutuyordu ve temperature=0 iken cevaplar değişiyordu.
-        'provider': {'data_collection': 'deny', 'sort': {'by': 'price', 'partition': 'none'},
-                     'quantizations': ['fp8', 'bf16']},
+        # zdr: yalnızca isteği hiç saklamayan (Zero Data Retention) uç noktalar. only: bunlardan en ucuz ikisi.
+        # 11 Aralık 2026, 83 soru: Cohere 81/83 (~$0.0102), DeepInfra 82/83 (~$0.0093); önceki Baidu ZDR'siz.
+        # Pahalı ZDR sağlayıcıları (Featherless, Parasail ~2x, Azure ~4x) bilerek dışarıda: ikisi birden
+        # çökerse istek başarısız olur ve kullanıcı bağlantı hatası görür.
+        'provider': {'data_collection': 'deny', 'zdr': True, 'only': ['cohere', 'deepinfra'],
+                     'sort': {'by': 'price', 'partition': 'none'}, 'quantizations': ['fp8', 'bf16']},
     }
 
 

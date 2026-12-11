@@ -33,7 +33,9 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual([tool['function']['name'] for tool in payload['tools']], ['query'])
         self.assertEqual(payload['tool_choice'], 'auto')
         # fp4'e sıkıştıran sağlayıcılar dışarıda: değerlendirmede doğruluğu düşürdüler.
-        self.assertEqual(payload['provider'], {'data_collection': 'deny',
+        # zdr + only: veriyi saklamayan iki ucuz sağlayıcı (Cohere, DeepInfra).
+        self.assertEqual(payload['provider'], {'data_collection': 'deny', 'zdr': True,
+                                               'only': ['cohere', 'deepinfra'],
                                                'sort': {'by': 'price', 'partition': 'none'},
                                                'quantizations': ['fp8', 'bf16']})
         self.assertNotIn('allow_fallbacks', payload['provider'])  # en ucuz yoksa bir üstüne geçebilsin
