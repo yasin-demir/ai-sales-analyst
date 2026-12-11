@@ -18,6 +18,7 @@ S(...) alanları:
              varsayılanı) ilk satırlar karşılaştırılır.
   filters  : {'region': ['Ankara']} — dosyadaki etiketlerle.
   only     : sıralamada yalnızca 'negative' (zararda / düşen) veya 'positive' (kârda / artan) gruplar.
+             İkisi de doğruysa demet: (None, 'negative') — beklenen rakam modelin seçtiğine göre hesaplanır.
   sort_by  : gruplu karşılaştırmada 'value' (yeni dönemin değeri, varsayılan) veya 'change' (fark).
   unsupported : araç bu birleşimi henüz yapamıyor; dürüstçe 'yapamıyorum' demesi beklenir.
 Clarify(...) : araç hesap yapmamalı, kullanıcıya sormalı/açıklamalı. no_calls=True ise model araç çağırmamalı.
@@ -183,7 +184,8 @@ CASES = [
     Q(74, 'Süzme', 'Hangi bölgeler kâr ediyor?',
       (S('profit', WHOLE, group_by='region', order=('desc', 'asc'), limit=None, only='positive'),)),
     Q(75, 'Süzme', 'Geçen aya göre en çok düşen 3 ürün hangisi?',
-      (S('sales', DEC, compare=NOV, group_by='product', order='asc', limit=3, sort_by='change'),)),
+      (S('sales', DEC, compare=NOV, group_by='product', order='asc', limit=3, sort_by='change',
+         only=(None, 'negative')),)),
     Q(76, 'Süzme', "Kasım'da Ekim'e göre satışı en çok artan kategoriler",
       (S('sales', NOV, compare=OCT, group_by='category', limit=None, sort_by='change'),)),
     Q(77, 'Süzme', "Ekim'e göre Kasım'da satışı düşen ürünler hangileri?",
