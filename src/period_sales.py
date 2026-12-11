@@ -113,7 +113,9 @@ def period_sales_answer(path, config, period, *, sales_total_per_order=False, re
                                       f'{_sales_amount({**total, "amount": highest})} ({peak})'))
             lines.extend(['', *_aligned_table(summary_table)])
         if day_count == 1:
-            lines.extend(['', f'Yorum: Dosyadaki satış tutarının tamamı {by_day.day.iloc[0]} tarihine ait.'])
+            # Tek günlük dönemde "hepsi o gün" bilgi değil. Eskiden "dosyadaki satışın tamamı" yazıyordu: yanlıştı.
+            if period['start'] != period['end']:
+                lines.extend(['', f'Yorum: Bu dönemdeki satışın tamamı {by_day.day.iloc[0]} tarihinde yapıldı.'])
         else:
             observation = f'Bu toplam, dosyada satış kaydı olan {day_count} farklı güne dayanıyor.'
             if len(totals) == 1:

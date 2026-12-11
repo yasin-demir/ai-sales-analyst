@@ -53,6 +53,41 @@ def _returned_rows(raw, frame, quality, rule):
     return frame.loc[flags]
 
 
+def returns_note(path, config, period, rule, fields):
+    """Toplamlar iadeleri düştü mü? Dosyaya bakıp söyler; dönemde iade yoksa None.
+
+    Sıralama, trend, döküm ve oranlar satırları olduğu gibi toplar. İade satırı dosyada eksi değerliyse
+    (ör. adet -1) toplam zaten net olur; artı değerliyse (ör. durum sütunu 'İade') satış gibi sayılır.
+    Eskiden her iki durumda da "kural uygulanmadı" yazıyordu: eksi satırlı dosyalarda yanıltıcıydı.
+    fields: toplanan ortak alanlar ('sales', 'profit', 'quantity', 'order_id').
+    """
+    if rule is None:
+        return None
+    try:
+        rule = _validate_rule(rule)
+        raw = read_input(path, config)
+        quality = prepare(raw, config, require_sales=False)
+        if quality['status'] != 'ready':
+            raise ValueError('dosya hazır değil')
+        returned = apply_filters(_returned_rows(raw, quality['frame'], quality, rule),
+                                 {'start': period['start'], 'end': period['end']})
+    except (ValueError, KeyError):
+        return 'İade/iptal satırlarının toplama nasıl girdiği doğrulanamadı; tutarlar dosyadaki haliyle toplandı.'
+    label = 'iptal' if rule.get('event') == 'cancellation' else 'iade'
+    if returned.empty:
+        return None
+    count = len(returned)
+    if rule['method'] == 'all_rows':
+        return f'Dosyanın tamamı {label} kaydı; rakamlar {label} tutarlarıdır.'
+    values = [name for name in fields if name in returned and name != 'order_id']
+    if not values:
+        return f'Bu dönemde {count} {label} kaydı var; sipariş sayısından ayrıca düşülmedi.'
+    if all(returned[name].dropna().le(0).all() for name in values):
+        return f'Bu dönemdeki {count} {label} kaydı dosyada eksi değerli; toplamdan düşüldü, rakamlar net.'
+    return (f'Bu dönemdeki {count} {label} kaydı dosyada artı değerli olduğu için satış gibi toplandı; '
+            f'rakamlar {label}ler düşülmeden hesaplandı.')
+
+
 def _source_evidence(selected, raw, config, excluded, product_key, rule, label):
     """Özeti oluşturan ilk beş kaydın dosyadaki sırasını ve işaretli tutarını göster."""
     if excluded:

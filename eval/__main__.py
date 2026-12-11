@@ -26,6 +26,7 @@ from src.summary import NUMBER
 
 from . import data
 from .cases import CASES, Clarify
+from .wording import wording_problems
 
 REPORTS = Path(__file__).resolve().parent / 'reports'
 TOLERANCE = 0.01
@@ -336,7 +337,8 @@ def _html(summary, rows):
     for row in rows:
         mark = '✓' if row['passed'] else '✗'
         problems = ''.join(f'<li>{cell(p)}</li>' for p in row['problems'])
-        classes = ['ok' if row['passed'] else 'fail']
+        problems += ''.join(f'<li class="wording">Metin: {cell(p)}</li>' for p in row.get('wording', []))
+        classes = ['ok' if row['passed'] else 'fail'] + (['wording'] if row.get('wording') else [])
         summary_td = ''
         if with_summary:
             result = row.get('summary')
@@ -365,6 +367,9 @@ def _html(summary, rows):
         change_text = (f"<p>Önceki çalıştırmaya göre ({cell(changes['previous'])}): "
                        f"bozulan {cell(changes['broken'] or '—')} · düzelen {cell(changes['fixed'] or '—')}</p>")
     buttons = ''.join(f'<button onclick="show(\'{cell(g)}\')">{cell(g)}</button>' for g in groups)
+    flagged = sum(bool(row.get('wording')) for row in rows)
+    summary_text += f'<p>Metin kontrolü: <b>{flagged}</b> cevapta uyarı</p>'
+    summary_button += '<button onclick="show(\'wording\')">Metin uyarıları</button>'
     return f'''<!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8"><title>Değerlendirme {cell(summary['started'])}</title>
 <style>
@@ -374,7 +379,7 @@ def _html(summary, rows):
  th,td{{border:1px solid #ddd;padding:6px 8px;vertical-align:top;text-align:left}}
  th{{background:#f0f0f0;position:sticky;top:0}} tr.fail{{background:#fff3f2}}
  td.mark{{font-size:18px;text-align:center}} tr.ok td.mark{{color:#1a7f37}} tr.fail td.mark{{color:#c62828}}
- ul.problems{{margin:4px 0;padding-left:18px;color:#c62828}} pre{{white-space:pre-wrap;font:12px/1.4 ui-monospace,Consolas,monospace;background:#f6f6f6;padding:8px}}
+ ul.problems{{margin:4px 0;padding-left:18px;color:#c62828}} li.wording{{color:#b26a00}} pre{{white-space:pre-wrap;font:12px/1.4 ui-monospace,Consolas,monospace;background:#f6f6f6;padding:8px}}
  button{{margin:0 6px 10px 0;padding:4px 10px}}
  td.summary{{min-width:260px;max-width:420px}} .summary-ok{{color:#1a7f37;font-weight:600}}
  .summary-bad{{color:#c62828;font-weight:600}} .draft{{color:#666;margin-top:4px}} .muted{{color:#888}}
@@ -391,7 +396,8 @@ def _html(summary, rows):
 <script>
 function show(which){{document.querySelectorAll('tbody tr').forEach(function(r){{
  r.style.display = which==='*' || (which==='fail' && r.classList.contains('fail'))
-  || (which==='summary' && r.classList.contains('summary-rejected')) || r.dataset.group===which ? '' : 'none';}});}}
+  || (which==='summary' && r.classList.contains('summary-rejected'))
+  || (which==='wording' && r.classList.contains('wording')) || r.dataset.group===which ? '' : 'none';}});}}
 </script></body></html>
 '''
 
@@ -467,7 +473,9 @@ def main(argv=None):
             rows.append({'id': case.id, 'group': case.group,
                          'question': ' → '.join([*case.before, case.question]),
                          'status': result.get('status'), 'text': result.get('text', ''),
-                         'summary': result.get('summary'), **verdict})
+                         'summary': result.get('summary'), **verdict,
+                         'wording': wording_problems(result.get('text', ''), result.get('summary'),
+                                                     result.get('results') or [])})
             print(f"\r{number}/{len(cases)} soruldu", end='', flush=True)
     finally:
         tools.send, tools.build_payload = original, original_build
@@ -522,6 +530,11 @@ def main(argv=None):
     if previous_name:
         print(f"Önceki çalıştırmaya göre ({previous_name}): bozulan {summary['changes']['broken'] or '—'}, "
               f"düzelen {summary['changes']['fixed'] or '—'}")
+    flagged = [row for row in rows if row['wording']]
+    print(f'Metin kontrolü: {len(flagged)} cevapta uyarı')
+    for row in flagged:
+        for problem in row['wording']:
+            print(f"  ! #{row['id']}: {problem}")
     if args.summary:
         stats = summary['summaries']
         print(f"Özet: {stats['ok']}/{stats['asked']} bekçiyi geçti · ortalama {stats['average_chars']} karakter, "
