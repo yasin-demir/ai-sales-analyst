@@ -26,7 +26,11 @@ from src.summary import NUMBER
 
 from . import data
 from .cases import CASES, Clarify
+from .judge import CRITERIA, judge, quality_stats
 from .wording import wording_problems
+
+# Hesap yerine soru soran/açıklayan cevaplar (Davranış) kalite ilkeleriyle ölçülmez.
+UNJUDGED = ('needs_clarification', 'error')
 
 REPORTS = Path(__file__).resolve().parent / 'reports'
 TOLERANCE = 0.01
@@ -332,6 +336,7 @@ def _html(summary, rows):
         return html.escape(str(text)).replace('\n', '<br>')
 
     with_summary = 'summaries' in summary
+    with_quality = 'quality' in summary
     groups = list(dict.fromkeys(row['group'] for row in rows))
     body = []
     for row in rows:
@@ -345,6 +350,11 @@ def _html(summary, rows):
             if result and result['status'] != 'ok':
                 classes.append('summary-rejected')
             summary_td = f'<td class="summary">{_summary_cell(result, cell)}</td>'
+        if with_quality:
+            quality = row.get('quality')
+            if quality and quality.get('status') == 'ok' and quality['total'] <= 1:
+                classes.append('low-quality')
+            summary_td += f'<td class="quality">{_quality_cell(quality, cell)}</td>'
         body.append(f'''
 <tr class="{' '.join(classes)}" data-group="{cell(row['group'])}">
  <td>{row['id']}</td><td>{cell(row['group'])}</td>
@@ -367,6 +377,14 @@ def _html(summary, rows):
         change_text = (f"<p>Önceki çalıştırmaya göre ({cell(changes['previous'])}): "
                        f"bozulan {cell(changes['broken'] or '—')} · düzelen {cell(changes['fixed'] or '—')}</p>")
     buttons = ''.join(f'<button onclick="show(\'{cell(g)}\')">{cell(g)}</button>' for g in groups)
+    if with_quality:
+        stats = summary['quality']
+        rates = ' · '.join(f"{label}: {stats['criteria'].get(key, 0)}/{stats['judged']}"
+                           for key, label in CRITERIA.items())
+        summary_text += (f"<p>Kalite: <b>{stats['average']}/5</b> ortalama ({stats['judged']} cevap) · "
+                         f"{cell(rates)}</p>")
+        summary_button += '<button onclick="show(\'low-quality\')">Düşük kalite (0-1)</button>'
+        summary_th += '<th>Kalite</th>'
     flagged = sum(bool(row.get('wording')) for row in rows)
     summary_text += f'<p>Metin kontrolü: <b>{flagged}</b> cevapta uyarı</p>'
     summary_button += '<button onclick="show(\'wording\')">Metin uyarıları</button>'
@@ -379,7 +397,8 @@ def _html(summary, rows):
  th,td{{border:1px solid #ddd;padding:6px 8px;vertical-align:top;text-align:left}}
  th{{background:#f0f0f0;position:sticky;top:0}} tr.fail{{background:#fff3f2}}
  td.mark{{font-size:18px;text-align:center}} tr.ok td.mark{{color:#1a7f37}} tr.fail td.mark{{color:#c62828}}
- ul.problems{{margin:4px 0;padding-left:18px;color:#c62828}} li.wording{{color:#b26a00}} pre{{white-space:pre-wrap;font:12px/1.4 ui-monospace,Consolas,monospace;background:#f6f6f6;padding:8px}}
+ ul.problems{{margin:4px 0;padding-left:18px;color:#c62828}} li.wording{{color:#b26a00}}
+ td.quality{{min-width:200px}} .q-score{{font-weight:600;font-size:16px}} .q-yes{{color:#1a7f37}} .q-no{{color:#999}} pre{{white-space:pre-wrap;font:12px/1.4 ui-monospace,Consolas,monospace;background:#f6f6f6;padding:8px}}
  button{{margin:0 6px 10px 0;padding:4px 10px}}
  td.summary{{min-width:260px;max-width:420px}} .summary-ok{{color:#1a7f37;font-weight:600}}
  .summary-bad{{color:#c62828;font-weight:600}} .draft{{color:#666;margin-top:4px}} .muted{{color:#888}}
@@ -397,9 +416,63 @@ def _html(summary, rows):
 function show(which){{document.querySelectorAll('tbody tr').forEach(function(r){{
  r.style.display = which==='*' || (which==='fail' && r.classList.contains('fail'))
   || (which==='summary' && r.classList.contains('summary-rejected'))
-  || (which==='wording' && r.classList.contains('wording')) || r.dataset.group===which ? '' : 'none';}});}}
+  || (which==='wording' && r.classList.contains('wording'))
+  || (which==='low-quality' && r.classList.contains('low-quality')) || r.dataset.group===which ? '' : 'none';}});}}
 </script></body></html>
 '''
+
+
+def _quality_cell(quality, cell):
+    """--judge raporundaki 'Kalite' hücresi: toplam puan, her ilke ✓/✗ ve yargıcın kısa gerekçesi."""
+    if not quality:
+        return '<span class="muted">— (puanlanmadı)</span>'
+    if quality['status'] != 'ok':
+        return f'<span class="muted">— ({cell(quality["note"])})</span>'
+    marks = '<br>'.join(f'<span class="{"q-yes" if quality["scores"][key] else "q-no"}">'
+                        f'{"✓" if quality["scores"][key] else "✗"} {cell(label)}</span>'
+                        for key, label in CRITERIA.items())
+    return (f'<span class="q-score">{quality["total"]}/5</span><br>{marks}'
+            f'<div class="draft">{cell(quality["note"])}</div>')
+
+
+def _print_quality(stats):
+    print(f"Kalite: {stats['average']}/5 ortalama ({stats['judged']} cevap, yargıç ${stats['cost']:.5f})")
+    for key, label in CRITERIA.items():
+        print(f"  {label.ljust(28)} {stats['criteria'].get(key, 0):>3}/{stats['judged']}")
+    print('  Gruplar: ' + ' · '.join(f'{group} {score}' for group, score in stats['groups'].items()))
+    if stats['errors']:
+        print(f"  Puanlanamayan: {stats['errors']}")
+
+
+def rejudge(report, model=None):
+    """Mevcut bir raporu (eval/reports/<ad>.json) soruları yeniden sormadan puanla; '<ad>_judged' olarak yaz."""
+    name = Path(report).stem
+    source = REPORTS / f'{name}.json'
+    if not source.exists():
+        print(f'Rapor bulunamadı: {source}')
+        return 2
+    saved = json.loads(source.read_text(encoding='utf-8'))
+    summary, rows, costs = saved['summary'], saved['cases'], []
+
+    def judge_send(payload):
+        reply = tools.send(payload)
+        costs.append((reply.get('usage') or {}).get('cost') or 0)
+        return reply
+
+    for number, row in enumerate(rows, 1):
+        question = row['question'].split(' → ')[-1]  # takip sorusunda yalnızca son soru puanlanır
+        row['quality'] = (None if row.get('status') in UNJUDGED else
+                          judge(question, row['text'], row.get('summary'), send=judge_send, model=model))
+        print(f'\r{number}/{len(rows)} puanlandı', end='', flush=True)
+    print('\r' + ' ' * 30 + '\r', end='')
+    summary['quality'] = {**quality_stats(rows), 'cost': sum(costs)}
+    target = f'{name}_judged'
+    (REPORTS / f'{target}.html').write_text(_html(summary, rows), encoding='utf-8')
+    (REPORTS / f'{target}.json').write_text(json.dumps({'summary': summary, 'cases': rows}, ensure_ascii=False,
+                                                       indent=1), encoding='utf-8')
+    _print_quality(summary['quality'])
+    print(f'Rapor: {REPORTS / f"{target}.html"}')
+    return 0
 
 
 def _summary_stats(rows):
@@ -423,7 +496,13 @@ def main(argv=None):
     parser.add_argument('--summary', action='store_true',
                         help='Her başarılı cevaba kısa model özeti de iste; sayı bekçisini geçme oranını raporla '
                              '(soru başına bir istek daha)')
+    parser.add_argument('--judge', action='store_true',
+                        help='Her cevabı kalite yargıcına da puanlat (5 ilke, 0-5; soru başına bir istek daha)')
+    parser.add_argument('--rejudge', metavar='RAPOR',
+                        help='Soruları yeniden sormadan mevcut bir raporu puanla, ör. 2026-12-11_20-54-39')
     args = parser.parse_args(argv)
+    if args.rejudge:
+        return rejudge(args.rejudge, args.model)
 
     cases = CASES
     if args.only:
@@ -455,6 +534,13 @@ def main(argv=None):
         log.append((reply.get('provider'), (reply.get('usage') or {}).get('cost') or 0))
         return reply
 
+    judge_log = []
+
+    def judge_send(payload):  # yargıcın maliyeti cevap maliyetine karışmaz
+        reply = original(payload)
+        judge_log.append((reply.get('usage') or {}).get('cost') or 0)
+        return reply
+
     tools.send, tools.build_payload = logging_send, build
     rows, clock = [], time.time()
     try:
@@ -476,6 +562,9 @@ def main(argv=None):
                          'summary': result.get('summary'), **verdict,
                          'wording': wording_problems(result.get('text', ''), result.get('summary'),
                                                      result.get('results') or [])})
+            if args.judge and result.get('status') not in UNJUDGED:
+                rows[-1]['quality'] = judge(case.question, result.get('text', ''), result.get('summary'),
+                                            send=judge_send, model=args.model)
             print(f"\r{number}/{len(cases)} soruldu", end='', flush=True)
     finally:
         tools.send, tools.build_payload = original, original_build
@@ -505,6 +594,8 @@ def main(argv=None):
                            'fixed': ', '.join(f'#{i}' for i in fixed)}}
     if args.summary:
         summary['summaries'] = _summary_stats(rows)
+    if args.judge:
+        summary['quality'] = {**quality_stats(rows), 'cost': sum(judge_log)}
 
     html_path, json_path = REPORTS / f'{name}.html', REPORTS / f'{name}.json'
     html_path.write_text(_html(summary, rows), encoding='utf-8')
@@ -530,6 +621,8 @@ def main(argv=None):
     if previous_name:
         print(f"Önceki çalıştırmaya göre ({previous_name}): bozulan {summary['changes']['broken'] or '—'}, "
               f"düzelen {summary['changes']['fixed'] or '—'}")
+    if args.judge:
+        _print_quality(summary['quality'])
     flagged = [row for row in rows if row['wording']]
     print(f'Metin kontrolü: {len(flagged)} cevapta uyarı')
     for row in flagged:
