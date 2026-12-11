@@ -9,6 +9,7 @@ from datetime import date
 import json
 
 from .importing import order_options, parse_source_date, read_input
+from .insights import build_insights, insight_lines
 from .llm_openrouter import build_payload as _openrouter_payload, send
 from .order_counts import order_count_answer
 from .period_comparison import compare_answers
@@ -467,6 +468,10 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
         return METRICS[call['metric']][1](context, bounds)
 
     record_months = {(day.year, day.month) for day in file_dates} if file_dates is not None else None
+    try:  # içgörülerde "dosyadaki aylar içinde kaçıncı" hesabı için
+        file_period = _whole_file_period(file_dates, reference_date)
+    except PeriodError:
+        file_period = None
     results, seen = [], set()
     for call, (period, previous), (scoped, applied) in zip(calls, periods, scopes):
         key = (json.dumps({k: v for k, v in call.items() if k not in ('period', 'compare_to')}, sort_keys=True),
@@ -521,8 +526,18 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
                    for month in _missing_months(span, record_months)]
         if missing:
             item['missing_months'] = sorted(set(missing))
+        if answer.get('status') == 'ok':
+            item['insights'] = _safe_insights(item, path, scoped, file_period, returns_rule)
         results.append(item)
     return results
+
+
+def _safe_insights(item, path, config, file_period, returns_rule):
+    """İçgörü yardımcı bir bilgidir: hesaplanamazsa cevap yine gösterilir, yalnızca 'öne çıkanlar' boş kalır."""
+    try:
+        return build_insights(item, path, config, file_period=file_period, returns_rule=returns_rule)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return []
 
 
 def _order_format_limit(call, config):
@@ -618,6 +633,10 @@ def _result_text(item):
         parts[0] = '\n\n'.join(piece for piece in (head, _missing_note(item['missing_months']), rest) if piece)
     if item.get('filters') and parts:
         parts[0] = filter_note(item['filters']) + '\n' + parts[0]
+    # Öne çıkanlar doğrudan cevabın hemen altında: uzun karşılaştırmalarda en sonda kaybolmasın.
+    highlights = insight_lines(item.get('insights'))
+    if highlights and parts:
+        parts.insert(1, highlights)
     return '\n\n'.join(parts)
 
 
