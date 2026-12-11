@@ -22,6 +22,7 @@ import time
 import src.sales_tools as tools
 from src.importing import ImportConfig
 from src.llm_openrouter import openrouter_model
+from src.summary import NUMBER
 
 from . import data
 from .cases import CASES, Clarify
@@ -293,23 +294,70 @@ def _previous_run(current_name):
     return runs[-1].name, {row['id']: row['passed'] for row in previous['cases']}
 
 
+SUMMARY_REASONS = {'scale_word': "'bin/milyon' kısaltması", 'too_long': 'çok uzun', 'incomplete': 'yarım kaldı',
+                   'not_text': 'metin yerine araç çağırdı', 'empty': 'boş cevap', 'model_error': 'model hata verdi',
+                   'no_choices': 'cevap yok', 'model_unreachable': 'bağlantı hatası',
+                   'empty_material': 'özetlenecek metin yok'}
+
+
+def _summary_cell(result, cell):
+    """--summary raporundaki 'Özet' hücresi: geçen özet, ya da ret nedeni ve reddedilen metin (tanınmayan rakam işaretli)."""
+    if not result:
+        return '<span class="muted">— (istenmedi: cevap tam değil)</span>'
+    if result['status'] == 'ok':
+        return f'<span class="summary-ok">✓</span> {cell(result["text"])}'
+    reason, raw = result['reason'], result.get('draft') or ''
+    draft = cell(raw)
+    if reason.startswith('unknown_numbers: '):
+        tokens = reason.removeprefix('unknown_numbers: ').split(', ')
+        # Ham metinde rakamları bul, sonra her parçayı ayrı kaçışla: '&#x27;' içindeki 27 işaretlenmesin.
+        parts, last = [], 0
+        for match in NUMBER.finditer(raw):
+            parts.append(cell(raw[last:match.start()]))
+            parts.append(f'<mark>{cell(match.group(0))}</mark>' if match.group(0) in tokens
+                         else cell(match.group(0)))
+            last = match.end()
+        draft = ''.join(parts) + cell(raw[last:])
+        reason = f"tanınmayan rakam: {', '.join(tokens)}"
+    if reason.startswith('word_ratio: '):
+        reason = f"yazıyla oran: “{reason.removeprefix('word_ratio: ')}”"
+    label = 'bağlantı hatası' if result['status'] == 'error' else SUMMARY_REASONS.get(reason, reason)
+    shown = f'<div class="draft">{draft}</div>' if draft else ''
+    return f'<span class="summary-bad">✗ reddedildi: {cell(label)}</span>{shown}'
+
+
 def _html(summary, rows):
     def cell(text):
         return html.escape(str(text)).replace('\n', '<br>')
 
+    with_summary = 'summaries' in summary
     groups = list(dict.fromkeys(row['group'] for row in rows))
     body = []
     for row in rows:
         mark = '✓' if row['passed'] else '✗'
         problems = ''.join(f'<li>{cell(p)}</li>' for p in row['problems'])
+        classes = ['ok' if row['passed'] else 'fail']
+        summary_td = ''
+        if with_summary:
+            result = row.get('summary')
+            if result and result['status'] != 'ok':
+                classes.append('summary-rejected')
+            summary_td = f'<td class="summary">{_summary_cell(result, cell)}</td>'
         body.append(f'''
-<tr class="{'ok' if row['passed'] else 'fail'}" data-group="{cell(row['group'])}">
+<tr class="{' '.join(classes)}" data-group="{cell(row['group'])}">
  <td>{row['id']}</td><td>{cell(row['group'])}</td>
  <td><b>{cell(row['question'])}</b>{f'<ul class="problems">{problems}</ul>' if problems else ''}
   <details><summary>Kullanıcının göreceği cevap</summary><pre>{cell(row['text'])}</pre></details></td>
- <td>{cell(row['expected_call'])}</td><td>{cell(row['model_call'])}</td>
+ {summary_td}<td>{cell(row['expected_call'])}</td><td>{cell(row['model_call'])}</td>
  <td>{cell(row['expected_value'])}</td><td>{cell(row['actual_value'])}</td>
  <td class="mark">{mark}</td></tr>''')
+    summary_text, summary_button, summary_th = '', '', ''
+    if with_summary:
+        stats = summary['summaries']
+        summary_text = (f"<p>Özet: <b>{stats['ok']}/{stats['asked']}</b> sayı bekçisini geçti · ortalama "
+                        f"{stats['average_chars']} karakter, en uzun {stats['longest_chars']}</p>")
+        summary_button = '<button onclick="show(\'summary\')">Reddedilen özetler</button>'
+        summary_th = '<th>Özet</th>'
     scores = ' · '.join(f"{g}: {s['passed']}/{s['total']}" for g, s in summary['groups'].items())
     changes = summary.get('changes') or {}
     change_text = ''
@@ -328,20 +376,35 @@ def _html(summary, rows):
  td.mark{{font-size:18px;text-align:center}} tr.ok td.mark{{color:#1a7f37}} tr.fail td.mark{{color:#c62828}}
  ul.problems{{margin:4px 0;padding-left:18px;color:#c62828}} pre{{white-space:pre-wrap;font:12px/1.4 ui-monospace,Consolas,monospace;background:#f6f6f6;padding:8px}}
  button{{margin:0 6px 10px 0;padding:4px 10px}}
+ td.summary{{min-width:260px;max-width:420px}} .summary-ok{{color:#1a7f37;font-weight:600}}
+ .summary-bad{{color:#c62828;font-weight:600}} .draft{{color:#666;margin-top:4px}} .muted{{color:#888}}
+ mark{{background:#ffd54f;color:#000}}
 </style></head><body>
 <h1>Değerlendirme raporu</h1>
 <p class="meta">{cell(summary['started'])} · model {cell(summary['model'])} · commit {cell(summary['commit'])} ·
  {summary['requests']} istek · ${summary['cost']:.5f} · sağlayıcılar: {cell(', '.join(summary['providers']) or '—')} ·
  {summary['seconds']:.0f} sn</p>
-<p class="score">{summary['passed']}/{summary['total']}</p><p>{cell(scores)}</p>{change_text}
-<div><button onclick="show('*')">Hepsi</button><button onclick="show('fail')">Yalnızca yanlışlar</button>{buttons}</div>
-<table><thead><tr><th>#</th><th>Grup</th><th>Soru</th><th>Beklenen çağrı</th><th>Modelin çağrısı</th>
+<p class="score">{summary['passed']}/{summary['total']}</p><p>{cell(scores)}</p>{summary_text}{change_text}
+<div><button onclick="show('*')">Hepsi</button><button onclick="show('fail')">Yalnızca yanlışlar</button>{summary_button}{buttons}</div>
+<table><thead><tr><th>#</th><th>Grup</th><th>Soru</th>{summary_th}<th>Beklenen çağrı</th><th>Modelin çağrısı</th>
 <th>Beklenen rakam</th><th>Gelen rakam</th><th></th></tr></thead><tbody>{''.join(body)}</tbody></table>
 <script>
 function show(which){{document.querySelectorAll('tbody tr').forEach(function(r){{
- r.style.display = which==='*' || (which==='fail' && r.classList.contains('fail')) || r.dataset.group===which ? '' : 'none';}});}}
+ r.style.display = which==='*' || (which==='fail' && r.classList.contains('fail'))
+  || (which==='summary' && r.classList.contains('summary-rejected')) || r.dataset.group===which ? '' : 'none';}});}}
 </script></body></html>
 '''
+
+
+def _summary_stats(rows):
+    """--summary: kaç cevaba özet istendi, kaçı sayı bekçisini geçti, özetler ne kadar uzun."""
+    asked = [row for row in rows if row.get('summary')]
+    passed = [len(row['summary']['text']) for row in asked if row['summary']['status'] == 'ok']
+    return {'asked': len(asked), 'ok': len(passed),
+            'average_chars': round(sum(passed) / len(passed)) if passed else 0,
+            'longest_chars': max(passed, default=0),
+            'failures': [(row['id'], f"{row['summary']['status']}: {row['summary']['reason']}")
+                         for row in asked if row['summary']['status'] != 'ok']}
 
 
 def main(argv=None):
@@ -351,6 +414,9 @@ def main(argv=None):
     parser.add_argument('--model', help='OpenRouter model adı (varsayılan .env veya deepseek/deepseek-v4-flash)')
     parser.add_argument('--quant', help='Sağlayıcı sıkıştırması, ör. fp8,bf16 veya fp4 '
                                         '(varsayılan: uygulamanın ayarı, fp8/bf16)')
+    parser.add_argument('--summary', action='store_true',
+                        help='Her başarılı cevaba kısa model özeti de iste; sayı bekçisini geçme oranını raporla '
+                             '(soru başına bir istek daha)')
     args = parser.parse_args(argv)
 
     cases = CASES
@@ -393,13 +459,15 @@ def main(argv=None):
                     history = tools.answer_with_tools(earlier, path, config, data.TODAY, model=args.model,
                                                       returns_rule=data.RETURN_RULE, history=history)['conversation']
                 result = tools.answer_with_tools(case.question, path, config, data.TODAY, model=args.model,
-                                                 returns_rule=data.RETURN_RULE, history=history)
+                                                 returns_rule=data.RETURN_RULE, history=history,
+                                                 summarize=args.summary)
             except Exception as exc:  # bağlantı veya beklenmeyen hata: soruyu yanlış say, devam et
                 result = {'status': 'error', 'tool_calls': [], 'text': f'{type(exc).__name__}: {exc}'}
             verdict = check(case, result, frame)
             rows.append({'id': case.id, 'group': case.group,
                          'question': ' → '.join([*case.before, case.question]),
-                         'status': result.get('status'), 'text': result.get('text', ''), **verdict})
+                         'status': result.get('status'), 'text': result.get('text', ''),
+                         'summary': result.get('summary'), **verdict})
             print(f"\r{number}/{len(cases)} soruldu", end='', flush=True)
     finally:
         tools.send, tools.build_payload = original, original_build
@@ -427,6 +495,8 @@ def main(argv=None):
                'providers': sorted({str(p) for p, _ in log if p}), 'seconds': time.time() - clock,
                'changes': {'previous': previous_name, 'broken': ', '.join(f'#{i}' for i in broken),
                            'fixed': ', '.join(f'#{i}' for i in fixed)}}
+    if args.summary:
+        summary['summaries'] = _summary_stats(rows)
 
     html_path, json_path = REPORTS / f'{name}.html', REPORTS / f'{name}.json'
     html_path.write_text(_html(summary, rows), encoding='utf-8')
@@ -452,6 +522,12 @@ def main(argv=None):
     if previous_name:
         print(f"Önceki çalıştırmaya göre ({previous_name}): bozulan {summary['changes']['broken'] or '—'}, "
               f"düzelen {summary['changes']['fixed'] or '—'}")
+    if args.summary:
+        stats = summary['summaries']
+        print(f"Özet: {stats['ok']}/{stats['asked']} bekçiyi geçti · ortalama {stats['average_chars']} karakter, "
+              f"en uzun {stats['longest_chars']}")
+        for row_id, reason in stats['failures']:
+            print(f'  ✗ #{row_id}: {reason}')
     print(f"Model: {summary['model']}")
     print(f'Rapor: {html_path}')
     return 0 if summary['passed'] == summary['total'] else 1

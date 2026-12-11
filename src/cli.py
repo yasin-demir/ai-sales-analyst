@@ -46,6 +46,10 @@ def main(argv=None):
             command.add_argument('--tools',action='store_true',
                                  help='Use native tool calling (sales_tools) through OpenRouter: structured periods and comparisons. '
                                       'With --interactive, follow-up questions keep the previous query arguments')
+            command.add_argument('--no-summary',action='store_true',
+                                 help='With --tools: skip the short model summary. The summary request sends the '
+                                      'question and computed totals (never file rows) to the provider; '
+                                      'SALES_SUMMARY=off in .env turns it off permanently')
             command.add_argument('--returns-rule',type=Path,help='Reviewed return marker rule for this file format')
             command.add_argument('--trendyol-returns',action='store_true',help='Read a Trendyol return XLSX without mapping settings')
             command.add_argument('--sales-file',type=Path,help='Sales XLSX for matching Trendyol returns to original orders')
@@ -134,18 +138,22 @@ def main(argv=None):
                 if args.returns_rule:
                     from .returns import load_return_rule
                     options['returns_rule'] = load_return_rule(args.returns_rule)
+                if args.tools:
+                    # Kısa model özeti: varsayılan açık; --no-summary veya .env'de SALES_SUMMARY=off kapatır.
+                    from .summary import summary_enabled
+                    summarize = not args.no_summary and summary_enabled()
                 if args.tools and args.interactive:
                     # Yeni beyin, sohbet: her soru önceki turların query argümanlarıyla birlikte modele gider.
                     from .conversation import run_conversation
                     from .sales_tools import TOOL_EXAMPLES, tool_conversation
                     answer_turn = tool_conversation(args.file, config, reference_date, model=args.model,
-                                                    returns_rule=options.get('returns_rule'))
+                                                    returns_rule=options.get('returns_rule'), summarize=summarize)
                     result = run_conversation(args.question or 'yardım', answer_turn, examples=TOOL_EXAMPLES)
                 elif args.tools:
                     # Yeni beyin: native tool calling. Model araç + dönem formu seçer, Python hesaplar.
                     from .sales_tools import answer_with_tools
                     result = answer_with_tools(args.question, args.file, config, reference_date, model=args.model,
-                                               returns_rule=options.get('returns_rule'))
+                                               returns_rule=options.get('returns_rule'), summarize=summarize)
                 else:
                     if args.provider=='ollama':
                         from .intent_ollama import answer_natural_language

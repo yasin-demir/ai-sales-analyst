@@ -323,7 +323,8 @@ class CliToolsTests(unittest.TestCase):
         reply = model_reply(('sales', {'period': {'type': 'month', 'month': 10},
                                                  'compare_to': {'type': 'month', 'month': 9}}))
         output = self.folder / 'answer.json'
-        code, stdout, send = self.run_cli('--tools', '--output', str(output), reply=reply)
+        # Özet ayrı test edilir (test_summary); burada yalnızca araç seçimi ölçülür.
+        code, stdout, send = self.run_cli('--tools', '--no-summary', '--output', str(output), reply=reply)
         self.assertEqual(code, 0)
         self.assertIn('10.000 TL arttı (%25,00)', stdout)
         self.assertIn('tools', send.call_args.args[0])

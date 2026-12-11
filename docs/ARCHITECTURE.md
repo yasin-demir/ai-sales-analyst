@@ -31,10 +31,11 @@ Kullanıcı
 │     resolve_filters   "Ankara'da" → dosyadaki gerçek etiket          │
 │  5. run_tool_calls    argument'lere göre hesap fonksiyonunu seç       │
 │  6. hesap             dosyayı oku, hesapla, Türkçe cevabı yaz         │
+│  7. summarize         (özet açıksa) modelden 1-3 cümle, sayı bekçisi │
 └──────────────────────────────────────────────────────────────────────┘
    │
    ▼
-Cevap: tablo + dayanak + uyarılar
+Cevap: kısa özet + tablo + dayanak + uyarılar
 ```
 
 ---
@@ -185,6 +186,21 @@ Modelin doğru seçim yaptığı varsayılmaz, ölçülür.
 
 Bir açıklama, model ya da hesap kodu değiştiğinde set baştan sona tekrar çalıştırılır ve sonuçlar karşılaştırılır. Örnek: 8 Aralık 2026 değerlendirmesi, en ucuz sağlayıcıların modeli fp4'e sıkıştırdığını ve bunun hatalara yol açtığını gösterdi. Sağlayıcılar fp8/bf16 ile sınırlandı (`docs/MODEL_SELECTION.md`).
 
+## Kısa özet ve sayı bekçisi
+
+Hesap bittikten sonra modele tek bir ek istek gider (`src/summary.py`). İstekte araç yoktur; yalnızca soru ve Python'un yazdığı cevap bulunur. Model bu cevabı 1-3 cümleyle özetler. Model yine hesap yapmaz: özetteki rakamlar cevaptan kopyalanır.
+
+**Sayı bekçisi.** Özetteki her rakam, modele gönderilen cevapta veya soruda **değer olarak** birebir geçmelidir. `1.500 TL` ile `1500 TL` veya `%60` ile `%60,00` aynı değer sayılır; `1,6 kat`, yuvarlanmış `%59,9` veya iki ayın modelce toplanmış hali sayılmaz. Bekçi şu durumlarda özeti atar ve kullanıcı yalnızca şablon cevabı görür: tanınmayan bir rakam, "4 bin" gibi kısaltma, 600 karakteri aşan metin, yarım kalmış veya araç çağıran cevap, bağlantı hatası.
+
+| Modele gider | Modele gitmez |
+|---|---|
+| Soru, hesaplanan toplamlar, sıralamadaki grup adları ve değerleri, "Öne çıkanlar" | Dosyanın satırları, dosya adı ve sütun adları ("Dayanak:" paragrafları çıkarılır) |
+
+- Yalnızca tamamen hesaplanmış (`status: ok`) cevaplar özetlenir. Özet sohbet geçmişine girmez.
+- `answer_with_tools(..., summarize=False)` varsayılan olarak kapalıdır; açıp açmamaya kapı karar verir. Terminalde özet varsayılan olarak açıktır: `--no-summary` veya `.env` içindeki `SALES_SUMMARY=off` ile kapatılır.
+- Bekçi rakamların doğru olduğunu garanti eder, cümlenin anlamını garanti etmez. Bu yüzden şablon cevap her zaman özetin altında "Ayrıntılar" başlığıyla gösterilir.
+- Ölçüm: `python -m eval --summary` her cevaba özet ister ve bekçiyi geçme oranını raporlar.
+
 ## 9. Kapılar
 
 Kapı soruyu alır, beyne (`answer_with_tools`) verir ve cevabı gösterir. Kapıda hesap yapılmaz.
@@ -225,6 +241,8 @@ Dosyanın sipariş biçimi de bu ayarda durur (`ImportConfig.orders`): siparişl
 |---|---|
 | `src/sales_tools.py` | Şema, system prompt, doğrulama, fonksiyon seçimi, `answer_with_tools` |
 | `src/llm_openrouter.py` | OpenRouter'a istek (model, sağlayıcı kısıtları, `max_tokens`) |
+| `src/summary.py` | Kısa model özeti ve sayı bekçisi |
+| `src/insights.py` | "Öne çıkanlar": değişimin kaynağı, dönemin sırası, yoğunlaşma |
 | `src/period_resolver.py` | Dönem formu → tarih aralığı, yıl/ay kontrolleri |
 | `src/query_filters.py` | Ürün/kategori/şehir adlarını dosyadaki etiketlerle eşleme |
 | `src/query_rank.py` | Ürün/kategori/şehir sıralaması |
