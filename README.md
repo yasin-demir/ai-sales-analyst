@@ -28,7 +28,9 @@ Desteklenen sorular:
 - **Dönemler:** bu ay, geçen ay, "Mart 2025", "18 Kasım", "1–15 Ekim arası", son 7 gün, son 3 ay, yılbaşından beri...
 - **Analizler:** iki dönemi karşılaştırma, ürün/kategori/şehir sıralaması, aylık trend, ürün bazında aylık trend, belirli bir ürün/kategori/şehirle sınırlama
 
-**Sohbet:** `--interactive` eklenirse terminal açık kalır ve takip soruları önceki soruya göre anlaşılır: "Kasım'da en çok satan 3 ürün" → "Peki Ekim?" → "Bir de kâra göre sırala" → "Sadece Ankara'da?". Modele son 3 sorunun metni ve modelin seçtiği `query` argümanları gider; hesaplanan rakamlar ve dosyadaki ürün adları gitmez.
+**Sohbet:** `--interactive` eklenirse terminal açık kalır ve takip soruları önceki soruya göre anlaşılır: "Kasım'da en çok satan 3 ürün" → "Peki Ekim?" → "Bir de kâra göre sırala" → "Sadece Ankara'da?". Sohbet geçmişi olarak modele son 3 sorunun metni ve modelin seçtiği `query` argümanları gider; önceki cevapların rakamları ve ürün adları geçmişe girmez.
+
+**Kısa özet:** Cevabın başında modelin yazdığı 1-3 cümlelik bir özet, altında Python'un hesapladığı ayrıntılar gösterilir. Özetteki her rakam hesaplanan sonuçta birebir geçmelidir (sayı bekçisi); tek bir rakam tutmazsa özet gösterilmez, yalnızca ayrıntılar kalır.
 
 ```powershell
 python -m src.cli ask-ai examples/synthetic_sales.csv --config examples/synthetic_mapping.json --reference-date 2026-04-15 --tools --interactive --question "Mart'ta en çok satan ürünler"
@@ -38,7 +40,9 @@ Dosyanın sipariş biçimi (her satır bir sipariş, günlük sipariş özeti ve
 
 Dönem eksikse, dosyada olmayan bir ürün veya şehir sorulursa ya da istek desteklenmiyorsa sistem tahmin yürütmez: kullanıcıya sorar veya neyin desteklenmediğini söyler.
 
-`--tools` seçeneği OpenRouter anahtarı ister: `.env.example` dosyasını `.env` olarak kopyalayıp `OPENROUTER_API_KEY` değerini girin. Soru başına maliyet yaklaşık $0.0001'dir. Modele yalnızca soru metni (sohbette önceki soruların metni ve seçilen argümanlar) gider; satış dosyası ve hesaplanan rakamlar gönderilmez.
+`--tools` seçeneği OpenRouter anahtarı ister: `.env.example` dosyasını `.env` olarak kopyalayıp `OPENROUTER_API_KEY` değerini girin. Soru başına maliyet yaklaşık $0.0001'dir; özet açıkken soru başına bir istek daha gider.
+
+**Gizlilik:** Satış dosyası ve dosyanın satırları hiçbir zaman gönderilmez. Araç seçiminde modele yalnızca soru metni (sohbette önceki soruların metni ve seçilen argümanlar) gider. **Sohbet özeti açıksa sorunuz ve hesaplanan toplamlar** (sıralamadaki ürün/kategori adları ve değerleri dahil) da sağlayıcıya gider; dosya adı ve sütun adları gönderilmez. İstekler yalnızca veriyi saklamayan (ZDR) sağlayıcılara gider. Özeti kapatmak için `--no-summary` ekleyin veya `.env` dosyasına `SALES_SUMMARY=off` yazın.
 
 - Sistemin nasıl çalıştığı: [mimari](docs/ARCHITECTURE.md)
 - Model ve sağlayıcı seçimi: [model seçimi](docs/MODEL_SELECTION.md)

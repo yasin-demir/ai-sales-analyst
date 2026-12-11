@@ -24,6 +24,7 @@ from .query_rank import SIGNS, ranked_answer
 from .query_ratios import RATIOS, compare_ratios, ratio_answer, ratio_ranked_answer, ratio_trend_answer
 from .query_trend import month_runs, joined, trend_answer
 from .returns import product_returns_answer
+from .summary import summarize as summarize_answer, with_summary
 
 
 _DAY_FORM = {
@@ -641,10 +642,12 @@ def _result_text(item):
 
 
 def answer_with_tools(question, path, config, reference_date, *, model=None, transport=None, returns_rule=None,
-                      history=()):
+                      history=(), summarize=False):
     """Seç → çalıştır → Python metinlerini birleştir. Araç yoksa modelin sorusunu/açıklamasını döndür.
 
     history: önceki cevabın 'conversation' alanı. Dönen sözlüğün 'conversation' alanı bir sonraki soruya verilir.
+    summarize: True ise başarılı cevaba modelden kısa bir özet istenir (summary.py). Varsayılan kapalı; açıp açmamaya
+    kullanıcının ayarına bakan kapı (cli) karar verir. Özet sohbet geçmişine girmez.
     """
     try:
         choice = choose_tools(question, model=model, transport=transport, history=history)
@@ -664,12 +667,17 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
         return {'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc),
                 'conversation': _turn(history, question, choice['calls'], RESULT_ASKED)}
     statuses = {item['answer'].get('status') for item in results}
-    return {
-        'status': 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable',
-        'tool_calls': choice['calls'], 'results': results,
-        'text': '\n\n'.join(text for text in map(_result_text, results) if text),
-        'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN),
-    }
+    status = 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable'
+    text = '\n\n'.join(text for text in map(_result_text, results) if text)
+    result = {'status': status, 'tool_calls': choice['calls'], 'results': results, 'text': text,
+              'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN)}
+    # Yalnızca tamamen hesaplanmış cevap özetlenir: 'partial' bir cevabın özeti eksik kısmı gizleyebilir.
+    if summarize and status == 'ok':
+        # Araç seçimiyle aynı bağlantı: testte sahte transport (veya taklit edilen send) özete de geçer.
+        summary = result['summary'] = summarize_answer(question, text, model=model, transport=transport or send)
+        if summary['status'] == 'ok':
+            result['text'] = with_summary(summary['text'], text)
+    return result
 
 
 TOOL_EXAMPLES = ('Geçen ay ne kadar sattım?', "Kasım'da en çok satan 3 ürün hangisi?", 'Peki Ekim?',
@@ -677,7 +685,8 @@ TOOL_EXAMPLES = ('Geçen ay ne kadar sattım?', "Kasım'da en çok satan 3 ürü
                  'Sadece zarar eden ürünlerimi listele', 'Son 3 ayda aylık satış trendim')
 
 
-def tool_conversation(path, config, reference_date, *, model=None, transport=None, returns_rule=None):
+def tool_conversation(path, config, reference_date, *, model=None, transport=None, returns_rule=None,
+                      summarize=False):
     """conversation.run_conversation için answer(question, previous) fonksiyonu.
 
     Sohbet geçmişi burada tutulur ve her soruda güncellenir; 'hangi dönem?' gibi açıklama turları da geçmişe girer
@@ -688,7 +697,7 @@ def tool_conversation(path, config, reference_date, *, model=None, transport=Non
     def answer(question, previous):
         try:
             result = answer_with_tools(question, path, config, reference_date, model=model, transport=transport,
-                                       returns_rule=returns_rule, history=state['turns'])
+                                       returns_rule=returns_rule, history=state['turns'], summarize=summarize)
         except ValueError as exc:
             return {'status': 'error', 'tool_calls': [], 'text': f'Bu soruyu işleyemedim: {exc}'}
         state['turns'] = result['conversation']

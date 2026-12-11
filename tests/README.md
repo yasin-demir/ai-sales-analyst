@@ -16,6 +16,7 @@ Bu testler `src/sales_tools.py` ve ona bağlı hesap modüllerini, gerçek model
 - `test_period_resolver.py`: dönem formlarının tarih aralığına çevrilmesi, gelecekteki ve belirsiz dönemler, sorudaki yıl/ay ile modelin yazdığı formun karşılaştırılması.
 - `test_query_rank.py`, `test_query_trend_filters.py`, `test_query_ratios.py`, `test_query_breakdown.py`: sıralama, aylık trend, filtreler, oranlar, kırılımlı trend ve gruplu dönem karşılaştırması.
 - `test_order_format.py`: dosya ayarındaki sipariş biçimi (`orders`); ayarın doğrulanması ve saklanması, tekrar eden sipariş toplamının bir kez sayılması, satır ve günlük özetle sipariş sayımı, desteklenmeyen dökümlerde dürüst cevap ve terminal bayrakları.
+- `test_summary.py`: kısa model özeti ve sayı bekçisi; Türkçe rakam okuma, uydurma/yuvarlanmış rakamın yakalanması, ret nedenleri, modele dosya adı gitmemesi, özetin sohbet geçmişine girmemesi, `--no-summary` ve `SALES_SUMMARY=off`.
 - `test_tool_conversation.py`: sohbet hafızası; geçmişin mesajlara çevrilmesi, modele rakam ve dosya adı gitmemesi, son 3 tur sınırı, takip kurallarının yalnızca geçmişle gönderilmesi, takipte yıl/ay kontrolleri ve `ask-ai --tools --interactive`.
 - `test_query_sign_change.py`: yalnızca zararda/kârda olanları süzme (`only`) ve gruplu karşılaştırmayı farka göre sıralama (`sort_by`).
 - `test_period_sales.py`, `test_period_profit.py`, `test_period_quantity.py`, `test_order_counts.py`: tek dönem toplamları.
