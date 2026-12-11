@@ -1,18 +1,18 @@
-# General CSV/XLSX workflow
+# Genel CSV/XLSX akışı
 
-This workflow analyzes sales records with reviewed field meanings. It does not automatically understand arbitrary accounting, survey, medical, or unrelated datasets. Every input record is assumed to be one observation at the user's stated grain; raw rows are not automatically called orders.
+Bu akış, alan anlamları onaylanmış satış kayıtlarını analiz eder. Rastgele muhasebe, anket, sağlık veya satışla ilgisi olmayan veri setlerini kendiliğinden anlamaz. Her kayıt, kullanıcının belirttiği düzeyde tek bir gözlem kabul edilir; ham satırlar kendiliğinden sipariş sayılmaz.
 
-## Desktop use
+## Masaüstü kullanımı
 
-The local desktop app starts with `python -m src.app` or the repository's `start_app.cmd` after environment setup. An installed package also provides `sales-analyst-desktop`.
+Ortam kurulduktan sonra yerel masaüstü uygulaması `python -m src.app` komutuyla veya depodaki `start_app.cmd` ile başlar. Paket olarak kurulduğunda `sales-analyst-desktop` komutu da gelir.
 
-1. **Dosya seç ve raporu aç** accepts a CSV or XLSX file. It uses recognized headers and checks common number and date formats. The automatic path tries UTF-8 first. It also accepts CSV text decoded identically by Windows-1252 and Windows-1254, and starts with the first Excel sheet.
-2. If the sales header and formats can be determined, the app saves a standalone HTML report in `AI Sales Analyst/Raporlar` under the user's home directory and opens it in the browser. **Satış keşfi** starts with products, sales totals and observed dates. The product preview lists up to ten groups by net sales and includes net quantity when available. Detailed analysis, full tables, charts and data quality are expandable. If records fail data validation, the quality details open immediately.
-3. If the configuration is ambiguous, the app opens **Gelişmiş ayarlar** and keeps the fields it identified. The advanced workflow also supports other CSV encodings, Excel sheet selection, period comparisons, saved JSON profiles, and explicit order-expense settings. The review checkbox confirms manual settings before generating a report.
+1. **Dosya seç ve raporu aç** bir CSV veya XLSX dosyası alır. Tanıdığı sütun başlıklarını kullanır ve yaygın sayı ve tarih biçimlerini denetler. Otomatik yol önce UTF-8'i dener. Windows-1252 ve Windows-1254 ile aynı biçimde okunan CSV metinlerini de kabul eder. Excel'de ilk sayfadan başlar.
+2. Satış sütunu ve biçimler belirlenebiliyorsa uygulama, kullanıcının ana klasöründeki `AI Sales Analyst/Raporlar` altına tek başına açılabilen bir HTML raporu kaydeder ve tarayıcıda açar. **Satış keşfi** ürünler, satış toplamları ve gözlenen tarihlerle başlar. Ürün önizlemesi net satışa göre en fazla on grubu listeler; varsa net adedi de gösterir. Ayrıntılı analiz, tam tablolar, grafikler ve veri kalitesi açılır bölümlerdedir. Doğrulamadan geçemeyen kayıtlar varsa kalite ayrıntıları hemen açılır.
+3. Ayar belirsizse uygulama **Gelişmiş ayarlar** ekranını açar ve tanıdığı alanları korur. Gelişmiş akış başka CSV kodlamalarını, Excel sayfası seçimini, dönem karşılaştırmalarını, kaydedilmiş JSON profillerini ve açıkça belirtilen sipariş gideri ayarlarını da destekler. Onay kutusu, rapor üretilmeden önce elle yapılan ayarları onaylar.
 
-No account, external language model, server upload, or API key is needed. The HTML and JSON outputs themselves contain business results and should be shared intentionally.
+Hesap, dış dil modeli, sunucuya yükleme veya API anahtarı gerekmez. HTML ve JSON çıktıları işletme sonuçlarını içerdiği için bilinçli olarak paylaşılmalıdır.
 
-## Command workflow
+## Komut satırı akışı
 
 ```powershell
 python -m src.cli inspect examples/minimal_sales.csv --template work/draft.json
@@ -20,22 +20,22 @@ python -m src.cli analyze examples/minimal_sales.csv --config work/draft.json --
 python -m src.cli analyze examples/minimal_sales.csv --config work/reviewed.json --output work/next_report.html
 ```
 
-The inspect command creates an unreviewed draft. The first analyze command is appropriate only after the draft's field meanings and formats have been reviewed. Saved reviewed settings avoid repeating that step for the same schema. CLI exit codes: 0 ready, 1 invalid request/configuration or I/O failure, 2 quality report only because the data need attention.
+`inspect` komutu onaylanmamış bir taslak oluşturur. İlk `analyze` komutu ancak taslaktaki alan anlamları ve biçimler gözden geçirildikten sonra çalıştırılmalıdır. Kaydedilen onaylı ayar, aynı sütun düzenindeki dosyalarda bu adımı tekrarlamayı gereksiz kılar. Komut satırı çıkış kodları: 0 hazır; 1 geçersiz istek veya ayar ya da okuma/yazma hatası; 2 veriler dikkat gerektirdiği için yalnızca kalite raporu üretildi.
 
-## Analysis requirements
+## Analiz gereksinimleri
 
-| Analysis | Required mapped fields |
+| Analiz | Eşlenmesi gereken alanlar |
 |---|---|
-| Sales summary | sales |
-| Monthly and calendar-month sales | sales, date |
-| Product sales | sales, product_id and/or product |
-| Category or region sales | sales, category or region |
-| Profit and margin | sales, profit |
-| Product gross-loss concentration | profit, product_id and/or product; sales remains the import minimum |
-| Discount distributions | discount, profit; sales remains the import minimum |
-| Discount-band profitability | sales, profit, discount |
+| Satış özeti | sales |
+| Aylık ve takvim ayı satışları | sales, date |
+| Ürün satışları | sales, product_id ve/veya product |
+| Kategori veya bölge satışları | sales, category veya region |
+| Kâr ve kâr marjı | sales, profit |
+| Ürünlerde brüt zarar yoğunlaşması | profit, product_id ve/veya product; içe aktarma için sales yine gerekir |
+| İndirim dağılımları | discount, profit; içe aktarma için sales yine gerekir |
+| İndirim aralığına göre kârlılık | sales, profit, discount |
 
-Order IDs are optional. Average order value is calculated only when usable order IDs exist. Empty dimension labels disable the relevant grouping rather than being assigned invented categories. No profit is inferred from sales or an ambiguously labelled cost column.
+Sipariş numarası isteğe bağlıdır. Ortalama sipariş tutarı yalnızca kullanılabilir sipariş numaraları varsa hesaplanır. Boş grup etiketleri ilgili gruplamayı kapatır; uydurma kategori atanmaz. Kâr, satıştan veya anlamı belirsiz bir maliyet sütunundan çıkarılmaz.
 
 ## Sipariş biçimi (Türkçe soru akışı)
 
@@ -73,19 +73,19 @@ python -m src.cli analyze examples/pilot_profitability.csv --config examples/pil
 
 Sentetik panel karşılıkları. SYN-100 için toplam komisyon 4.500 TRY ve kargo 3.000 TRY. SYN-200 için toplam komisyon 5.400 TRY ve kargo 5.520 TRY. Profil komisyonu satır bazında toplar ve tekrarlanan kargoyu bir kez sayar. SKU-A katkısı 4.000 TRY'den 2.400 TRY'ye iner. Adet etkisi +600 TRY, birim maliyet etkisi −1.320 TRY, kargo etkisi −880 TRY'dir. Bu doğrulama gerçek işletme mutabakatından ayrıdır.
 
-## Formatting and policy examples
+## Biçim ve kural örnekleri
 
-- `1.234,50`: decimal comma, thousands dot. `1,234.50`: decimal dot, thousands comma. Grouping positions are validated; malformed grouping is rejected.
-- CSV delimiters and encodings are explicit. A non-UTF-8 Turkish file may need cp1254; the system does not silently guess between incompatible encodings.
-- Default date format is ISO year-month-day. `03/04/2026` requires a reviewed day/month/year or month/day/year format. Native Excel date/numeric cells are preserved independently of text display format. Uncalculated formula cells without cached values may appear missing and must be resolved in the source workbook.
-- Percent discounts such as `%20` or `20%` use `percent`; `0.20` uses `fraction`. Excel percentage cells often store a fraction even when displayed as 20%; the preview and selected units determine interpretation.
-- Negative sales are rejected unless `allow_returns` is enabled. Enabled returns remain signed, and no original-sale linkage is inferred. Zero/nonpositive net sales yield an undefined profit margin.
-- Multiple currencies are partitioned into separate sections and totals. No exchange rate is invented. A configured single currency conflicting with the source is an error. Without any currency definition, labels say source units rather than dollars.
-- Invalid-row policy defaults to stop. Explicit exclusion records every excluded logical record number, and the result scope changes accordingly. Fully repeated records are warned about and retained; there is no automatic deduplication.
-- Inputs and configuration files cannot be overwritten by report outputs through the CLI. Output HTML and JSON paths must be distinct. User-provided labels are HTML-escaped.
+- `1.234,50`: ondalık virgül, binlik nokta. `1,234.50`: ondalık nokta, binlik virgül. Basamak gruplarının yeri denetlenir; hatalı gruplama reddedilir.
+- CSV ayırıcıları ve kodlamaları açıkça belirtilir. UTF-8 olmayan Türkçe bir dosya cp1254 gerektirebilir; sistem birbiriyle uyumsuz kodlamalar arasında sessizce tahmin yürütmez.
+- Varsayılan tarih biçimi ISO yıl-ay-gündür. `03/04/2026` gibi bir değer için gün/ay/yıl veya ay/gün/yıl biçimi onaylanmalıdır. Excel'in kendi tarih ve sayı hücreleri, ekranda görünen metin biçiminden bağımsız olarak korunur. Önbellekte değeri olmayan, hesaplanmamış formül hücreleri boş görünebilir; bunların kaynak çalışma kitabında çözülmesi gerekir.
+- `%20` veya `20%` gibi yüzde indirimler için `percent`, `0.20` için `fraction` kullanılır. Excel'in yüzde hücreleri ekranda %20 görünse de çoğu zaman 0,20 saklar; yorumu önizleme ve seçilen birim belirler.
+- `allow_returns` açılmadıkça negatif satışlar reddedilir. Açıldığında iadeler işaretiyle (eksi) kalır ve özgün satışla bağlantı varsayılmaz. Net satışı sıfır veya negatif olan gruplarda kâr marjı tanımsızdır.
+- Birden fazla para birimi ayrı bölümlere ve toplamlara ayrılır. Döviz kuru uydurulmaz. Ayarda tek para birimi belirtilmişse ve kaynakla çelişiyorsa bu bir hatadır. Hiç para birimi tanımı yoksa etiketler dolar yerine "kaynak birimi" der.
+- Geçersiz satır kuralı varsayılan olarak durmaktır (`stop`). Açıkça dışarıda bırakma (`exclude`) seçilirse dışarıda kalan her kaydın numarası yazılır ve sonucun kapsamı buna göre değişir. Birebir tekrar eden kayıtlar için uyarı verilir ama kayıtlar korunur; kendiliğinden tekilleştirme yapılmaz.
+- Komut satırında rapor çıktıları girdi dosyalarının ve ayar dosyalarının üzerine yazamaz. HTML ve JSON çıktı yolları farklı olmalıdır. Kullanıcıdan gelen etiketler HTML'de güvenli biçimde kaçırılır (escape).
 
-## Limitations
+## Sınırlar
 
-This is a local early release for small and medium tabular sales extracts, not a tested enterprise-scale ingestion system. No memory/row-count guarantee or independent usability study exists yet. Desktop support requires Python with Tk; some Linux installations need an OS Tk package. The Windows construction/settings smoke tests do not replace full cross-platform user testing.
+Bu, küçük ve orta boy tablo biçimindeki satış dökümleri için yerel bir erken sürümdür; kurumsal ölçekte denenmiş bir veri alma sistemi değildir. Henüz bellek veya satır sayısı garantisi ya da bağımsız bir kullanılabilirlik çalışması yoktur. Masaüstü sürümü Tk içeren bir Python gerektirir; bazı Linux kurulumlarında işletim sisteminin Tk paketi ayrıca kurulmalıdır. Windows'taki kurulum ve ayar duman testleri, platformlar arası tam kullanıcı testinin yerini tutmaz.
 
-Reports currently use English, while the desktop workflow is Turkish. XLSX is supported; legacy XLS, multiple header rows, merged business tables, accounting exports requiring row-grain transformation, and other file types are not automatically normalized. The configured mapping remains a human business-definition decision.
+Masaüstü akışı Türkçedir. HTML raporunun satış keşfi özeti Türkçe, ayrıntılı analiz bölümleri, grafikler ve tanımlar ise şimdilik İngilizcedir. XLSX desteklenir; eski XLS dosyaları, birden fazla başlık satırı, birleştirilmiş hücreli işletme tabloları, satır düzeyine dönüştürülmesi gereken muhasebe dökümleri ve diğer dosya türleri kendiliğinden düzenlenmez. Sütun eşlemesi, insanın vermesi gereken bir iş tanımı kararı olarak kalır.
