@@ -55,7 +55,7 @@ class DesktopTests(unittest.TestCase):
                 report,=root.glob('AI Sales Analyst/Raporlar/*.html')
                 browser.assert_called_once_with(report.resolve().as_uri())
             html=report.read_text(encoding='utf-8')
-            self.assertLess(html.index('<h2>Ne sattık?</h2>'),html.index('Data readiness'))
+            self.assertLess(html.index('<h2>Ne sattık?</h2>'),html.index('Veri hazırlığı'))
             self.assertIn('<td>Masa</td><td>1.200,50</td><td>3</td>',html)
             self.assertIn('31.01.2026–31.01.2026',html)
             self.assertEqual(self.app.mapping['sales'][0].get(),'Net Satış')

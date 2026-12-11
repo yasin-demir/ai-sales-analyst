@@ -13,6 +13,59 @@ from .questions import AnalysisFilters, apply_filters, summary_metrics, segment_
 from .contribution import compare_product_contribution, prepare_contribution
 from .contribution_html import render_contribution
 
+# Para birimi verilmediğinde hesap motorunun kullandığı birim adı.
+UNSPECIFIED_UNIT='source units (currency unspecified)'
+
+# Grafik ve bulgularda grup sütunlarının Türkçe adı.
+GROUP_TITLES={'category':'kategori','region':'bölge','product':'ürün'}
+
+# Veride İngilizce kalan kâr durumu değerlerinin ekranda gösterilen adı.
+PROFIT_STATUS_LABELS={'Loss':'Zarar','Positive profit':'Kâr','Break-even':'Başabaş'}
+
+# Rapor tablolarındaki sütun anahtarlarının Türkçe başlıkları. JSON çıktısı anahtarları aynen korur.
+COLUMN_LABELS={
+    'records':'Kayıt sayısı','sales':'Net satış','profit':'Net kâr','gross_loss':'Brüt zarar',
+    'positive_profit':'Pozitif kâr','loss_records':'Zararlı kayıt','loss_record_rate_percent':'Zararlı kayıt oranı (%)',
+    'margin_percent':'Kâr marjı (%)','unique_order_ids':'Sipariş sayısı','average_order_value':'Ortalama sipariş tutarı',
+    'unit':'Para birimi','category':'Kategori','region':'Bölge','product':'Ürün','product_id':'Ürün kodu',
+    'quantity':'Net adet','sales_share_percent':'Satış payı (%)','gross_loss_share_percent':'Brüt zarar payı (%)',
+    'month':'Ay','calendar_month':'Takvim ayı','years_observed':'Kaydı olan yıl','mean_sales':'Ortalama satış',
+    'min_sales':'En düşük satış','max_sales':'En yüksek satış','share_percent':'Pay (%)',
+    'cumulative_share_percent':'Kümülatif pay (%)','profit_status':'Kâr durumu','mean_discount':'Ortalama indirim (%)',
+    'median_discount':'Medyan indirim (%)','q1_discount':'1. çeyrek indirim (%)','q3_discount':'3. çeyrek indirim (%)',
+    'discount_band':'İndirim aralığı','metric':'Ölçü','baseline':'Önceki dönem','current':'Sonraki dönem',
+    'absolute_change':'Fark','relative_change_percent':'Değişim (%)','margin_change_pp':'Marj değişimi (puan)',
+    'relative_change_note':'Not','analysis':'Analiz','available':'Kullanılabilir','missing_or_invalid':'Eksik veya geçersiz alan',
+}
+
+# Rapor tablolarının Türkçe başlıkları.
+TABLE_TITLES={
+    'category_sales':'Kategori bazında satış','region_sales':'Bölge bazında satış','product_sales':'Ürün bazında satış',
+    'monthly_sales':'Aylık satış','calendar_month_sales':'Takvim ayına göre satış','product_losses':'Ürün zararları',
+    'discount_comparison':'Kâr durumuna göre indirim','discount_profitability':'İndirim aralığına göre kârlılık',
+    'category_profitability':'Kategori kârlılığı','region_profitability':'Bölge kârlılığı',
+    'product_profitability':'Ürün kârlılığı','period_comparison':'Dönem karşılaştırması',
+}
+
+# Veri kalitesi tablosundaki analiz adlarının Türkçesi.
+CAPABILITY_LABELS={
+    'sales_summary':'Satış özeti','time_sales':'Zamana göre satış','product_sales':'Ürün bazında satış',
+    'category_sales':'Kategori bazında satış','region_sales':'Bölge bazında satış','profitability':'Kârlılık',
+    'product_losses':'Ürün zararları','discount_comparison':'İndirim karşılaştırması',
+    'discount_profitability':'İndirim aralığına göre kârlılık',
+}
+
+STATUS_LABELS={'ready':'hazır','needs_attention':'kontrol gerekiyor','ok':'tamam','empty':'boş'}
+SEVERITY_LABELS={'error':'Hata','warning':'Uyarı','info':'Bilgi'}
+
+# Para birimi belirtilmemişse ekranda Türkçe bir ad göster.
+def _unit_label(unit):
+    return 'para birimi belirtilmemiş' if unit==UNSPECIFIED_UNIT else unit
+
+# Satış ayrıştırma yönteminin Türkçe adı.
+def _method_label(method):
+    return 'simetrik' if method=='symmetric' else method
+
 # Pandas tablosunu JSON’da saklanabilen kayıt listesine dönüştür.
 def records(frame):
     return json.loads(frame.to_json(orient='records',date_format='iso'))
@@ -39,11 +92,12 @@ def analyze_partition(frame,capabilities,blocked,unit):
     product_keys=[c for c in ('product_id','product') if c in usable]
     metrics={**summary_metrics(frame,blocked),'unit':unit}
     tables={};notes=[]
-    notes.append(f'All amounts in this section use {unit}. No currency conversion or profit derivation was performed.')
+    shown_unit=_unit_label(unit)
+    notes.append(f'Bu bölümdeki bütün tutarlar {shown_unit} cinsindendir. Kur çevirisi yapılmadı, kâr satıştan türetilmedi.')
     if metrics['sales'] is not None and metrics['sales']<=0:
-        notes.append('Net sales are zero or negative; profit margins are undefined and are not presented as percentages.')
-    if 'order_id' not in usable:notes.append('Order identifiers are unavailable; row count is not described as order count and average order value is not calculated.')
-    if 'profit' not in usable:notes.append('Profit is unavailable. Profit margins and loss claims cannot be calculated from sales alone.')
+        notes.append('Net satış sıfır veya negatif. Kâr marjı hesaplanamaz ve yüzde olarak gösterilmez.')
+    if 'order_id' not in usable:notes.append('Sipariş numarası yok. Satır sayısı sipariş sayısı olarak sunulmaz, ortalama sipariş tutarı hesaplanmaz.')
+    if 'profit' not in usable:notes.append('Kâr sütunu yok. Kâr marjı ve zarar bilgisi yalnızca satıştan hesaplanamaz.')
     for name,column in [('category_sales','category'),('region_sales','region')]:
         if capabilities[name]['available']:tables[name]=records(_groups(frame,[column]))
     if capabilities['product_sales']['available']:
@@ -52,7 +106,7 @@ def analyze_partition(frame,capabilities,blocked,unit):
             quantities=frame.groupby(product_keys,observed=True)['quantity'].sum().rename('quantity')
             products=products.join(quantities,on=product_keys)
         tables['product_sales']=records(products)
-        notes.append('Products use the explicitly mapped ID/name composite when both fields exist; labels are not automatically merged.')
+        notes.append('Ürün kodu ve ürün adı birlikte eşlendiyse ürünler bu ikiliyle ayrılır. Benzer adlar otomatik birleştirilmez.')
     if capabilities['time_sales']['available']:
         frame['month']=frame.date.dt.to_period('M').astype(str)
         monthly=_groups(frame,['month']).sort_values('month')
@@ -60,7 +114,7 @@ def analyze_partition(frame,capabilities,blocked,unit):
         counts=monthly.assign(calendar_month=pd.to_datetime(monthly.month).dt.month).groupby('calendar_month').agg(
             years_observed=('sales','size'),mean_sales=('sales','mean'),min_sales=('sales','min'),max_sales=('sales','max')).reset_index()
         tables['calendar_month_sales']=records(counts)
-        notes.append('Time summaries use observed year-month totals. Calendar-month means are not average transaction values; unobserved months remain absent.')
+        notes.append('Zaman özetleri, kaydı olan yıl-ay toplamlarını kullanır. Takvim ayı ortalamaları işlem başı ortalama değildir; kaydı olmayan aylar tabloda yer almaz.')
     if capabilities['product_losses']['available']:
         negative=frame.loc[frame.profit.lt(0)]
         loss=(-negative.groupby(product_keys,dropna=False,observed=True).profit.sum()).rename('gross_loss').reset_index()
@@ -69,7 +123,7 @@ def analyze_partition(frame,capabilities,blocked,unit):
         loss['share_percent']=loss.gross_loss/total*100 if total else 0.0
         loss['cumulative_share_percent']=loss.share_percent.cumsum()
         tables['product_losses']=records(loss)
-        notes.append('Gross losses use only negative-profit lines. Cumulative product shares are nested and are not additive savings opportunities.')
+        notes.append('Brüt zarar yalnızca kârı negatif olan satırlardan hesaplanır. Kümülatif ürün payları iç içedir; toplanarak tasarruf fırsatı gibi okunmamalıdır.')
     if capabilities['discount_comparison']['available']:
         frame['profit_status']=np.select([frame.profit.lt(0),frame.profit.gt(0)],['Loss','Positive profit'],default='Break-even')
         grouped=frame.groupby('profit_status',observed=True).agg(records=('profit','size'),
@@ -77,12 +131,12 @@ def analyze_partition(frame,capabilities,blocked,unit):
             q1_discount=('discount',lambda s:s.quantile(.25)),q3_discount=('discount',lambda s:s.quantile(.75)))
         grouped.loc[:,['mean_discount','median_discount','q1_discount','q3_discount']]*=100
         tables['discount_comparison']=records(grouped.reset_index())
-        notes.append('Discount statistics are unweighted record percentages. Group differences do not establish causation or the impact of changing discounts.')
+        notes.append('İndirim istatistikleri ağırlıksız kayıt yüzdeleridir. Gruplar arasındaki fark, indirimin sebep olduğunu veya indirimi değiştirmenin etkisini göstermez.')
     if capabilities['discount_profitability']['available']:
         answer=run_question(frame.drop(columns=list(blocked),errors='ignore'),'discount_profitability',unit=unit)
         question_results={'discount_profitability':answer}
         tables['discount_profitability']=answer['results'][0]['records']
-        notes.append('Discount-band margins are weighted by total sales within each band. The descriptive association does not establish that discounts caused profit changes; record counts should be reviewed.')
+        notes.append('İndirim aralıklarındaki marj, her aralığın toplam satışına göre ağırlıklıdır. Bu ilişki, kârdaki değişime indirimin sebep olduğunu göstermez; kayıt sayılarına da bakın.')
     else:
         question_results={}
     question_results['summary']=run_question(frame.drop(columns=list(blocked),errors='ignore'),'summary',unit=unit)
@@ -97,16 +151,16 @@ def analyze_partition(frame,capabilities,blocked,unit):
         question_results['product_performance']=answer
         tables['product_profitability']=answer['results'][0]['records']
     findings=[]
-    for name,label in [('category_sales','category'),('region_sales','region')]:
+    for name,label,title in [('category_sales','category','kategori'),('region_sales','region','bölge')]:
         if name in tables:
             top=tables[name][0]
-            findings.append(f'Highest net sales by {label}: {top[label]} ({top["sales"]:,.2f} {unit}). Ranking describes revenue size, not automatically profitability.')
+            findings.append(f'Net satışı en yüksek {title}: {top[label]} ({_local_number(top["sales"])} {shown_unit}). Sıralama ciro büyüklüğünü gösterir, kârlılığı değil.')
     if 'monthly_sales' in tables:
         peak=max(tables['monthly_sales'],key=lambda r:r['sales'])
-        findings.append(f'Highest observed year-month sales: {peak["month"]} ({peak["sales"]:,.2f} {unit}). Historical peaks are not a forecast.')
+        findings.append(f'Satışı en yüksek yıl-ay: {peak["month"]} ({_local_number(peak["sales"])} {shown_unit}). Geçmişteki zirve bir tahmin değildir.')
     if tables.get('product_losses'):
         losses=tables['product_losses'];n=min(10,len(losses));share=sum(row['share_percent'] for row in losses[:n])
-        findings.append(f'The first {n} highest-loss product groups account for {share:.2f}% of this section’s gross loss. Profitable lines may offset these losses within the same product.')
+        findings.append(f'En çok zarar eden ilk {n} ürün grubu, bu bölümdeki brüt zararın %{_local_number(share)}’ini oluşturuyor. Aynı ürünün kârlı satırları bu zararı kısmen dengeleyebilir.')
     return {'unit':unit,'metrics':metrics,'tables':tables,'findings':findings,'notes':notes,'question_results':question_results,'_frame':frame}
 
 # Grafiği HTML içine yerleştirilebilen görüntü verisine çevir.
@@ -124,10 +178,14 @@ def make_charts(partition):
 # Veri bölümünde bulunan tablolara uygun grafikleri çiz.
 def _make_charts(partition):
     from .plotting import plt, subplots
-    from matplotlib.ticker import StrMethodFormatter,PercentFormatter
-    charts=[];tables=partition['tables'];unit=partition['unit'];frame=partition['_frame']
+    from matplotlib.ticker import FuncFormatter
+    # Eksenlerde Türkçe sayı biçimi: binlik nokta, ondalık virgül, yüzde işareti önde.
+    amount_axis=FuncFormatter(lambda value,_:_local_number(value,0))
+    percent_axis=FuncFormatter(lambda value,_:'%'+_local_number(value,0 if float(value).is_integer() else 1))
+    charts=[];tables=partition['tables'];unit=_unit_label(partition['unit']);frame=partition['_frame']
     with plt.rc_context({'font.size':10,'axes.spines.top':False,'axes.spines.right':False,'text.parse_math':False}):
         for key,label in [('category_sales','category'),('region_sales','region'),('product_sales','product')]:
+            title=GROUP_TITLES[label]
             if not tables.get(key):continue
             table=pd.DataFrame(tables[key]).head(10).iloc[::-1]
             if label=='product':
@@ -136,58 +194,59 @@ def _make_charts(partition):
             else:names=table[label].astype(str)
             fig,ax=subplots(figsize=(9,max(3,len(table)*.4+1.3)))
             bars=ax.barh(np.arange(len(table)),table.sales,color=np.where(table.sales.lt(0),'#D97706','#167D9A'))
-            ax.bar_label(bars,labels=[f'{value:,.2f}' for value in table.sales],padding=5,fontsize=9)
+            ax.bar_label(bars,labels=[_local_number(value) for value in table.sales],padding=5,fontsize=9)
             ax.margins(x=.22)
             ax.set_yticks(np.arange(len(table)),labels=[name[:70] for name in names])
-            ax.axvline(0,color='#475569',linewidth=.8);ax.set(xlabel=f'Net sales ({unit})',title=f'Highest-sales {label} groups | up to 10')
-            ax.xaxis.set_major_formatter(StrMethodFormatter('{x:,.0f}'));ax.set_axisbelow(True);ax.grid(axis='x',alpha=.2)
-            fig.tight_layout();charts.append({'title':f'Sales by {label}','image':_chart(fig),
-                'explanation':'Bars compare signed sales totals. Only the first 10 ranked groups are displayed; the complete table follows. Negative bars can represent configured returns. Profitability is a separate measure.'})
+            ax.axvline(0,color='#475569',linewidth=.8);ax.set(xlabel=f'Net satış ({unit})',title=f'Satışı en yüksek {title} grupları | en çok 10')
+            ax.xaxis.set_major_formatter(amount_axis);ax.set_axisbelow(True);ax.grid(axis='x',alpha=.2)
+            fig.tight_layout();charts.append({'title':f'{title.capitalize()} bazında satış','image':_chart(fig),
+                'explanation':'Çubuklar işaretli satış toplamlarını karşılaştırır. Yalnızca ilk 10 grup gösterilir; tam tablo aşağıda. Negatif çubuklar ayarlanmış iadeleri gösterebilir. Kârlılık ayrı bir ölçüdür.'})
         for key,label in [('category_profitability','category'),('region_profitability','region')]:
             if not tables.get(key):continue
+            title=GROUP_TITLES[label]
             table=pd.DataFrame(tables[key]).sort_values('gross_loss',ascending=False,kind='stable').head(10).iloc[::-1]
             y=np.arange(len(table));fig,axes=subplots(1,2,figsize=(12,max(3.5,len(table)*.4+1.5)),sharey=True)
             bars=axes[0].barh(y,table.gross_loss,color='#D97706')
-            axes[0].bar_label(bars,labels=[f'{v:,.2f}' for v in table.gross_loss],padding=4,fontsize=9)
-            axes[0].set(title='Gross loss exposure',xlabel=f'Gross loss ({unit})');axes[0].margins(x=.25)
+            axes[0].bar_label(bars,labels=[_local_number(v) for v in table.gross_loss],padding=4,fontsize=9)
+            axes[0].set(title='Brüt zarar',xlabel=f'Brüt zarar ({unit})');axes[0].margins(x=.25);axes[0].xaxis.set_major_formatter(amount_axis)
             valid=table.margin_percent.notna()
             axes[1].barh(y[valid],table.loc[valid,'margin_percent'],color=np.where(table.loc[valid,'margin_percent'].lt(0),'#D97706','#167D9A'))
             for position,row in enumerate(table.itertuples()):
-                if pd.isna(row.margin_percent):axes[1].text(0,position,'Undefined (nonpositive sales)',va='center',fontsize=8)
-            axes[1].axvline(0,color='#475569',linewidth=.8);axes[1].set(title='Weighted profit margin',xlabel='Net profit / net sales (%)')
-            axes[1].xaxis.set_major_formatter(PercentFormatter(100));axes[0].set_yticks(y,labels=table[label].astype(str))
+                if pd.isna(row.margin_percent):axes[1].text(0,position,'Hesaplanamadı (net satış ≤ 0)',va='center',fontsize=8)
+            axes[1].axvline(0,color='#475569',linewidth=.8);axes[1].set(title='Ağırlıklı kâr marjı',xlabel='Net kâr / net satış (%)')
+            axes[1].xaxis.set_major_formatter(percent_axis);axes[0].set_yticks(y,labels=table[label].astype(str))
             for ax in axes:ax.set_axisbelow(True);ax.grid(axis='x',alpha=.2)
-            fig.suptitle(f'{label.title()} profitability | up to 10 highest gross-loss groups');fig.tight_layout()
-            charts.append({'title':f'Profitability by {label}','image':_chart(fig),'explanation':'The aligned panels separate loss dollars from net margin. A group can remain net profitable while contributing substantial gross loss. Margin is undefined for nonpositive net sales. The complete table includes net profit, counts, and scope-wide gross-loss shares.'})
+            fig.suptitle(f'{title.capitalize()} kârlılığı | brüt zararı en yüksek en çok 10 grup');fig.tight_layout()
+            charts.append({'title':f'{title.capitalize()} bazında kârlılık','image':_chart(fig),'explanation':'Yan yana paneller zarar tutarını net marjdan ayırır. Bir grup net kârlı kalırken yine de büyük brüt zarar üretebilir. Net satışı sıfır veya negatif olan grupta marj hesaplanamaz. Tam tablo net kârı, kayıt sayılarını ve brüt zarar paylarını da içerir.'})
         if tables.get('monthly_sales'):
             monthly=pd.DataFrame(tables['monthly_sales']).set_index('month')
             # Eksik ayları grafikte NaN bırak. Böylece çizgi verisiz ayların üzerinden geçmez.
             monthly.index=pd.PeriodIndex(monthly.index,freq='M')
             full=monthly.reindex(pd.period_range(monthly.index.min(),monthly.index.max(),freq='M'))
             x=full.index.to_timestamp();fig,ax=subplots(figsize=(10,4.4))
-            ax.plot(x,full.sales,marker='o',color='#167D9A',label='Sales')
-            if 'profit' in full:ax.plot(x,full.profit,marker='o',color='#D97706',label='Profit')
+            ax.plot(x,full.sales,marker='o',color='#167D9A',label='Satış')
+            if 'profit' in full:ax.plot(x,full.profit,marker='o',color='#D97706',label='Kâr')
             step=max(1,int(np.ceil(len(full)/12)))
             ax.set_xticks(x[::step],labels=full.index.astype(str)[::step])
-            ax.axhline(0,color='#475569',linewidth=.8);ax.set(ylabel=f'Amount ({unit})',xlabel='Observed order period',title='Monthly sales and available profit')
-            ax.legend(frameon=False);ax.grid(axis='y',alpha=.2);fig.autofmt_xdate();fig.tight_layout()
-            charts.append({'title':'Monthly performance','image':_chart(fig),'explanation':'Points are observed monthly totals. Missing calendar months create gaps rather than invented zero values. A single observation does not establish a trend; sales and profit use the same amount axis.'})
+            ax.axhline(0,color='#475569',linewidth=.8);ax.set(ylabel=f'Tutar ({unit})',xlabel='Kaydı olan sipariş dönemi',title='Aylık satış ve (varsa) kâr')
+            ax.yaxis.set_major_formatter(amount_axis);ax.legend(frameon=False);ax.grid(axis='y',alpha=.2);fig.autofmt_xdate();fig.tight_layout()
+            charts.append({'title':'Aylık performans','image':_chart(fig),'explanation':'Noktalar kaydı olan ayların toplamlarıdır. Kaydı olmayan aylar sıfır yazılmaz, çizgide boşluk olarak kalır. Tek bir ay trend göstermez; satış ve kâr aynı tutar eksenini kullanır.'})
         if tables.get('product_losses'):
             loss=pd.DataFrame(tables['product_losses']);rank=np.arange(1,len(loss)+1)
             fig,ax=subplots(figsize=(9,4.3));ax.plot(np.r_[0,rank],np.r_[0,loss.cumulative_share_percent],color='#167D9A',linewidth=2)
-            ax.set(xlabel='Highest-loss product groups included',ylabel='Share of gross loss (%)',ylim=(0,105),xlim=(0,max(1,len(loss))),title='Product gross-loss concentration | full population')
-            ax.yaxis.set_major_formatter(PercentFormatter(100));ax.grid(alpha=.2);fig.tight_layout()
-            charts.append({'title':'Loss concentration','image':_chart(fig),'explanation':'The curve covers every product group with negative-profit lines and ends at 100%. Profitable lines are excluded from gross loss. A steep beginning identifies concentrated exposure, not guaranteed savings.'})
+            ax.set(xlabel='Dahil edilen en çok zarar eden ürün grubu sayısı',ylabel='Brüt zarardaki pay (%)',ylim=(0,105),xlim=(0,max(1,len(loss))),title='Ürün brüt zararının yoğunlaşması | bütün ürünler')
+            ax.yaxis.set_major_formatter(percent_axis);ax.grid(alpha=.2);fig.tight_layout()
+            charts.append({'title':'Zarar yoğunlaşması','image':_chart(fig),'explanation':'Eğri, kârı negatif satırı olan bütün ürün gruplarını kapsar ve %100’de biter. Kârlı satırlar brüt zarara katılmaz. Eğrinin başta dik olması zararın birkaç üründe toplandığını gösterir; kesin bir tasarruf anlamına gelmez.'})
         if tables.get('discount_comparison'):
             names=[];groups=[]
             for name in ['Loss','Positive profit','Break-even']:
                 values=frame.loc[frame.profit_status.eq(name),'discount'].mul(100)
-                if len(values):names.append(f'{name} (n={len(values):,})');groups.append(values)
+                if len(values):names.append(f'{PROFIT_STATUS_LABELS[name]} (n={len(values):,})');groups.append(values)
             fig,ax=subplots(figsize=(9,4.5));ax.boxplot(groups,showmeans=True,positions=np.arange(1,len(groups)+1))
-            ax.set_xticks(np.arange(1,len(groups)+1),labels=names);ax.set(ylabel='Discount (%)',title='Discount distribution by observed profit status')
+            ax.set_xticks(np.arange(1,len(groups)+1),labels=names);ax.set(ylabel='İndirim (%)',title='Kâr durumuna göre indirim dağılımı')
             ax.set_ylim(0,max(5,min(105,float(frame.discount.max()*100)*1.15)))
-            ax.yaxis.set_major_formatter(PercentFormatter(100));ax.grid(axis='y',alpha=.2);fig.tight_layout()
-            charts.append({'title':'Discount distribution','image':_chart(fig),'explanation':'Boxes show the middle 50%, lines the median, triangles the mean, and whiskers extend within 1.5 interquartile ranges; remaining points are fliers. Constant groups may collapse to lines. Counts describe group size. This observational comparison does not estimate causal effects.'})
+            ax.yaxis.set_major_formatter(percent_axis);ax.grid(axis='y',alpha=.2);fig.tight_layout()
+            charts.append({'title':'İndirim dağılımı','image':_chart(fig),'explanation':'Kutular ortadaki %50’yi, çizgiler medyanı, üçgenler ortalamayı gösterir. Bıyıklar 1,5 çeyrekler arası aralığa kadar uzanır; dışarıdaki noktalar aykırı değerlerdir. Değeri sabit gruplar tek çizgiye dönüşebilir. n, gruptaki kayıt sayısıdır. Bu karşılaştırma bir sebep-sonuç etkisi ölçmez.'})
         if tables.get('discount_profitability'):
             table=pd.DataFrame(tables['discount_profitability'])
             fig,ax=subplots(figsize=(10,4.5))
@@ -197,27 +256,27 @@ def _make_charts(partition):
             ax.set_xticks(x,labels=[f"{row.discount_band} (n={row.records:,})" for row in table.itertuples()],rotation=35,ha='right')
             ax.axhline(0,color='#475569',linewidth=.8)
             for position,row in enumerate(table.itertuples()):
-                if pd.isna(row.margin_percent):ax.text(position,0,'Undefined',ha='center',va='bottom',fontsize=8)
-            ax.set(ylabel='Weighted profit margin (%)',xlabel='Discount band',title='Profit margin by discount band')
-            ax.yaxis.set_major_formatter(PercentFormatter(100));ax.grid(axis='y',alpha=.2);fig.tight_layout()
-            charts.append({'title':'Profitability by discount band','image':_chart(fig),
-                'explanation':'Margin is total profit divided by total sales within each band. Counts are shown because small groups can have unstable margins. The chart describes an association and does not establish that discount changes caused profit changes.'})
+                if pd.isna(row.margin_percent):ax.text(position,0,'Hesaplanamadı',ha='center',va='bottom',fontsize=8)
+            ax.set(ylabel='Ağırlıklı kâr marjı (%)',xlabel='İndirim aralığı',title='İndirim aralığına göre kâr marjı')
+            ax.yaxis.set_major_formatter(percent_axis);ax.grid(axis='y',alpha=.2);fig.tight_layout()
+            charts.append({'title':'İndirim aralığına göre kârlılık','image':_chart(fig),
+                'explanation':'Marj, her aralıktaki toplam kârın toplam satışa bölümüdür. Küçük gruplarda marj oynak olabileceği için kayıt sayıları da gösterilir. Grafik bir ilişkiyi anlatır; kârdaki değişime indirimin sebep olduğunu göstermez.'})
     return charts
 
 # Kaynağı hazırla, filtreleri uygula ve para birimi başına analiz sonuçlarını birleştir.
 def build_analysis(path,config,filters=None,comparison=None):
     filters=AnalysisFilters.from_dict(filters)
     if comparison is not None:comparison=validate_comparison(comparison)
-    if comparison is not None and (filters.start or filters.end):raise ValueError('Comparison uses its own date windows; additional report date bounds are not allowed.')
+    if comparison is not None and (filters.start or filters.end):raise ValueError('Karşılaştırma kendi tarih aralıklarını kullanır; rapora ayrıca tarih sınırı verilemez.')
     path=Path(path);raw=read_input(path,config);quality=prepare(raw,config)
     # Hesapta kullanılacak tabloyu rapora yazılacak veri kalitesi bilgilerinden ayır.
     frame=quality.pop('frame');blocked=quality['blocked_fields']
     result={'format_version':1,'source':{'file':path.name,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()},
             'config':config.payload(),'quality':quality,'partitions':[],
-            'limitations':['Results depend on the reviewed mapping, units, row grain, and definitions supplied by the user.',
-              'Profit is never inferred from sales; its accounting cost coverage is not independently verified.',
-              'The source file is not modified. No external service receives the data.',
-              'Descriptive patterns do not establish causes, forecasts, or recoverable savings.']}
+            'limitations':['Sonuçlar, kullanıcının onayladığı sütun eşleştirmesine, birimlere, satır yapısına ve tanımlara bağlıdır.',
+              'Kâr hiçbir zaman satıştan türetilmez; kâr sütununun hangi giderleri kapsadığı ayrıca doğrulanmaz.',
+              'Kaynak dosya değiştirilmez. Veri hiçbir dış servise gönderilmez.',
+              'Betimleyici örüntüler sebep, tahmin veya kesin tasarruf göstermez.']}
     if quality['status']!='ready':return result
     frame, contribution_issue = prepare_contribution(frame,config,quality)
     original_frame=frame.copy()
@@ -229,7 +288,7 @@ def build_analysis(path,config,filters=None,comparison=None):
     if frame.empty:return result
     if 'currency' in frame:
         iterator=frame.groupby('currency',sort=True,dropna=False)
-    else:iterator=[(config.currency or 'source units (currency unspecified)',frame)]
+    else:iterator=[(config.currency or UNSPECIFIED_UNIT,frame)]
     for unit,subset in iterator:
         part=analyze_partition(subset,selected_capabilities,blocked,str(unit))
         clean_original=original_frame.drop(columns=blocked,errors='ignore')
@@ -249,10 +308,12 @@ def build_analysis(path,config,filters=None,comparison=None):
             part['notes'].extend(answer['results'][0]['warnings'])
             drivers=answer['results'][0].get('sales_decomposition')
             if drivers:
+                shown_unit=_unit_label(unit)
                 part['findings'].append(
-                    f"Sales change decomposition ({drivers['method']}): order-count effect {drivers['order_count_effect']:,.2f} {unit}; "
-                    f"average-order-value effect {drivers['average_order_value_effect']:,.2f} {unit}; "
-                    f"together {drivers['total_sales_change']:,.2f} {unit}."
+                    f"Satış değişiminin ayrıştırması ({_method_label(drivers['method'])}): sipariş sayısı etkisi "
+                    f"{_local_number(drivers['order_count_effect'])} {shown_unit}; "
+                    f"ortalama sipariş tutarı etkisi {_local_number(drivers['average_order_value_effect'])} {shown_unit}; "
+                    f"toplam {_local_number(drivers['total_sales_change'])} {shown_unit}."
                 )
             bridge=compare_product_contribution(
                 subset.drop(columns=blocked,errors='ignore'),comparison,config,contribution_issue
@@ -279,7 +340,7 @@ def _local_number(value,places=2):
 def _render_exploration(part):
     e=html.escape
     tables=part['tables'];metrics=part['metrics']
-    unit='Para birimi belirtilmemiş' if part['unit']=='source units (currency unspecified)' else part['unit']
+    unit='Para birimi belirtilmemiş' if part['unit']==UNSPECIFIED_UNIT else part['unit']
     chunks=[f'<section aria-label="{e(unit)}"><p class="muted">{e(unit)} · {_local_number(metrics["records"],0)} kayıt</p>',
             '<h2>Ne sattık?</h2>']
     products=tables.get('product_sales',[])
@@ -358,23 +419,30 @@ def render_html(result):
         chunks.append('<p class="warning">Para birimleri ayrı ayrı gösteriliyor.</p>')
     chunks.extend(_render_exploration(part) for part in partitions)
     detail_state='' if partitions else ' open'
-    chunks.append(f'<details class="report-details"{detail_state}><summary>Ayrıntılı analiz, grafikler ve veri kalitesi</summary><div lang="en">')
-    chunks.append(f'<section><h2>Data readiness: {e(q["status"])}</h2><p>Input records: {q["input_rows"]:,}; analyzed: {q["analyzed_rows"]:,}; explicitly excluded: {len(q["excluded_records"]):,}.</p>')
-    chunks.append(f'<p class="muted">Source fingerprint: <code>{e(result["source"]["sha256"])}</code></p>')
+    chunks.append(f'<details class="report-details"{detail_state}><summary>Ayrıntılı analiz, grafikler ve veri kalitesi</summary><div>')
+    status=STATUS_LABELS.get(q['status'],q['status'])
+    chunks.append(f'<section><h2>Veri hazırlığı: {e(status)}</h2><p>Kaynak kaydı: {_local_number(q["input_rows"],0)}; '
+                  f'analiz edilen: {_local_number(q["analyzed_rows"],0)}; dışarıda bırakılan: {_local_number(len(q["excluded_records"]),0)}.</p>')
+    chunks.append(f'<p class="muted">Kaynak dosyanın parmak izi (SHA-256): <code>{e(result["source"]["sha256"])}</code></p>')
     for issue in q['issues']:
-        chunks.append(f'<p class="warning">{e(issue["severity"])} · {e(issue["field"])}'+(f' · data record {issue["data_record"]}' if issue['data_record'] else '')+f': {e(issue["message"])}</p>')
-    if q['excluded_records']:chunks.append(f'<p>Excluded logical data-record numbers (header excluded): {e(q["excluded_records"])}</p>')
-    rows=[{'analysis':name,'available':item['available'],'missing or invalid':', '.join(item['missing_or_invalid_fields'])} for name,item in q['capabilities'].items()]
-    chunks.append(pd.DataFrame(rows).to_html(index=False,escape=True));chunks.append('</section>')
+        severity=SEVERITY_LABELS.get(issue['severity'],issue['severity'])
+        chunks.append(f'<p class="warning">{e(severity)} · {e(issue["field"])}'+(f' · {issue["data_record"]}. veri kaydı' if issue['data_record'] else '')+f': {e(issue["message"])}</p>')
+    if q['excluded_records']:chunks.append(f'<p>Dışarıda bırakılan veri kaydı numaraları (başlık satırı sayılmaz): {e(q["excluded_records"])}</p>')
+    rows=[{'analysis':CAPABILITY_LABELS.get(name,name),'available':'Evet' if item['available'] else 'Hayır',
+           'missing_or_invalid':', '.join(item['missing_or_invalid_fields'])} for name,item in q['capabilities'].items()]
+    chunks.append(_table_html(rows));chunks.append('</section>')
     if 'selection' in result:
         selection=result['selection']
-        chunks.append(f'<section><h2>Analysis scope</h2><p>Validated input records: {selection["validated_input_records"]:,}; selected: {selection["selected_records"]:,}; status: {e(selection["status"])}.</p><pre>'+e(json.dumps(selection['filters'],ensure_ascii=False,indent=2))+'</pre></section>')
-    if len(result['partitions'])>1:chunks.append('<p class="warning">Multiple currencies are reported separately. There is no combined monetary total or exchange-rate conversion.</p>')
+        chunks.append(f'<section><h2>Analiz kapsamı</h2><p>Doğrulanan kaynak kaydı: {_local_number(selection["validated_input_records"],0)}; '
+                      f'seçilen: {_local_number(selection["selected_records"],0)}; durum: {e(STATUS_LABELS.get(selection["status"],selection["status"]))}.</p><pre>'
+                      +e(json.dumps(selection['filters'],ensure_ascii=False,indent=2))+'</pre></section>')
+    if len(result['partitions'])>1:chunks.append('<p class="warning">Birden fazla para birimi ayrı ayrı raporlanır. Para birimleri birleştirilmez ve kur çevirisi yapılmaz.</p>')
     for partition,part in enumerate(result['partitions']):
-        chunks.append(f'<section><h2>Results — {e(part["unit"])}</h2>')
-        chunks.append(pd.DataFrame([part['metrics']]).round(3).to_html(index=False,escape=True,na_rep='Undefined'))
+        unit=e(_unit_label(part['unit']))
+        chunks.append(f'<section><h2>Sonuçlar — {unit}</h2>')
+        chunks.append(_table_html([{**part['metrics'],'unit':_unit_label(part['metrics']['unit'])}]))
         for note in part['notes']:chunks.append(f'<p class="muted">{e(note)}</p>')
-        for item in part['findings']:chunks.append(f'<p><strong>Finding:</strong> {e(item)}</p>')
+        for item in part['findings']:chunks.append(f'<p><strong>Bulgu:</strong> {e(item)}</p>')
         if 'product_contribution' in part:
             chunks.append(render_contribution(part['product_contribution'],part['unit'],partition))
         for chart in part['charts']:
@@ -385,22 +453,34 @@ def render_html(result):
                 periods=comparison_result.get('periods')
                 if periods:
                     a,b=periods['baseline'],periods['current']
-                    chunks.append(f'<p><strong>Comparison windows:</strong> baseline {e(a["start"])} to {e(a["end"])} ({a["records"]} records); current {e(b["start"])} to {e(b["end"])} ({b["records"]} records). Margin changes use percentage points.</p>')
+                    chunks.append(f'<p><strong>Karşılaştırılan dönemler:</strong> önceki {e(a["start"])} – {e(a["end"])} ({_local_number(a["records"],0)} kayıt); '
+                                  f'sonraki {e(b["start"])} – {e(b["end"])} ({_local_number(b["records"],0)} kayıt). Marj değişimi puan olarak verilir.</p>')
                 drivers=comparison_result.get('sales_decomposition')
                 if drivers:
-                    chunks.append(f'<p><strong>Sales change drivers ({e(drivers["method"])} decomposition):</strong> '
-                        f"orders {drivers['baseline_orders']:,} to {drivers['current_orders']:,}; "
-                        f"average order value {drivers['baseline_average_order_value']:,.2f} to {drivers['current_average_order_value']:,.2f} {e(part['unit'])}; "
-                        f"order-count contribution {drivers['order_count_effect']:,.2f} {e(part['unit'])}; "
-                        f"average-order-value contribution {drivers['average_order_value_effect']:,.2f} {e(part['unit'])}; "
-                        f"total sales change {drivers['total_sales_change']:,.2f} {e(part['unit'])}.</p>")
-            chunks.append(f'<h3>{e(name.replace("_"," ").title())}</h3><div class="scroll">'+pd.DataFrame(table).round(4).to_html(index=False,escape=True,na_rep='Undefined')+'</div>')
-        chunks.append('<details><summary>Structured analysis scope, filters, units and warnings</summary><pre>'+e(json.dumps(part.get('question_results',{}),ensure_ascii=False,indent=2,allow_nan=False))+'</pre></details>')
+                    chunks.append(f'<p><strong>Satış değişiminin kaynakları ({e(_method_label(drivers["method"]))} ayrıştırma):</strong> '
+                        f"sipariş sayısı {_local_number(drivers['baseline_orders'],0)} → {_local_number(drivers['current_orders'],0)}; "
+                        f"ortalama sipariş tutarı {_local_number(drivers['baseline_average_order_value'])} → {_local_number(drivers['current_average_order_value'])} {unit}; "
+                        f"sipariş sayısının katkısı {_local_number(drivers['order_count_effect'])} {unit}; "
+                        f"ortalama sipariş tutarının katkısı {_local_number(drivers['average_order_value_effect'])} {unit}; "
+                        f"toplam satış değişimi {_local_number(drivers['total_sales_change'])} {unit}.</p>")
+            chunks.append(f'<h3>{e(TABLE_TITLES.get(name,name.replace("_"," ")))}</h3><div class="scroll">'+_table_html(table)+'</div>')
+        chunks.append('<details><summary>Yapılandırılmış analiz kapsamı, filtreler, birimler ve uyarılar (JSON)</summary><pre>'+e(json.dumps(part.get('question_results',{}),ensure_ascii=False,indent=2,allow_nan=False))+'</pre></details>')
         chunks.append('</section>')
-    chunks.append('<section><h2>Definitions and limitations</h2><p>Sales are summed signed source amounts. Profit is the supplied profit field. Margin is summed profit / summed sales × 100 and is undefined for nonpositive net sales. Gross loss is the magnitude of negative row-level profit before profitable lines offset it. Rows are order lines only when the source has that grain; they are not automatically distinct orders.</p>')
+    chunks.append('<section><h2>Tanımlar ve kısıtlar</h2><p>Satış, kaynaktaki işaretli tutarların toplamıdır. Kâr, dosyadaki kâr sütunudur. '
+                  'Marj, toplam kâr / toplam satış × 100’dür; net satış sıfır veya negatifse hesaplanamaz. '
+                  'Brüt zarar, kârlı satırlar mahsup edilmeden önce satır düzeyindeki negatif kârların toplam büyüklüğüdür. '
+                  'Satırlar ancak kaynak dosya bu yapıdaysa sipariş satırıdır; her satır otomatik olarak ayrı bir sipariş sayılmaz.</p>')
     for text in result['limitations']:chunks.append(f'<p>{e(text)}</p>')
-    chunks.append('<details><summary>Reviewed import settings</summary><pre>'+e(json.dumps(result['config'],ensure_ascii=False,indent=2))+'</pre></details></section></div></details></main></html>')
+    chunks.append('<details><summary>Onaylanan içe aktarma ayarları</summary><pre>'+e(json.dumps(result['config'],ensure_ascii=False,indent=2))+'</pre></details></section></div></details></main></html>')
     return ''.join(chunks)
+
+# Kayıt listesini Türkçe sütun başlıkları ve Türkçe sayı biçimiyle HTML tabloya çevir.
+def _table_html(rows):
+    frame=pd.DataFrame(rows)
+    if 'profit_status' in frame:frame['profit_status']=frame.profit_status.map(lambda v:PROFIT_STATUS_LABELS.get(v,v))
+    if 'metric' in frame:frame['metric']=frame.metric.map(lambda v:COLUMN_LABELS.get(v,v))
+    frame=frame.rename(columns=lambda c:COLUMN_LABELS.get(c,c))
+    return frame.to_html(index=False,escape=True,na_rep='Hesaplanamadı',float_format=_local_number)
 
 # Analizi çalıştırıp HTML raporunu ve istenirse sayısal JSON çıktısını yaz.
 def write_report(source,config,html_path,json_path=None,*,filters=None,comparison=None):
