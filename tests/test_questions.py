@@ -234,19 +234,19 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(part['metrics']['profit'],25);self.assertIn('region_profitability',part['tables'])
         self.assertEqual(part['question_results']['summary']['results'][0]['scope']['input_records'],7)
         self.assertEqual(part['question_results']['summary']['results'][0]['scope']['selected_records'],5)
-        self.assertTrue(any(c['title']=='Profitability by region' for c in part['charts']))
+        self.assertTrue(any(c['title']=='Bölge bazında kârlılık' for c in part['charts']))
     def test_report_comparison_is_scoped_and_rendered(self):
         result=build_analysis(self.path,self.config,comparison=WINDOWS)
         self.assertIn('period_comparison',result['partitions'][0]['tables'])
-        self.assertIn('margin_change_pp',render_html(result))
-        self.assertIn('Sales change drivers',render_html(result))
+        self.assertIn('Marj değişimi (puan)',render_html(result))
+        self.assertIn('Satış değişiminin kaynakları',render_html(result))
     def test_invalid_comparison_is_rejected_even_if_selection_is_empty(self):
         with self.assertRaises(ValueError):build_analysis(self.path,self.config,filters={'segments':{'region':'Absent'}},comparison={})
 
     def test_empty_report_selection_is_explicit(self):
         result=build_analysis(self.path,self.config,filters={'segments':{'region':'Absent'}})
         self.assertEqual(result['selection']['status'],'empty');self.assertEqual(result['partitions'],[])
-        self.assertIn('selected: 0',render_html(result))
+        self.assertIn('seçilen: 0',render_html(result))
     def test_file_question_keeps_quality_source_and_exclusions(self):
         result=answer_file_question(self.path,self.config,{'analysis':'summary','filters':YEAR})
         self.assertEqual(result['status'],'ok');self.assertIn('sha256',result['source'])

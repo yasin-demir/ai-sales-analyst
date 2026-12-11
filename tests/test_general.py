@@ -193,13 +193,13 @@ class ReportTests(unittest.TestCase):
         result=self.report({'S':[10],'P':[1],'Name':['A']},config(mapping={'sales':'S','profit':'P','product':'Name'}))
         part=result['partitions'][0];self.assertEqual(part['metrics']['gross_loss'],0)
         self.assertFalse(part['tables']['product_losses'])
-        self.assertFalse(any(c['title']=='Loss concentration' for c in part['charts']))
+        self.assertFalse(any(c['title']=='Zarar yoğunlaşması' for c in part['charts']))
 
     def test_discount_groups_include_constant_and_single_observation(self):
         result=self.report({'S':[10,20,30],'P':[-1,2,0],'D':['50%','0%','20%']},
             config(mapping={'sales':'S','profit':'P','discount':'D'},discount_unit='percent'))
         part=result['partitions'][0];self.assertEqual(len(part['tables']['discount_comparison']),3)
-        self.assertTrue(any(c['title']=='Discount distribution' for c in part['charts']))
+        self.assertTrue(any(c['title']=='İndirim dağılımı' for c in part['charts']))
 
     def test_discount_profitability_is_in_report_table_and_chart(self):
         result=self.report({'S':[100,900,100,100],'P':[30,90,-10,80],
@@ -210,13 +210,13 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(rows['0%']['margin_percent'],12.)
         self.assertEqual(rows['>0–10%']['margin_percent'],-10.)
         self.assertEqual(rows['>90–100%']['margin_percent'],80.)
-        self.assertTrue(any(chart['title']=='Profitability by discount band' for chart in part['charts']))
+        self.assertTrue(any(chart['title']=='İndirim aralığına göre kârlılık' for chart in part['charts']))
 
     def test_multiple_currencies_never_have_a_combined_monetary_total(self):
         result=self.report({'S':[10,20,30],'C':['USD','TRY','USD']},config(mapping={'sales':'S','currency':'C'}))
         self.assertEqual({part['unit']:part['metrics']['sales'] for part in result['partitions']},{'TRY':20,'USD':40})
         self.assertNotIn('metrics',result)
-        self.assertIn('no combined monetary total',render_html(result))
+        self.assertIn('Para birimleri birleştirilmez',render_html(result))
 
     def test_missing_and_conflicting_currency_block_report(self):
         for codes,unit in [(['USD',''],'USD'),(['USD','TRY'],'USD')]:
@@ -231,7 +231,7 @@ class ReportTests(unittest.TestCase):
     def test_invalid_data_produces_quality_report_not_silent_analysis(self):
         result=self.report({'S':['not a number']},config(mapping={'sales':'S'}))
         self.assertEqual(result['quality']['status'],'needs_attention');self.assertEqual(result['partitions'],[])
-        self.assertIn('Data readiness',render_html(result))
+        self.assertIn('Veri hazırlığı: kontrol gerekiyor',render_html(result))
 
     def test_user_labels_are_html_escaped(self):
         result=self.report({'S':[10],'P':['<script>alert(1)</script>']},config(mapping={'sales':'S','product':'P'}))
