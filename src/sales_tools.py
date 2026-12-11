@@ -9,6 +9,7 @@ from datetime import date
 import json
 
 from .importing import order_options, parse_source_date, read_input
+from .answer_package import build_package, package_text
 from .insights import build_insights, insight_lines
 from .llm_openrouter import build_payload as _openrouter_payload, send
 from .order_counts import order_count_answer
@@ -529,6 +530,9 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
             item['missing_months'] = sorted(set(missing))
         if answer.get('status') == 'ok':
             item['insights'] = _safe_insights(item, path, scoped, file_period, returns_rule)
+            item['package'] = _safe_package(item, path, scoped, reference_date, returns_rule, file_period)
+            if item['package']:  # paket içgörülerin işini daha geniş yapıyor; aynı şey iki kez yazılmasın
+                item['insights'] = []
         results.append(item)
     return results
 
@@ -538,6 +542,15 @@ def _safe_insights(item, path, config, file_period, returns_rule):
     try:
         return build_insights(item, path, config, file_period=file_period, returns_rule=returns_rule)
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return []
+
+
+def _safe_package(item, path, config, reference_date, returns_rule, file_period=None):
+    """Cevap paketi yardımcıdır: hesaplanamazsa cevap paketsiz gösterilir."""
+    try:
+        return build_package(item, path, config, reference_date, returns_rule=returns_rule,
+                             file_period=file_period)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError, AttributeError):
         return []
 
 
@@ -638,6 +651,9 @@ def _result_text(item):
     highlights = insight_lines(item.get('insights'))
     if highlights and parts:
         parts.insert(1, highlights)
+    package = package_text(item.get('package'))
+    if package and parts:
+        parts.insert(1, package)
     return '\n\n'.join(parts)
 
 

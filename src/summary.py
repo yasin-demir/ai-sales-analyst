@@ -19,7 +19,7 @@ import re
 from .llm_openrouter import build_payload, load_env_file, send
 
 SUMMARY_PROMPT = """Sen bir satış analiz asistanısın. Sana kullanıcının sorusu ve Python'un hesapladığı sonuç verilir.
-Sonucu kullanıcıya 1-3 cümlelik kısa bir Türkçe özetle anlat.
+Sonucu kullanıcıya kısa bir Türkçe özetle anlat: 1-3 cümle ('Analiz' bölümü varsa en fazla 5 cümle).
 - Yalnızca verilen sonuçtaki bilgileri kullan; sonuçta olmayan bir şey söyleme.
 - Rakamları sonuçta yazıldığı gibi aynen kopyala (örneğin 1.500 TL, %60,00). Yuvarlama ve yeni hesap yapma:
   sonuçta yazmayan bir fark, oran, toplam veya 'kat' üretme. Rakamı yazıyla yazma, 'bin' veya 'milyon' kullanma.
@@ -27,11 +27,19 @@ Sonucu kullanıcıya 1-3 cümlelik kısa bir Türkçe özetle anlat.
 - Her rakamı sonuçta bağlı olduğu şeyle kullan: genel toplamı bir grubun toplamı gibi, ürün sayısını satılan
   adet gibi yazma.
 - Önce sorunun doğrudan cevabını ver. 'Öne çıkanlar' varsa en önemlisini ekle.
+- 'Analiz' bölümü varsa: önce sorunun cevabını ver (tek gün sorusunda o gün ne satıldığı). Sonra Analiz
+  maddelerinden en önemli 2-3'ünü seç: önceki döneme veya ortalamaya göre durum, sıradaki yeri, değişimi
+  yaratan veya toplamı taşıyan ürün, ⚠ zarar, o dönemden bu yana. 'O günden/dönemden bu yana' veya 'Bu ay'
+  maddesi 'yüksek' veya 'düşük' diyorsa onu mutlaka ekle; satıcı bugünü merak eder. 'Eşit gün kıyası' varsa
+  onu tam dönem kıyası yerine kullan. Ürün listesini kısalt: en fazla 3 ürün say.
+  'Şunu da sorabilirsin' satırını en sona olduğu gibi ekle (bu satır tavsiye sayılmaz).
 - Sonuçta uyarı varsa (⚠, eksik ay, kısmi ay) bunu bir cümleyle belirt.
 - Sebep, tahmin veya tavsiye yazma.
 - Düz metin yaz: başlık, madde işareti, tablo veya markdown kullanma.
 """
 MAX_CHARS = 600  # 3 cümleyi aşan bir cevap özet değildir; şablon zaten ayrıntıyı veriyor
+PACKAGE_MAX_CHARS = 800  # 'Analiz' varken 5 cümle ve öneri sorusu (answer_package.py)
+PACKAGE_HEADING = 'Analiz:'
 NUMBER = re.compile(r'\d+(?:[.,]\d+)*')
 SCALE_WORD = re.compile(r'\d\s*(?:bin|milyon|milyar)\b', re.IGNORECASE)
 # Yazıyla söylenen oranlar: bekçi rakamı göremez, model de hesaplamış olur. 11 Aralık 2026 eval'inde %24,35 pay
@@ -101,7 +109,7 @@ def summarize(question, text, *, model=None, transport=None):
     except (RuntimeError, ValueError, OSError):
         return {'status': 'error', 'text': '', 'reason': 'model_unreachable', 'draft': ''}
     summary, reason = _summary_text(response)
-    if reason is None and len(summary) > MAX_CHARS:
+    if reason is None and len(summary) > (PACKAGE_MAX_CHARS if PACKAGE_HEADING in material else MAX_CHARS):
         reason = 'too_long'
     if reason is None and SCALE_WORD.search(summary):
         reason = 'scale_word'
