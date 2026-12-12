@@ -26,7 +26,7 @@ from src.summary import NUMBER
 
 from . import data
 from .cases import CASES, Clarify
-from .judge import CRITERIA, judge, quality_stats
+from .judge import CRITERIA, MAX_SCORE, judge, quality_stats
 from .wording import wording_problems
 
 # Hesap yerine soru soran/açıklayan cevaplar (Davranış) kalite ilkeleriyle ölçülmez.
@@ -381,7 +381,7 @@ def _html(summary, rows):
         stats = summary['quality']
         rates = ' · '.join(f"{label}: {stats['criteria'].get(key, 0)}/{stats['judged']}"
                            for key, label in CRITERIA.items())
-        summary_text += (f"<p>Kalite: <b>{stats['average']}/5</b> ortalama ({stats['judged']} cevap) · "
+        summary_text += (f"<p>Kalite: <b>{stats['average']}/{MAX_SCORE}</b> ortalama ({stats['judged']} cevap) · "
                          f"{cell(rates)}</p>")
         summary_button += '<button onclick="show(\'low-quality\')">Düşük kalite (0-1)</button>'
         summary_th += '<th>Kalite</th>'
@@ -431,12 +431,12 @@ def _quality_cell(quality, cell):
     marks = '<br>'.join(f'<span class="{"q-yes" if quality["scores"][key] else "q-no"}">'
                         f'{"✓" if quality["scores"][key] else "✗"} {cell(label)}</span>'
                         for key, label in CRITERIA.items())
-    return (f'<span class="q-score">{quality["total"]}/5</span><br>{marks}'
+    return (f'<span class="q-score">{quality["total"]}/{MAX_SCORE}</span><br>{marks}'
             f'<div class="draft">{cell(quality["note"])}</div>')
 
 
 def _print_quality(stats):
-    print(f"Kalite: {stats['average']}/5 ortalama ({stats['judged']} cevap, yargıç ${stats['cost']:.5f})")
+    print(f"Kalite: {stats['average']}/{MAX_SCORE} ortalama ({stats['judged']} cevap, yargıç ${stats['cost']:.5f})")
     for key, label in CRITERIA.items():
         print(f"  {label.ljust(28)} {stats['criteria'].get(key, 0):>3}/{stats['judged']}")
     print('  Gruplar: ' + ' · '.join(f'{group} {score}' for group, score in stats['groups'].items()))
@@ -497,7 +497,7 @@ def main(argv=None):
                         help='Her başarılı cevaba kısa model özeti de iste; sayı bekçisini geçme oranını raporla '
                              '(soru başına bir istek daha)')
     parser.add_argument('--judge', action='store_true',
-                        help='Her cevabı kalite yargıcına da puanlat (5 ilke, 0-5; soru başına bir istek daha)')
+                        help='Her cevabı kalite yargıcına da puanlat (6 ölçüt, 0-6; soru başına bir istek daha)')
     parser.add_argument('--rejudge', metavar='RAPOR',
                         help='Soruları yeniden sormadan mevcut bir raporu puanla, ör. 2026-12-11_20-54-39')
     args = parser.parse_args(argv)

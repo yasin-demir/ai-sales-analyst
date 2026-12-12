@@ -1,12 +1,15 @@
 """Kalite yargıcı: cevap "akıllı bir asistan" gibi mi? (python -m eval --judge)
 
 Doğruluk (passed) rakamın doğru olup olmadığını ölçer; bu modül cevabın işe yarar olup olmadığını ölçer.
-Kullanıcıyla 11 Aralık 2026'da kabul edilen 5 ilke, her biri 0 veya 1 puan (toplam 0-5):
+Kullanıcıyla 11 Aralık 2026'da kabul edilen 5 ilke ve 12 Aralık'ta eklenen "açık" ölçütü, her biri 0 veya 1 puan
+(toplam 0-6):
   soru      asıl soruyu cevaplıyor ("ne sattım" → ürünler; "nasıl" → yön ve büyüklük)
   anlam     rakama bir ölçüte göre anlam veriyor (normal gün, önceki dönem, toplam içindeki yer)
   one_cikan sorulmamış ama önemli bir şey söylüyor (ciroyu taşıyan, zarar, sıra dışı değer)
   guncel    sonucu bugüne veya gidişe bağlıyor
   sonraki   soruya özgü somut bir sonraki soru veya adım öneriyor
+  acik      ilk kez kullanan bir işletme sahibi tek okumada anlıyor (her % yanında tutar, kıyasta iki taraf)
+"Açık" ötekilerden bağımsızdır: kısa ve boş bir cevap açık olabilir, dolu bir cevap karışık olabilir.
 
 Yargıç yalnızca kullanıcının önce okuduğu kısmı görür: özet varsa "Ayrıntılar:" öncesi, yoksa şablonun tamamı.
 0/1 puan 1-10 ölçeğinden daha tutarlıdır; gerekçe puandan önce yazdırılır (kısa düşünme). Eval verisi
@@ -24,7 +27,9 @@ CRITERIA = {
     'one_cikan': 'Öne çıkan bir şey söylüyor',
     'guncel': 'Bugüne / gidişe bağlıyor',
     'sonraki': 'Sonraki adımı öneriyor',
+    'acik': 'Tek okumada anlaşılıyor',
 }
+MAX_SCORE = len(CRITERIA)
 JUDGE_PROMPT = """Bir satış analiz asistanının cevabını değerlendiriyorsun. Kullanıcı küçük bir e-ticaret satıcısı.
 Ölçtüğün şey rakamın doğruluğu değil (o ayrıca kontrol ediliyor); cevabın akıllı bir asistan gibi işe yarayıp
 yaramadığı. Her ilke için 1 (karşılıyor) veya 0 (karşılamıyor) ver. Emin değilsen 0 ver.
@@ -38,15 +43,24 @@ one_cikan: Sorulmamış ama satıcı için önemli bir şey söylüyor mu? Ciroy
 guncel: Sonucu bugüne veya gidişe bağlıyor mu? "O günden beri", "son haftalarda", "artış sürüyor" gibi.
 sonraki: Bu soruya özgü somut bir sonraki soru veya adım öneriyor mu? "Başka sorunuz var mı" veya "tabloyu
   göstereyim mi" gibi genel teklifler 0.
+acik: Bu aracı ilk kez kullanan bir işletme sahibi cevabı tek okumada, geri dönmeden anlıyor mu? Diğer ilkelerden
+  bağımsız puanla: kısa ve basit bir cevap açık olabilir, bilgi dolu bir cevap karışık olabilir. Şunlardan biri
+  varsa 0: tutarı verilmemiş bir yüzde ("%12 düştü" ama kaç TL'den kaç TL'ye belli değil); iki tarafı belli olmayan
+  bir kıyas (neyle kıyaslandığı veya eski değer yok); tek cümleye sıkıştırılmış birden fazla rakam ve fikir;
+  açıklanmamış teknik terim, İngilizce kelime veya kod/markdown kalıntısı; aynı şeye farklı rakamlar veya iki
+  farklı okunabilen cümle.
 
 Örnek, soru "7 gün önce ne sattım?":
-- "7 gün önce, yani 1 Aralık'ta toplam 5.230 TL satış yapmışsınız." → hepsi 0 (toplam=0).
-- "1 Aralık Salı 4 siparişte 5.230 TL sattınız; Kasım'daki ortalama günün neredeyse 2 katı. Cironun çoğu tek bir
-  Avize satışından geldi. O gün 3 Çaydanlık sattınız ama 120 TL zarar ettiniz. O günden beri satışlar sakin.
-  Şunu da sorabilirsin: Çaydanlık neden zarar ediyor?" → hepsi 1 (toplam=5).
+- "7 gün önce, yani 1 Aralık'ta toplam 5.230 TL satış yapmışsınız." → yalnızca acik=1 (toplam=1): anlaşılır ama
+  boş.
+- "1 Aralık Salı 4 siparişte 5.230 TL sattınız. Kasım'da ortalama bir gün 2.700 TL idi; bu gün neredeyse 2 katı.
+  Cironun çoğu (3.100 TL) tek bir Avize satışından geldi. O gün 3 Çaydanlık sattınız ama 120 TL zarar ettiniz.
+  O günden beri satışlar sakin. Şunu da sorabilirsin: Çaydanlık neden zarar ediyor?" → hepsi 1 (toplam=6).
+- Aynı bilgiler "1 Aralık: 5.230 TL (Kasım ort. +%94, Avize %59, Çaydanlık -120), sonrası sakin; Çaydanlık neden
+  zarar ediyor?" diye sıkıştırılırsa → acik=0, diğerleri 1 (toplam=5).
 
 Yalnızca şu biçimde tek bir JSON nesnesi yaz, başka hiçbir şey yazma:
-{"gerekce": "en fazla 2 kısa cümle", "soru": 0, "anlam": 0, "one_cikan": 0, "guncel": 0, "sonraki": 0}
+{"gerekce": "en fazla 2 kısa cümle", "soru": 0, "anlam": 0, "one_cikan": 0, "guncel": 0, "sonraki": 0, "acik": 0}
 """
 JSON_OBJECT = re.compile(r'\{.*\}', re.S)
 
@@ -82,7 +96,7 @@ def parse_verdict(response):
 
 
 def judge(question, text, summary=None, *, send, model=None):
-    """Bir cevabı 5 ilkeye göre puanla. send: OpenRouter gönderici (eval'de maliyeti kaydeden sarmalayıcı)."""
+    """Bir cevabı 6 ölçüte göre puanla. send: OpenRouter gönderici (eval'de maliyeti kaydeden sarmalayıcı)."""
     answer = judged_part(text, summary)
     if not answer:
         return {'status': 'error', 'note': 'boş cevap'}
