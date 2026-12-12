@@ -30,11 +30,12 @@ def _unequal(item):
     return _days(now) != _days(before) and not both_months
 
 
-def wording_problems(text, summary=None, items=()):
+def wording_problems(text, summary=None, items=(), v2=None):
     """Kullanıcının gördüğü metindeki kural ihlalleri (Türkçe açıklama listesi).
 
     text: kullanıcının gördüğü tam cevap (özet + ayrıntılar). summary: özet sonucu ({'status', 'text'}) veya None.
     items: araç sonuçları (period, compare_to, metric); eski raporlarda yoksa dönem kuralı atlanır.
+    v2: cevabın v2 zarfı; durumu 'ok' olmayan sonuçta kıyas yapılmadığı için gün sayısı kuralı atlanır.
     """
     problems = []
     if match := WHOLE_FILE.search(text):
@@ -42,7 +43,10 @@ def wording_problems(text, summary=None, items=()):
     if match := RETURNS_NOT_APPLIED.search(text):
         problems.append(f'“{match.group(0)}”: iade notu kurala/dosyaya bakmıyor')
     summary_text = summary['text'] if summary and summary.get('status') == 'ok' else ''
-    for item in items:
+    states = [result['state'] for result in (v2 or {}).get('results', [])]
+    for index, item in enumerate(items):
+        if index < len(states) and states[index] != 'ok':  # kıyas yapılmadı (ör. insufficient_data): uyarı gereksiz
+            continue
         if not _unequal(item):
             continue
         days = f"{_days(item['period'])} gün / {_days(item['compare_to'])} gün"

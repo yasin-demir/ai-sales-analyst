@@ -77,12 +77,16 @@ def result_state(item, config, cov, compare_cov):
             return 'no_records', None
         return 'unsupported', 'not_computable'  # kayıt var, sütun var, değer tanımsız (ör. satışı 0 olan marj)
     if item['request'].get('compare_to') is not None:
+        # Kıyasta iki dönemden birinde dosya dışı ya da kayıtsız ay varsa fark sahte bir artış/düşüş gösterir.
         comparison = item.get('comparison')
-        if (comparison is not None and comparison.get('status') != 'ok') or (compare_cov is not None and (
-                not compare_cov['overlaps_file'] or compare_cov['months_outside_file']
-                or compare_cov['months_without_records'])):
+        if (comparison is not None and comparison.get('status') != 'ok') or any(gaps(c) for c in (cov, compare_cov)):
             return 'insufficient_data', None
     return 'ok', None
+
+
+def gaps(cov):
+    """Dönemin dosyayla eksik örtüşen kısmı: dosya dışı aylar, kayıtsız aylar ya da hiç örtüşmeme."""
+    return cov is not None and (not cov['overlaps_file'] or cov['months_outside_file'] or cov['months_without_records'])
 
 
 def build(question, engine, config, file_dates, *, clarification=None):

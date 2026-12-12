@@ -11,6 +11,7 @@ import json
 from .importing import order_options, parse_source_date, read_input
 from .answer_package import build_package, package_text
 from .answer_v2 import build as build_v2
+from .answer_v2_text import coverage_notes, insufficient_text, no_records_text, outside_text
 from .contracts_v2 import parse_query_call
 from .insights import build_insights, insight_lines
 from .llm_openrouter import build_payload as _openrouter_payload, send
@@ -493,6 +494,10 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
         if dates is not None:
             start, end = date.fromisoformat(period['start']), date.fromisoformat(period['end'])
             item['records_in_period'] = sum(start <= day <= end for day in dates)
+            if not item['records_in_period']:  # "kayıt yok" cevabında en yakın kayıtlar söylenir
+                before, after = [d for d in dates if d < start], [d for d in dates if d > end]
+                item['nearest_records'] = {'before': max(before).isoformat() if before else None,
+                                           'after': min(after).isoformat() if after else None}
         if _is_ranking(call):
             item['group_by'] = call['group_by']
         if call.get('breakdown'):
@@ -650,14 +655,32 @@ def _missing_note(months):
             f'eksik ayların verisi varsa o dosyayı da yükle.')
 
 
-def _result_text(item):
-    """Karşılaştırma varsa önce farkı, sonra iki dönemin ayrıntılarını göster. Eksik ay uyarısı ilk paragraftan sonra."""
+def _result_text(item, v2=None):
+    """Karşılaştırma varsa önce farkı, sonra iki dönemin ayrıntılarını göster. Eksik ay uyarısı ilk paragraftan sonra.
+
+    v2: bu sonucun v2 kaydı (state, coverage). Varsa durum cümleleri ve kapsam notları ondan yazılır (answer_v2_text):
+    dosya dışı dönem, kayıt yok, eksik ayla kıyas (fark verilmez). Yoksa eski davranış.
+    """
+    state = v2['state'] if v2 else None
+    if state in ('outside_file', 'no_records', 'insufficient_data'):
+        if state == 'outside_file':
+            parts = [outside_text(v2)]
+        elif state == 'no_records':
+            parts = [no_records_text(v2, item)]
+        else:  # fark verilmez; basit kıyasta dönemin kendi cevabı gösterilir, öne çıkanlar/paket eklenmez
+            parts = [insufficient_text(v2, item)] + ([item['answer'].get('text', '')] if 'comparison' in item else [])
+        parts = [part for part in parts if part]
+        if item.get('filters') and parts:
+            parts[0] = filter_note(item['filters']) + '\n' + parts[0]
+        return '\n\n'.join(parts)
     parts = [item['comparison']['text']] if 'comparison' in item else []
     parts += [answer.get('text', '') for answer in (item['answer'], item.get('previous_answer') or {})]
     parts = list(dict.fromkeys(part for part in parts if part))  # aynı uyarı iki kez yazılmasın
-    if item.get('missing_months') and parts:
+    notes = (coverage_notes(v2, item) if state == 'ok' else
+             [_missing_note(item['missing_months'])] if item.get('missing_months') and not v2 else [])
+    if notes and parts:
         head, _, rest = parts[0].partition('\n\n')
-        parts[0] = '\n\n'.join(piece for piece in (head, _missing_note(item['missing_months']), rest) if piece)
+        parts[0] = '\n\n'.join(piece for piece in (head, *notes, rest) if piece)
     if item.get('filters') and parts:
         parts[0] = filter_note(item['filters']) + '\n' + parts[0]
     # Öne çıkanlar doğrudan cevabın hemen altında: uzun karşılaştırmalarda en sonda kaybolmasın.
@@ -698,11 +721,17 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
                         path, 'filter' if isinstance(exc, FilterError) else 'period')
     statuses = {item['answer'].get('status') for item in results}
     status = 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable'
-    text = '\n\n'.join(text for text in map(_result_text, results) if text)
-    result = _with_v2({'status': status, 'tool_calls': choice['calls'], 'results': results, 'text': text,
-                       'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN)}, question, config, path)
+    # v2 zarfı metinden ÖNCE: cümleler sonucun durumuna göre yazılır (dosya dışı, kayıt yok, eksik ayla kıyas).
+    v2, v2_error = build_v2(question, {'results': results}, config, _file_dates(path, config))
+    v2_results = v2['results'] if v2 else [None] * len(results)
+    text = '\n\n'.join(text for text in map(_result_text, results, v2_results) if text)
+    result = {'status': status, 'tool_calls': choice['calls'], 'results': results, 'text': text,
+              'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN), 'v2': v2}
+    if v2_error:
+        result['v2_error'] = v2_error
     # Yalnızca tamamen hesaplanmış cevap özetlenir: 'partial' bir cevabın özeti eksik kısmı gizleyebilir.
-    if summarize and status == 'ok':
+    # v2'de 'answered' olmayan (ör. fark verilemeyen kıyas) cevap da özetlenmez.
+    if summarize and status == 'ok' and (v2 is None or v2['status'] == 'answered'):
         # Araç seçimiyle aynı bağlantı: testte sahte transport (veya taklit edilen send) özete de geçer.
         summary = result['summary'] = summarize_answer(question, text, model=model, transport=transport or send)
         if summary['status'] == 'ok':

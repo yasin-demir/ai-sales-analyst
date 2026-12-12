@@ -267,6 +267,7 @@ def check(case, result, frame):
                 'model_call': model_call, 'expected_value': '—', 'actual_value': result.get('status')}
 
     items = list(result.get('results') or [])
+    all_items, v2_results = list(items), (result.get('v2') or {}).get('results') or []
     expected_calls, expected_values, actual_values = [], [], []
     if not items:
         problems.append(f"sonuç yok (status={result.get('status')})")
@@ -278,6 +279,13 @@ def check(case, result, frame):
             expected_values.append('?')
             continue
         items.remove(match)
+        if spec.state:  # v2 durumu: sonuçlar zarfta aynı sırada
+            index = next(i for i, item in enumerate(all_items) if item is match)
+            state = v2_results[index]['state'] if index < len(v2_results) else None
+            if state != spec.state:
+                problems.append(f'v2 durumu {state} (beklenen {spec.state})')
+            if spec.state == 'insufficient_data' and 'Fark:' in result.get('text', ''):
+                problems.append('eksik ayla kıyasta fark verildi')
         call = next((c for c in calls if c['metric'] == match['metric']), None)
         expected_value, actual_value = _check_spec(spec, match, call, frame, problems)
         expected_values.append(str(expected_value))
@@ -571,7 +579,7 @@ def main(argv=None):
                          'status': result.get('status'), 'text': result.get('text', ''),
                          'summary': result.get('summary'), **verdict,
                          'wording': wording_problems(result.get('text', ''), result.get('summary'),
-                                                     result.get('results') or []),
+                                                     result.get('results') or [], result.get('v2')),
                          'v2': result.get('v2'), 'v2_error': result.get('v2_error')})
             if args.judge and result.get('status') not in UNJUDGED:
                 rows[-1]['quality'] = judge(case.question, result.get('text', ''), result.get('summary'),

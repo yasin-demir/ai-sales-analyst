@@ -171,10 +171,10 @@ class Result(ContractModel):
                 raise ValueError('A period outside the file is outside_file.')
         elif self.state == 'outside_file':
             raise ValueError('outside_file needs coverage.')
-        if self.state == 'ok' and self.compare_coverage is not None and (
-                not self.compare_coverage.overlaps_file or self.compare_coverage.months_outside_file
-                or self.compare_coverage.months_without_records):
-            raise ValueError('A comparison window with missing months is insufficient_data, not ok.')
+        if self.state == 'ok' and self.compare_coverage is not None and any(
+                not cov.overlaps_file or cov.months_outside_file or cov.months_without_records
+                for cov in (self.coverage, self.compare_coverage) if cov is not None):
+            raise ValueError('A comparison with missing months in either period is insufficient_data, not ok.')
         return self
 
 

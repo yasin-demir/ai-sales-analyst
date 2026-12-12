@@ -93,11 +93,38 @@ class GoldenAnswerTests(unittest.TestCase):
                 self.assertEqual([(r['state'], r.get('reason')) for r in v2['results']], states)
                 AnswerResponse.model_validate(v2)  # yayımlanan sözlük yeniden doğrulanır
 
-    def test_old_fields_and_text_are_unchanged(self):
-        # 2. adım ek bilgidir: eski durum ve kullanıcıya giden metin aynı kalır.
+    def test_old_status_field_is_unchanged(self):
+        # Eski 'status' alanı aynı kalır (geriye uyum); metin 2b'den beri v2 durumundan yazılır.
         self.assertEqual(self.answers['multi_ok_no_records']['status'], 'partial')
         self.assertEqual(self.answers['compare_outside']['status'], 'ok')
-        self.assertIn('fark hesaplanmadı', self.answers['compare_outside']['text'])
+
+    def test_texts_follow_the_state(self):
+        text = {name: answer['text'] for name, answer in self.answers.items()}
+        self.assertTrue(text['outside_file'].startswith('Ocak – Aralık 2025 dosyanın kapsamı dışında: dosyandaki '
+                                                        'kayıtlar 1 Haziran 2026 ile 8 Aralık 2026 arasında.'))
+        self.assertIn('Dosyadaki son tam ay Kasım 2026', text['outside_file'])
+        self.assertEqual(text['no_records'], 'Filtre: Bölge = Ankara\n8 Aralık 2026 için dosyada kayıt yok. '
+                                             'Bu seçimle son kayıt 7 Aralık 2026.')
+        self.assertIn('Not: Dosyan 1 Haziran 2026 tarihinde başlıyor; bu sonuç Haziran – Kasım 2026 dönemini '
+                      'kapsıyor.', text['clipped'])
+        self.assertIn('⚠ Dikkat: Ağustos 2026 için dosyada hiç kayıt yok.', text['clipped'])
+        self.assertNotIn('Aralık 2025', text['clipped'].split('Dayanak')[0].split('\n', 1)[1])
+        self.assertTrue(text['compare_outside'].startswith('⚠ Haziran 2026 ile Mayıs 2026 karşılaştırılamıyor: '
+                                                           'Mayıs 2026 dosyanın kapsamı dışında'))
+        self.assertIn('67.990 TL', text['compare_outside'])  # dönemin kendi rakamı gösterilir
+        self.assertIn('Karşılaştırma (Satış tutarı)', text['compare_ok'])  # tam dönemler eskisi gibi
+
+    def test_partial_or_unanswered_answers_are_not_summarised(self):
+        calls = []
+
+        def counting(payload):
+            calls.append(payload)
+            return fake([NOVEMBER, JUNE_VS_MAY])(payload)
+        answer = tools.answer_with_tools('soru', self.path, self.configs[True], data.TODAY, transport=counting,
+                                         summarize=True)
+        self.assertEqual(answer['v2']['status'], 'partial')
+        self.assertEqual(len(calls), 1)  # yalnızca araç seçimi; özet istenmedi
+        self.assertNotIn('summary', answer)
 
     def test_outside_file_months_and_months_without_records_are_separate(self):
         coverage = self.answers['clipped']['v2']['results'][0]['coverage']
@@ -111,8 +138,12 @@ class GoldenAnswerTests(unittest.TestCase):
         result = self.answers['compare_gap']['v2']['results'][0]
         self.assertEqual(result['compare_coverage']['months_without_records'], ['2026-08'])
         self.assertEqual(result['coverage']['months_without_records'], [])
-        # Bugünkü metin hâlâ fark veriyor; bunu düzelten davranış değişikliği ayrı commit (2b).
-        self.assertIn('84.370 TL arttı', self.answers['compare_gap']['text'])
+        # 2b: eksik ayla kıyasta sahte fark ("84.370 TL arttı, %61,05") artık verilmez.
+        text = self.answers['compare_gap']['text']
+        self.assertNotIn('84.370', text)
+        self.assertNotIn('%61', text)
+        self.assertIn('Ağustos 2026 için dosyada hiç kayıt yok', text)
+        self.assertIn('222.560 TL', text)
 
     def test_clarification_topics(self):
         self.assertEqual(self.answers['clarify_period']['v2']['clarification']['missing'], 'period')

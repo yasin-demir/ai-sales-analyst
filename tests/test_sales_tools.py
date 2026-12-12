@@ -222,7 +222,9 @@ class AnswerWithToolsTests(unittest.TestCase):
                                                            'compare_to': {'type': 'month', 'month': 8}})))
         comparison = result['results'][0]['comparison']
         self.assertEqual(comparison['status'], 'unavailable')
-        self.assertIn('fark hesaplanmadı', result['text'])
+        # 2b: Ağustos dosyanın dışında → v2 insufficient_data; fark verilmez, dönemin kendi rakamı gösterilir.
+        self.assertIn('karşılaştırılamıyor', result['text'])
+        self.assertIn('fark verilmedi', result['text'])
         self.assertIn('120.000', result['text'])
 
     def test_reversed_comparison_order_is_fixed_by_python(self):
@@ -256,13 +258,14 @@ class AnswerWithToolsTests(unittest.TestCase):
         self.assertNotIn('results', result)
 
     def test_month_without_records_inside_the_period_is_flagged(self):
-        # Son 3 ay = Ağustos–Ekim; dosyada Ağustos yok.
+        # Son 3 ay = Ağustos–Ekim; dosya 1 Eylül'de başlıyor: Ağustos "kayıtsız ay" değil, dosyanın dışında (2b).
         result = self.ask(model_reply(('sales', {'period': {'type': 'last_n', 'n': 3, 'unit': 'month'}})),
                           question='Son 3 ayda ne kadar sattım?')
-        self.assertEqual(result['results'][0]['missing_months'], ['2026-08'])
+        self.assertEqual(result['results'][0]['missing_months'], ['2026-08'])  # eski alan aynen kalır
         first, second = result['text'].split('\n\n')[:2]
         self.assertIn('160.000', first)  # cevap önce gelir (Eylül 40.000 + Ekim 120.000)
-        self.assertTrue(second.startswith('⚠ Dikkat: Ağustos 2026 için dosyada hiç kayıt yok.'))
+        self.assertTrue(second.startswith('Not: Dosyan 1 Eylül 2026 tarihinde başlıyor; bu sonuç Eylül – Ekim 2026'))
+        self.assertNotIn('Ağustos 2026 için dosyada hiç kayıt yok', result['text'])
 
     def test_fully_covered_or_fully_empty_periods_get_no_note(self):
         for period in ({'type': 'month', 'month': 10}, {'type': 'month', 'month': 8}):
@@ -277,8 +280,10 @@ class AnswerWithToolsTests(unittest.TestCase):
                                                                'end': {'month': 9, 'day': 30}}}))
         result = self.ask(reply)
         self.assertEqual(result['results'][0]['missing_months'], ['2026-06', '2026-07', '2026-08'])
-        self.assertIn('Haziran – Ağustos 2026 için', result['text'])
-        self.assertTrue(result['text'].startswith('Karşılaştırma'))
+        # 2b: kıyas dönemi dosyanın dışına taşıyor → fark verilmez.
+        self.assertIn('Haziran – Ağustos 2026 dosyanın kapsamı dışında', result['text'])
+        self.assertTrue(result['text'].startswith('⚠ Eylül – Ekim 2026 ile'))
+        self.assertNotIn('Karşılaştırma', result['text'])
 
     def test_no_note_when_the_tool_could_not_calculate(self):
         # Bu dosyada sipariş kimliği yok: sipariş sayısı hesaplanamaz, "hesaplandı" uyarısı da çıkmamalı.

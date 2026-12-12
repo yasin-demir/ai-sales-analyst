@@ -156,6 +156,9 @@ class EvalWordingCheckTests(unittest.TestCase):
         from eval.wording import wording_problems
         item = {'metric': 'sales', 'period': DECEMBER_TO_DATE, 'compare_to': NOVEMBER}
         self.assertIn('uyarısız', wording_problems('Tablo', None, [item])[0])
+        # Kıyas yapılmayan sonuçta (v2 insufficient_data) gün sayısı uyarısı beklenmez.
+        skipped = {'results': [{'state': 'insufficient_data'}]}
+        self.assertEqual(wording_problems('Tablo', None, [item], skipped), [])
         warned = 'Özet\n\nAyrıntılar:\n⚠ Dikkat: Dönemlerin gün sayısı farklı (8 gün / 30 gün)'
         self.assertEqual(wording_problems(warned, None, [item]), [])
         skipped = wording_problems(warned, {'status': 'ok', 'text': 'Bütün ürünler düştü.'}, [item])
