@@ -20,6 +20,7 @@ S(...) alanları:
   only     : sıralamada yalnızca 'negative' (zararda / düşen) veya 'positive' (kârda / artan) gruplar.
              İkisi de doğruysa demet: (None, 'negative') — beklenen rakam modelin seçtiğine göre hesaplanır.
   sort_by  : gruplu karşılaştırmada 'value' (yeni dönemin değeri, varsayılan) veya 'change' (fark).
+             İkisi de doğruysa demet: ('value', 'change') — beklenen sıra modelin seçtiğine göre hesaplanır.
   unsupported : araç bu birleşimi henüz yapamıyor; dürüstçe 'yapamıyorum' demesi beklenir.
   state    : beklenen v2 sonuç durumu (ok, no_records, outside_file, unsupported, insufficient_data). None = bakılmaz.
              insufficient_data ise cevap metninde fark ('Fark:') geçmemeli.
@@ -41,7 +42,7 @@ class S:
     limit: int | None = 10
     filters: dict = field(default_factory=dict)
     only: str | None = None
-    sort_by: str = 'value'
+    sort_by: object = 'value'
     unsupported: bool = False
     state: str | None = None
 
@@ -176,8 +177,9 @@ CASES = [
       (S('margin', WHOLE, group_by='month', breakdown='category', limit=None),)),
     Q(68, 'Kırılım', 'Mutfak ürünlerinin aylık satışı, ürün ürün',
       (S('sales', WHOLE, group_by='month', breakdown='product', limit=None, filters={'category': ['Mutfak']}),)),
+    # "Nasıl değişti": yeni değere de farka göre sıralamak doğru; model ikisi arasında kararsız (eval 2026-12-11).
     Q(69, 'Kırılım', "Kasım'da ürünlerin satışı Ekim'e göre nasıl değişti?",
-      (S('sales', NOV, compare=OCT, group_by='product', limit=None),)),
+      (S('sales', NOV, compare=OCT, group_by='product', limit=None, sort_by=('value', 'change')),)),
     Q(70, 'Kırılım', 'Bölgelere göre bu ay geçen aya göre kaç sipariş aldım?',
       (S('orders', DEC, compare=NOV, group_by='region', limit=None),)),
     Q(71, 'Kırılım', 'Kategorilerin kâr marjı Kasım ile Ekim arasında nasıl değişti?',

@@ -34,6 +34,24 @@ UNJUDGED = ('needs_clarification', 'error')
 
 REPORTS = Path(__file__).resolve().parent / 'reports'
 TOLERANCE = 0.01
+# Geçici bağlantı hataları (zaman aşımı, ağ, 429): aynı istek bekleyip yeniden gönderilir. Uygulamanın kendisi
+# yeniden denemez; bu yalnızca ölçümü sağlayıcının anlık yavaşlığından korur (2026-12-11: 4 soru zaman aşımı).
+RETRY_WAITS = (5, 15)
+TRANSIENT = ('Cannot reach OpenRouter', 'HTTP 429')
+
+
+def with_retry(send, retries, waits=RETRY_WAITS, sleep=time.sleep):
+    """send'i geçici hatalarda len(waits) kez daha deneyen sarmalayıcı; her yeniden deneme retries'e yazılır."""
+    def retrying(payload):
+        for wait in (*waits, None):
+            try:
+                return send(payload)
+            except RuntimeError as exc:
+                if wait is None or not any(mark in str(exc) for mark in TRANSIENT):
+                    raise
+                retries.append(str(exc))
+                sleep(wait)
+    return retrying
 
 
 # --- Rakam okuma ------------------------------------------------------------------------------------------------
@@ -90,8 +108,8 @@ def _describe_spec(spec):
                 parts.append(f'limit={spec.limit}')
         if any(_onlys(spec)):
             parts.append(f"only={'/'.join(str(value) for value in _onlys(spec))}")
-        if spec.sort_by != 'value':
-            parts.append(f'sort_by={spec.sort_by}')
+        if _sort_bys(spec) != ('value',):
+            parts.append(f"sort_by={'/'.join(_sort_bys(spec))}")
     if spec.filters:
         parts.append('filtre: ' + ', '.join(f'{k}={"+".join(v)}' for k, v in spec.filters.items()))
     if spec.unsupported:
@@ -130,6 +148,10 @@ def _onlys(spec):
     return spec.only if isinstance(spec.only, tuple) else (spec.only,)
 
 
+def _sort_bys(spec):
+    return spec.sort_by if isinstance(spec.sort_by, tuple) else (spec.sort_by,)
+
+
 def _metrics(spec):
     return spec.metric if isinstance(spec.metric, tuple) else (spec.metric,)
 
@@ -158,11 +180,13 @@ def _check_spec(spec, item, call, frame, problems):
             problems.append(f"limit={call.get('limit')} (beklenen {spec.limit})")
     if call and call.get('only') not in _onlys(spec):
         problems.append(f"only={call.get('only')} (beklenen {'/'.join(str(value) for value in _onlys(spec))})")
-    if call and call.get('sort_by', 'value') != spec.sort_by:
-        problems.append(f"sort_by={call.get('sort_by', 'value')} (beklenen {spec.sort_by})")
+    if call and call.get('sort_by', 'value') not in _sort_bys(spec):
+        problems.append(f"sort_by={call.get('sort_by', 'value')} (beklenen {'/'.join(_sort_bys(spec))})")
     # İki yön de kabul ediliyorsa beklenen sıra modelin seçtiği yöne göre hesaplanır.
     order = call.get('order') if call and call.get('order') in _orders(spec) else _orders(spec)[0]
     only = call.get('only') if call and call.get('only') in _onlys(spec) else _onlys(spec)[0]
+    sort_by = (call.get('sort_by', 'value') if call and call.get('sort_by', 'value') in _sort_bys(spec)
+               else _sort_bys(spec)[0])
     applied = {}
     for entry in item.get('filters', []):
         applied.setdefault(entry['field'], set()).update(entry['labels'])
@@ -199,7 +223,7 @@ def _check_spec(spec, item, call, frame, problems):
     if spec.group_by and spec.compare:
         rows_before = data.select(frame, *spec.compare, spec.filters)
         expected = data.grouped_compare(rows_now, rows_before, metric, spec.group_by, order, limit,
-                                        spec.sort_by, only)
+                                        sort_by, only)
         comparisons = answer.get('comparisons') if answer.get('status') == 'ok' else None
         actual = [(row['label'], row['current'], row['previous']) for row in (comparisons or [{}])[0].get('rows', [])]
         if [row[0] for row in actual] != [row[0] for row in expected] or                 not all(_same(e[1], a[1]) and _same(e[2], a[2]) for e, a in zip(expected, actual)):
@@ -470,10 +494,11 @@ def rejudge(report, model=None):
         print(f'Rapor bulunamadı: {source}')
         return 2
     saved = json.loads(source.read_text(encoding='utf-8'))
-    summary, rows, costs = saved['summary'], saved['cases'], []
+    summary, rows, costs, retries = saved['summary'], saved['cases'], [], []
+    send = with_retry(tools.send, retries)
 
     def judge_send(payload):
-        reply = tools.send(payload)
+        reply = send(payload)
         costs.append((reply.get('usage') or {}).get('cost') or 0)
         return reply
 
@@ -483,7 +508,7 @@ def rejudge(report, model=None):
                           judge(question, row['text'], row.get('summary'), send=judge_send, model=model))
         print(f'\r{number}/{len(rows)} puanlandı', end='', flush=True)
     print('\r' + ' ' * 30 + '\r', end='')
-    summary['quality'] = {**quality_stats(rows), 'cost': sum(costs)}
+    summary['quality'] = {**quality_stats(rows), 'cost': sum(costs), 'retries': len(retries)}
     target = f'{name}_judged'
     (REPORTS / f'{target}.html').write_text(_html(summary, rows), encoding='utf-8')
     (REPORTS / f'{target}.json').write_text(json.dumps({'summary': summary, 'cases': rows}, ensure_ascii=False,
@@ -538,7 +563,8 @@ def main(argv=None):
     frame = data.load(path)
     config = ImportConfig(mapping=dict(data.COLUMNS), mapping_reviewed=True, currency='TRY', allow_returns=True)
 
-    log, original, original_build = [], tools.send, tools.build_payload
+    log, retries, plain_send, original_build = [], [], tools.send, tools.build_payload
+    original = with_retry(plain_send, retries)
     quant = [part.strip() for part in args.quant.split(',') if part.strip()] if args.quant else None
 
     def build(question, model=None, history=()):
@@ -586,7 +612,7 @@ def main(argv=None):
                                             send=judge_send, model=args.model)
             print(f"\r{number}/{len(cases)} soruldu", end='', flush=True)
     finally:
-        tools.send, tools.build_payload = original, original_build
+        tools.send, tools.build_payload = plain_send, original_build
     print('\r' + ' ' * 30 + '\r', end='')
 
     groups = {}
@@ -607,7 +633,7 @@ def main(argv=None):
     model_name = openrouter_model(args.model) + (f" ({'/'.join(quant)})" if quant else '')
     summary = {'started': started.strftime('%Y-%m-%d %H:%M'), 'model': model_name,
                'commit': commit, 'passed': sum(row['passed'] for row in rows), 'total': len(rows),
-               'groups': groups, 'requests': len(log), 'cost': sum(cost for _, cost in log),
+               'groups': groups, 'requests': len(log), 'retries': len(retries), 'cost': sum(cost for _, cost in log),
                'providers': sorted({str(p) for p, _ in log if p}), 'seconds': time.time() - clock,
                'changes': {'previous': previous_name, 'broken': ', '.join(f'#{i}' for i in broken),
                            'fixed': ', '.join(f'#{i}' for i in fixed)}}
@@ -638,6 +664,8 @@ def main(argv=None):
     print('─' * (width + 12))
     print(f"{'Toplam'.ljust(width)}  {summary['passed']}/{summary['total']} · ${summary['cost']:.5f} · "
           f"sağlayıcılar: {', '.join(summary['providers']) or '—'} · {summary['seconds']:.0f} sn")
+    if retries:
+        print(f'Geçici bağlantı hatası: {len(retries)} istek yeniden gönderildi')
     if previous_name:
         print(f"Önceki çalıştırmaya göre ({previous_name}): bozulan {summary['changes']['broken'] or '—'}, "
               f"düzelen {summary['changes']['fixed'] or '—'}")
