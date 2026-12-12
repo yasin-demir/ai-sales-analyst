@@ -10,6 +10,7 @@ import json
 
 from .importing import order_options, parse_source_date, read_input
 from .answer_package import build_package, package_text
+from .contracts_v2 import parse_query_call
 from .insights import build_insights, insight_lines
 from .llm_openrouter import build_payload as _openrouter_payload, send
 from .order_counts import order_count_answer
@@ -291,7 +292,8 @@ QUERY_FIELDS = {'metric', 'period', 'compare_to', 'group_by', 'breakdown', 'orde
 
 
 def _query_call(arguments):
-    """query argümanlarını doğrula ve sade bir çağrı sözlüğüne çevir. Boş isteğe bağlı alanlar atılır."""
+    """query argümanlarını toparla, QueryRequest ile doğrula ve sade bir çağrı sözlüğüne çevir. Boş isteğe bağlı
+    alanlar atılır. Girdi esnek (modeller sayıyı metin, nesneyi JSON metni yollayabiliyor), çıktı katı."""
     def invalid():
         return ValueError(f'Model sent invalid query arguments: {arguments!r}')
 
@@ -338,7 +340,10 @@ def _query_call(arguments):
     filters = _filters(_json_object(arguments.get('filters')), invalid)
     if filters:
         call['filters'] = filters
-    return call
+    try:  # toparlanmış çağrı v2 sözleşmesine (QueryRequest) uymalı; uymazsa hiçbir hesap çalışmaz
+        return parse_query_call(call)
+    except ValueError:
+        raise invalid() from None
 
 
 def _order_limit(arguments, invalid, *, default, maximum):
