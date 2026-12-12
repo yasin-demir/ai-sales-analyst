@@ -296,6 +296,9 @@ class AnswerWithToolsTests(unittest.TestCase):
         reply = model_reply(content='Ürün filtresi desteklenmiyor.')
         reply['choices'][0]['message']['tool_calls'] = None  # OpenAI araçsız cevapta null gönderir
         result = self.ask(reply)
+        v2 = result.pop('v2')  # v2 zarfı ek alan; eski alanlar birebir aynı kalmalı
+        self.assertEqual((v2['status'], v2['clarification']['missing'], v2['results']),
+                         ('needs_clarification', 'other', []))
         self.assertEqual(result, {'status': 'needs_clarification', 'tool_calls': [],
                                   'text': 'Ürün filtresi desteklenmiyor.',
                                   'conversation': [{'question': 'soru', 'calls': [],

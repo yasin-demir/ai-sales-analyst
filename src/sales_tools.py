@@ -10,6 +10,7 @@ import json
 
 from .importing import order_options, parse_source_date, read_input
 from .answer_package import build_package, package_text
+from .answer_v2 import build as build_v2
 from .contracts_v2 import parse_query_call
 from .insights import build_insights, insight_lines
 from .llm_openrouter import build_payload as _openrouter_payload, send
@@ -486,7 +487,12 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
         if key in seen:  # sırası düzeltilince aynı karşılaştırmaya dönüşen tekrar
             continue
         seen.add(key)
-        item = {'metric': call['metric'], 'period': period}
+        item = {'metric': call['metric'], 'period': period, 'request': call}
+        # v2 durumu için: filtre uygulanmış dönemde kaç kayıt var (0 ise "kayıt yok", dosya dışı değilse)
+        dates = file_dates if not applied else _file_dates(path, scoped)
+        if dates is not None:
+            start, end = date.fromisoformat(period['start']), date.fromisoformat(period['end'])
+            item['records_in_period'] = sum(start <= day <= end for day in dates)
         if _is_ranking(call):
             item['group_by'] = call['group_by']
         if call.get('breakdown'):
@@ -497,6 +503,7 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
         if limit_text:
             # Dosyanın sipariş biçimi bu hesabı desteklemiyor: yanlış rakam yerine nedenini ve sorulabileni söyle.
             item['answer'] = {'status': 'unavailable', 'text': limit_text}
+            item['unsupported'] = 'order_format'
             if previous is not None:
                 item['compare_to'] = previous
             results.append(item)
@@ -507,6 +514,7 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
                 'İki dönemin aylık trendini karşılaştırmayı henüz yapamıyorum. Dönemleri ayrı ayrı sorabilirsin; '
                 'örneğin "bu yıl aylık satış" ve "geçen yıl aylık satış". Ürün bazında iki ayı karşılaştırmak '
                 'için "Kasım\'da ürünlerin satışı Ekim\'e göre" diye sorabilirsin.')}
+            item.update(unsupported='not_implemented', compare_to=previous)
             results.append(item)
             continue
         if previous is not None and _is_ranking(call):
@@ -674,30 +682,43 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
         choice = choose_tools(question, model=model, transport=transport, history=history)
     except PeriodError as exc:
         text = str(exc)  # yalnızca tarih kuralı; dosyadan bilgi içermez
-        return {'status': 'needs_clarification', 'tool_calls': [], 'text': text,
-                'conversation': _turn(history, question, [], text)}
+        return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
+                         'conversation': _turn(history, question, [], text)}, question, config, path, 'period')
     if not choice['calls']:
         text = choice['text'] or 'Hangi dönemi ve hangi ölçüyü istediğini biraz daha açar mısın?'
-        return {'status': 'needs_clarification', 'tool_calls': [], 'text': text,
-                'conversation': _turn(history, question, [], text)}
+        return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
+                         'conversation': _turn(history, question, [], text)}, question, config, path, 'other')
     try:
         results = run_tool_calls(choice['calls'], path, config, reference_date, returns_rule=returns_rule)
     except (PeriodError, FilterError) as exc:
         # Dönem yok, geçersiz veya gelecekte: başka bir dönemin rakamını göstermek yerine kullanıcıya sor.
         # Filtre mesajı dosyadaki adları içerebilir; modele yalnızca 'açıklama istendi' gider.
-        return {'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc),
-                'conversation': _turn(history, question, choice['calls'], RESULT_ASKED)}
+        return _with_v2({'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc),
+                         'conversation': _turn(history, question, choice['calls'], RESULT_ASKED)}, question, config,
+                        path, 'filter' if isinstance(exc, FilterError) else 'period')
     statuses = {item['answer'].get('status') for item in results}
     status = 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable'
     text = '\n\n'.join(text for text in map(_result_text, results) if text)
-    result = {'status': status, 'tool_calls': choice['calls'], 'results': results, 'text': text,
-              'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN)}
+    result = _with_v2({'status': status, 'tool_calls': choice['calls'], 'results': results, 'text': text,
+                       'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN)}, question, config, path)
     # Yalnızca tamamen hesaplanmış cevap özetlenir: 'partial' bir cevabın özeti eksik kısmı gizleyebilir.
     if summarize and status == 'ok':
         # Araç seçimiyle aynı bağlantı: testte sahte transport (veya taklit edilen send) özete de geçer.
         summary = result['summary'] = summarize_answer(question, text, model=model, transport=transport or send)
         if summary['status'] == 'ok':
             result['text'] = with_summary(summary['text'], text)
+    return result
+
+
+def _with_v2(result, question, config, path, missing=None):
+    """v2 zarfını (AnswerResponse) ek alan olarak koy. Kullanıcıya giden metin ve eski alanlar değişmez.
+    Sözleşmeye uymayan bir zarf cevabı düşürmez: 'v2' None olur ve 'v2_error' nedeni taşır (eval sayar)."""
+    clarification = ({'missing': missing, 'message': result['text']} if result['status'] == 'needs_clarification'
+                     else None)
+    file_dates = _file_dates(path, config) if result.get('results') else None
+    result['v2'], error = build_v2(question, result, config, file_dates, clarification=clarification)
+    if error:
+        result['v2_error'] = error
     return result
 
 

@@ -435,6 +435,16 @@ def _quality_cell(quality, cell):
             f'<div class="draft">{cell(quality["note"])}</div>')
 
 
+def _v2_stats(rows):
+    """v2 zarfının dağılımı ve sözleşmeye uymayan cevaplar (hata sırasında soru sorulamadıysa sayılmaz)."""
+    statuses = {}
+    for row in rows:
+        if row.get('v2'):
+            statuses[row['v2']['status']] = statuses.get(row['v2']['status'], 0) + 1
+    error_ids = [row['id'] for row in rows if row.get('v2_error')]
+    return {'errors': len(error_ids), 'error_ids': error_ids, 'statuses': dict(sorted(statuses.items()))}
+
+
 def _print_quality(stats):
     print(f"Kalite: {stats['average']}/{MAX_SCORE} ortalama ({stats['judged']} cevap, yargıç ${stats['cost']:.5f})")
     for key, label in CRITERIA.items():
@@ -561,7 +571,8 @@ def main(argv=None):
                          'status': result.get('status'), 'text': result.get('text', ''),
                          'summary': result.get('summary'), **verdict,
                          'wording': wording_problems(result.get('text', ''), result.get('summary'),
-                                                     result.get('results') or [])})
+                                                     result.get('results') or []),
+                         'v2': result.get('v2'), 'v2_error': result.get('v2_error')})
             if args.judge and result.get('status') not in UNJUDGED:
                 rows[-1]['quality'] = judge(case.question, result.get('text', ''), result.get('summary'),
                                             send=judge_send, model=args.model)
@@ -592,6 +603,7 @@ def main(argv=None):
                'providers': sorted({str(p) for p, _ in log if p}), 'seconds': time.time() - clock,
                'changes': {'previous': previous_name, 'broken': ', '.join(f'#{i}' for i in broken),
                            'fixed': ', '.join(f'#{i}' for i in fixed)}}
+    summary['v2'] = _v2_stats(rows)
     if args.summary:
         summary['summaries'] = _summary_stats(rows)
     if args.judge:
@@ -625,6 +637,10 @@ def main(argv=None):
         _print_quality(summary['quality'])
     flagged = [row for row in rows if row['wording']]
     print(f'Metin kontrolü: {len(flagged)} cevapta uyarı')
+    v2 = summary['v2']
+    print(f"v2 sözleşmesi: {v2['errors']} cevapta uyumsuz zarf" + (f" (#{', #'.join(map(str, v2['error_ids']))})"
+                                                                     if v2['errors'] else '')
+          + ' · zarflar: ' + ', '.join(f'{k} {n}' for k, n in v2['statuses'].items()))
     for row in flagged:
         for problem in row['wording']:
             print(f"  ! #{row['id']}: {problem}")
