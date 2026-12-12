@@ -59,7 +59,7 @@ class DayPackageTests(_File):
             'Günün satışının %75 kadarı tek üründen geldi: Lamba (1.500 TL).',
             '⚠ Kalem o gün 60 TL zarar ettirdi (2 adet satıldı).',
             'O günden bu yana (2 Aralık – 3 Aralık) kayıtlı gün ortalaması 500 TL; önceki 4 haftanın '
-            'ortalamasından %50 düşük.',
+            'ortalamasından (1.000 TL) %50 düşük.',
             'Şunu da sorabilirsin: “Kalem ürününün aylık kârı nasıl gidiyor?”',
         ])
         self.assertTrue(package_text(lines).startswith('Analiz:\n• 1 Aralık 2026 Salı'))

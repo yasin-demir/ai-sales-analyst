@@ -43,6 +43,7 @@ OPPOSITE_SHARE = 20.0   # ters yönde giden grup, toplam değişimin en az bu b�
 NEAR = 10.0             # bundan küçük fark "yakın" sayılır
 SUGGEST_CHANGE = 15.0   # önceki döneme göre bu kadar değiştiyse öneri "ürün bazında karşılaştır" olur
 MIN_MONTHS = 4          # tam aylar içinde sıra için en az bu kadar tam ay
+SHOWN_LOSSES = 3        # zarar satırında adıyla sayılan en fazla ürün
 
 
 # --- Biçim -------------------------------------------------------------------------------------------------------
@@ -302,18 +303,23 @@ def driver_line(frame, metric, key, group_by, unit):
 
 
 def loss_line(frame, key, unit, *, only=None):
-    """Zarar eden ürünler. only: yalnızca bu adlara bak (sıralamada listedekiler)."""
+    """Zarar eden ürünler, her biri tutarıyla. only: yalnızca bu adlara bak (sıralamada listedekiler).
+
+    "2 ürün zararda" deyip yalnızca birini saymak okuyana "ikincisi hangisi?" sorusunu bırakır: en fazla
+    SHOWN_LOSSES ürün adıyla yazılır, kalanı sayıyla."""
     if 'profit' not in frame or key is None:
         return None, None
     profits = by_group(frame, 'profit', key)
     losses = {name: value for name, value in profits.items() if value < 0 and (only is None or name in only)}
     if not losses:
         return None, None
-    worst = min(losses, key=losses.get)
-    amount = _amount(round(-losses[worst]), unit)
+    ordered = sorted(losses, key=losses.get)
+    worst = ordered[0]
     if len(losses) == 1:
-        return f'⚠ {worst} bu dönemde {amount} zarar ettirdi.', worst
-    return f'⚠ {len(losses)} ürün zararda; en büyük zarar {worst} ({amount}).', worst
+        return f'⚠ {worst} bu dönemde {_amount(round(-losses[worst]), unit)} zarar ettirdi.', worst
+    listed = ', '.join(f'{name} ({_amount(round(-losses[name]), unit)})' for name in ordered[:SHOWN_LOSSES])
+    rest = len(ordered) - SHOWN_LOSSES
+    return f'⚠ {len(losses)} ürün zararda: {listed}' + (f' ve {rest} ürün daha.' if rest > 0 else '.'), worst
 
 
 def change_driver_line(data, metric, now_span, before_span, key, group_by):
@@ -337,7 +343,10 @@ def change_driver_line(data, metric, now_span, before_span, key, group_by):
 
 
 def since_line(data, metric, start, end, word='dönemden'):
-    """O dönemden bugüne: kayıtlı gün ortalaması (oranlarda oranın kendisi) dönemle kıyaslanır."""
+    """O dönemden bugüne: kayıtlı gün ortalaması (oranlarda oranın kendisi) dönemle kıyaslanır.
+
+    Dönemin değeri de yazılır: "dönem ortalamasına yakın" tek başına okuyana "yakın, ama kaç?" sorusunu bırakır;
+    özet modeli rakamı hesaplayamaz (sayı bekçisi), o yüzden pakette olmalı."""
     if end >= data.last:
         return None, None
     after = data.between(end + timedelta(days=1), data.last)
@@ -350,15 +359,15 @@ def since_line(data, metric, start, end, word='dönemden'):
     head = f'O {word} bu yana ({span(end + timedelta(days=1), data.last)}) {what} {fmt(metric, now, data.unit, average=True)}'
     if metric in PERCENT:
         diff = now - then
-        tail = 'dönemdekine yakın' if abs(diff) < 1 else f'dönemdekinden {_one_decimal(abs(diff))} puan ' \
-                                                           f'{"yüksek" if diff > 0 else "düşük"}'
-        return f'{head}; {tail}.', diff
+        tail = 'buna yakın' if abs(diff) < 1 else f'bundan {_one_decimal(abs(diff))} puan ' \
+                                                   f'{"yüksek" if diff > 0 else "düşük"}'
+        return f'{head}; dönemde {fmt(metric, then, data.unit)}, {tail}.', diff
     percent = percent_change(now, then)
     if percent is None:
         return None, None
-    tail = ('dönem ortalamasına yakın' if abs(percent) < NEAR else
-            f'dönem ortalamasından %{abs(round(percent))} {"yüksek" if percent > 0 else "düşük"}')
-    return f'{head}; {tail}.', percent
+    tail = ('buna yakın' if abs(percent) < NEAR else
+            f'bundan %{abs(round(percent))} {"yüksek" if percent > 0 else "düşük"}')
+    return f'{head}; dönem ortalaması {fmt(metric, then, data.unit, average=True)}, {tail}.', percent
 
 
 def leaders_line(frame, metric, key, unit, count=3):

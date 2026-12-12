@@ -21,7 +21,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from src.answer_package import build_package, change, fmt, previous_span, signed
+import pandas as pd
+
+from src.answer_package import build_package, change, fmt, loss_line, previous_span, signed
 from src.importing import ImportConfig
 from src.sales_tools import answer_with_tools
 
@@ -79,9 +81,19 @@ class TotalTests(_File):
             'Ekim 2026 ile kıyasla %60 artış (o dönem 1.500 TL).',
             'Dosyadaki 4 tam ay içinde en yüksek ay.',
             '⚠ Kalem bu dönemde 40 TL zarar ettirdi.',
-            'O dönemden bu yana (1–5 Aralık) kayıtlı gün ortalaması 400 TL; dönem ortalamasından %67 düşük.',
+            'O dönemden bu yana (1–5 Aralık) kayıtlı gün ortalaması 400 TL; dönem ortalaması 1.200 TL, '
+            'bundan %67 düşük.',
             'Şunu da sorabilirsin: “Kalem ürününün aylık kârı nasıl gidiyor?”',
         ])
+
+    def test_loss_line_names_every_losing_product(self):
+        frame = pd.DataFrame({'product': ['Kalem', 'Defter', 'Silgi', 'Cetvel', 'Lamba'],
+                              'profit': [-40.0, -90.0, -10.0, -5.0, 300.0]})
+        line, worst = loss_line(frame, 'product', 'TL')
+        self.assertEqual(line, '⚠ 4 ürün zararda: Defter (90 TL), Kalem (40 TL), Silgi (10 TL) ve 1 ürün daha.')
+        self.assertEqual(worst, 'Defter')
+        line, _ = loss_line(frame.iloc[:2], 'product', 'TL')
+        self.assertEqual(line, '⚠ 2 ürün zararda: Defter (90 TL), Kalem (40 TL).')
 
     def test_no_comparison_when_previous_period_is_not_in_the_file(self):
         august = {'start': '2026-08-01', 'end': '2026-08-31', 'rule': 'complete_month'}

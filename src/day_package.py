@@ -157,8 +157,10 @@ def day_package(item, path, config, reference_date, *, returns_rule=None):
         average = float(since.mean())
         change = round(100 * (average - baseline) / baseline)
         span = f'{_short(day + timedelta(days=1))} – {_short(last)}'
-        trend = ('önceki 4 haftanın ortalamasına yakın' if abs(change) < SINCE_CHANGE else
-                 f'önceki 4 haftanın ortalamasından %{abs(change)} {"yüksek" if change > 0 else "düşük"}')
+        # Kıyas tabanı rakamıyla yazılır: "%37 düşük" tek başına "neye göre?" sorusunu bırakır.
+        base = _value_text(metric, baseline, unit, average=True)
+        trend = (f'önceki 4 haftanın ortalamasına ({base}) yakın' if abs(change) < SINCE_CHANGE else
+                 f'önceki 4 haftanın ortalamasından ({base}) %{abs(change)} {"yüksek" if change > 0 else "düşük"}')
         lines.append(f'O günden bu yana ({span}) kayıtlı gün ortalaması '
                      f'{_value_text(metric, average, unit, average=True)}; {trend}.')
         since_lower = change <= -SINCE_CHANGE
