@@ -9,6 +9,7 @@ from datetime import date
 import json
 
 from .importing import order_options, parse_source_date, read_input
+from .answer_details import accepts_details, show_details
 from .answer_package import build_package, package_text
 from .answer_v2 import build as build_v2
 from .answer_v2_text import coverage_notes, insufficient_text, no_records_text, outside_text
@@ -22,6 +23,7 @@ from .period_quantity import period_quantity_answer
 from .period_resolver import (PERIOD_TYPES, UNITS, PeriodError, align_period_years, ensure_question_months_used,
                               ensure_question_years_used, is_complete_month, resolve_period_spec)
 from .period_sales import period_sales_answer
+from .presentation import DETAIL_PHRASES, present as present_answer, presentable
 from .query_breakdown import BREAKDOWN_LIMIT, MAX_BREAKDOWN, breakdown_trend_answer, grouped_compare_answer
 from .query_filters import FILTER_FIELDS, FilterError, filter_note, resolve_filters
 from .query_rank import SIGNS, ranked_answer
@@ -694,12 +696,15 @@ def _result_text(item, v2=None):
 
 
 def answer_with_tools(question, path, config, reference_date, *, model=None, transport=None, returns_rule=None,
-                      history=(), summarize=False):
+                      history=(), summarize=False, present=False):
     """Seç → çalıştır → Python metinlerini birleştir. Araç yoksa modelin sorusunu/açıklamasını döndür.
 
     history: önceki cevabın 'conversation' alanı. Dönen sözlüğün 'conversation' alanı bir sonraki soruya verilir.
     summarize: True ise başarılı cevaba modelden kısa bir özet istenir (summary.py). Varsayılan kapalı; açıp açmamaya
     kullanıcının ayarına bakan kapı (cli) karar verir. Özet sohbet geçmişine girmez.
+    present: True ise uygun cevaplar (tek dönem toplamı, tek gün) kısa sunumla gösterilir (presentation.py); şablonun
+    tamamı 'details' alanına geçer ve sohbette "göster" ile açılır. summarize de açıksa ana cümleyi ve madde seçimini
+    model yapar (B), değilse Python (A).
     """
     try:
         choice = choose_tools(question, model=model, transport=transport, history=history)
@@ -729,6 +734,14 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
               'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN), 'v2': v2}
     if v2_error:
         result['v2_error'] = v2_error
+    if present and presentable(results, v2):
+        result['text'], outcome = present_answer(question, results, v2, use_model=summarize,
+                                                 send=transport or send, model=model)
+        if outcome is not None:
+            result['summary'] = outcome
+        result.update(details=text, next_analysis='answer_details',
+                      followup_details={'text': text, 'phrases': list(DETAIL_PHRASES), 'kind': None})
+        return result
     # Yalnızca tamamen hesaplanmış cevap özetlenir: 'partial' bir cevabın özeti eksik kısmı gizleyebilir.
     # v2'de 'answered' olmayan (ör. fark verilemeyen kıyas) cevap da özetlenmez.
     if summarize and status == 'ok' and (v2 is None or v2['status'] == 'answered'):
@@ -757,7 +770,7 @@ TOOL_EXAMPLES = ('Geçen ay ne kadar sattım?', "Kasım'da en çok satan 3 ürü
 
 
 def tool_conversation(path, config, reference_date, *, model=None, transport=None, returns_rule=None,
-                      summarize=False):
+                      summarize=False, present=False):
     """conversation.run_conversation için answer(question, previous) fonksiyonu.
 
     Sohbet geçmişi burada tutulur ve her soruda güncellenir; 'hangi dönem?' gibi açıklama turları da geçmişe girer
@@ -766,9 +779,12 @@ def tool_conversation(path, config, reference_date, *, model=None, transport=Non
     state = {'turns': []}
 
     def answer(question, previous):
+        if accepts_details(question, previous):  # kısa sunumdan sonra "göster": şablonun tamamı, modele gitmeden
+            return show_details(previous)
         try:
             result = answer_with_tools(question, path, config, reference_date, model=model, transport=transport,
-                                       returns_rule=returns_rule, history=state['turns'], summarize=summarize)
+                                       returns_rule=returns_rule, history=state['turns'], summarize=summarize,
+                                       present=present)
         except ValueError as exc:
             return {'status': 'error', 'tool_calls': [], 'text': f'Bu soruyu işleyemedim: {exc}'}
         state['turns'] = result['conversation']

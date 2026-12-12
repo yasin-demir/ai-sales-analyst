@@ -22,6 +22,7 @@ import pandas as pd
 
 from .day_package import day_package
 from .importing import order_options, prepare, read_input
+from .package_line import line
 from .query_trend import MONTH_NAMES
 from .returns import _validate_rule
 from .sales_assistant import _amount
@@ -410,29 +411,32 @@ def total_package(data, item):
     lines = []
     leaders, top = leaders_line(frame, metric, key, data.unit) if metric != 'avg_order_value' else (None, None)
     if leaders:
-        lines.append(leaders)
+        lines.append(line(leaders, 'list'))
     compared, moved = compare_line(data, metric, start, end)
     if compared:
-        lines.append(compared)
+        lines.append(line(compared, 'context'))
     rank = month_rank_line(data, metric, start, end)
     if rank:
-        lines.append(rank)
+        lines.append(line(rank, 'context'))
     driver = driver_line(frame, metric, key, 'product', data.unit)
     if driver and not (leaders and metric in ADDITIVE):  # lider listesi payı zaten gösteriyor
-        lines.append(driver)
+        lines.append(line(driver, 'highlight'))
     loss, loser = loss_line(frame, key, data.unit) if metric in LOSS_METRICS else (None, None)
     if loss:
-        lines.append(loss)
-    since, _ = since_line(data, metric, start, end)
+        lines.append(line(loss, 'warning'))
+    since, moved_since = since_line(data, metric, start, end)
     if since:
-        lines.append(since)
+        flat = abs(moved_since) < (1 if metric in PERCENT else NEAR)
+        lines.append(line(since, 'since_flat' if flat else 'since'))
     previous = previous_span(start, end)
     if loser:
-        lines.append(suggest(f'{loser} ürününün aylık kârı nasıl gidiyor?'))
+        lines.append(line(suggest(f'{loser} ürününün aylık kârı nasıl gidiyor?'), 'suggest'))
     elif moved is not None and metric in ADDITIVE and abs(moved) >= SUGGEST_CHANGE:
-        lines.append(suggest(f'{span(start, end)} ve {span(*previous)} {ACCUSATIVE[metric]} ürün bazında karşılaştır'))
+        lines.append(line(suggest(f'{span(start, end)} ve {span(*previous)} {ACCUSATIVE[metric]} ürün bazında '
+                                  f'karşılaştır'), 'suggest'))
     elif top:
-        lines.append(suggest(f'{top} için aylık {LABEL[metric if metric in ADDITIVE else "sales"]} trendi'))
+        lines.append(line(suggest(f'{top} için aylık {LABEL[metric if metric in ADDITIVE else "sales"]} trendi'),
+                          'suggest'))
     return lines
 
 

@@ -539,6 +539,9 @@ def main(argv=None):
     parser.add_argument('--summary', action='store_true',
                         help='Her başarılı cevaba kısa model özeti de iste; sayı bekçisini geçme oranını raporla '
                              '(soru başına bir istek daha)')
+    parser.add_argument('--present', action='store_true',
+                        help='Kısa sunum (presentation.py): tek toplam ve tek gün sorularında kısa cevap. --summary ile '
+                             'ana cümleyi ve madde seçimini model yapar (B), yoksa Python (A)')
     parser.add_argument('--judge', action='store_true',
                         help='Her cevabı kalite yargıcına da puanlat (6 ölçüt, 0-6; soru başına bir istek daha)')
     parser.add_argument('--rejudge', metavar='RAPOR',
@@ -596,7 +599,7 @@ def main(argv=None):
                                                       returns_rule=data.RETURN_RULE, history=history)['conversation']
                 result = tools.answer_with_tools(case.question, path, config, data.TODAY, model=args.model,
                                                  returns_rule=data.RETURN_RULE, history=history,
-                                                 summarize=args.summary)
+                                                 summarize=args.summary, present=args.present)
             except Exception as exc:  # bağlantı veya beklenmeyen hata: soruyu yanlış say, devam et
                 result = {'status': 'error', 'tool_calls': [], 'text': f'{type(exc).__name__}: {exc}'}
             verdict = check(case, result, frame)

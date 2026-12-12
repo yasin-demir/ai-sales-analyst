@@ -147,13 +147,15 @@ def main(argv=None):
                     from .conversation import run_conversation
                     from .sales_tools import TOOL_EXAMPLES, tool_conversation
                     answer_turn = tool_conversation(args.file, config, reference_date, model=args.model,
-                                                    returns_rule=options.get('returns_rule'), summarize=summarize)
+                                                    returns_rule=options.get('returns_rule'), summarize=summarize,
+                                                    present=True)
                     result = run_conversation(args.question or 'yardım', answer_turn, examples=TOOL_EXAMPLES)
                 elif args.tools:
                     # Yeni beyin: native tool calling. Model araç + dönem formu seçer, Python hesaplar.
                     from .sales_tools import answer_with_tools
                     result = answer_with_tools(args.question, args.file, config, reference_date, model=args.model,
-                                               returns_rule=options.get('returns_rule'), summarize=summarize)
+                                               returns_rule=options.get('returns_rule'), summarize=summarize,
+                                               present=True)
                 else:
                     if args.provider=='ollama':
                         from .intent_ollama import answer_natural_language

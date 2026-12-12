@@ -18,6 +18,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 from .importing import order_options, prepare, read_input
+from .package_line import line
 from .query_trend import MONTH_NAMES
 from .returns import _validate_rule
 from .sales_assistant import _amount
@@ -101,7 +102,7 @@ def day_package(item, path, config, reference_date, *, returns_rule=None):
         parts.append(f'{_count(today_rows.order_id.nunique())} sipariş')
     if 'sales' in frame:
         parts.append(f'toplam {_amount(today_rows.sales.sum(), unit)} satış')
-    lines.append(' '.join(parts[:1]) + ' ' + ', '.join(parts[1:]) + '.')
+    lines.append(line(' '.join(parts[:1]) + ' ' + ', '.join(parts[1:]) + '.', 'day'))
     by_product = None
     if product_key and 'sales' in frame:
         by_product = today_rows.groupby(product_key).agg(
@@ -112,7 +113,8 @@ def day_package(item, path, config, reference_date, *, returns_rule=None):
             amount = _amount(row.sales, unit)
             listed.append(f'{name} ({_count(row.units)} adet, {amount})' if 'units' in row else f'{name} ({amount})')
         rest = len(by_product) - len(listed)
-        lines.append('Satılan ürünler: ' + ', '.join(listed) + (f' ve {rest} ürün daha.' if rest > 0 else '.'))
+        lines.append(line('Satılan ürünler: ' + ', '.join(listed) + (f' ve {rest} ürün daha.' if rest > 0 else '.'),
+                          'list'))
 
     # anlam: önceki 4 haftanın kayıtlı gün ortalaması ve dosyadaki sırası
     daily = _daily(frame, metric)
@@ -125,14 +127,15 @@ def day_package(item, path, config, reference_date, *, returns_rule=None):
         verdict = ('bu gün ortalamayla aynı' if change == 0 else
                    f'bu gün ({_value_text(metric, value, unit)}) ortalamadan %{abs(change)} '
                    f'{"fazla" if change > 0 else "az"}')
-        lines.append(f'Önceki 4 haftanın kayıtlı gün ortalaması '
-                     f'{_value_text(metric, baseline, unit, average=True)}; {verdict}.')
+        lines.append(line(f'Önceki 4 haftanın kayıtlı gün ortalaması '
+                          f'{_value_text(metric, baseline, unit, average=True)}; {verdict}.', 'context'))
         rank = int((daily > value).sum()) + 1
         place = lambda n: 'günü' if n == 1 else f'{n}. günü'  # noqa: E731 — "en yüksek 1. günü" denmez
         if rank <= max(3, len(daily) // 10):
-            lines.append(f'Dosyadaki {len(daily)} kayıtlı günün en yüksek {place(rank)}.')
+            lines.append(line(f'Dosyadaki {len(daily)} kayıtlı günün en yüksek {place(rank)}.', 'context'))
         elif rank > len(daily) - max(3, len(daily) // 10):
-            lines.append(f'Dosyadaki {len(daily)} kayıtlı günün en düşük {place(len(daily) - rank + 1)}.')
+            lines.append(line(f'Dosyadaki {len(daily)} kayıtlı günün en düşük {place(len(daily) - rank + 1)}.',
+                              'context'))
 
     # one_cikan: günü taşıyan ürün ve zarar
     top_name = None
@@ -140,14 +143,15 @@ def day_package(item, path, config, reference_date, *, returns_rule=None):
         top_name, top = by_product.index[0], by_product.iloc[0]
         share = round(100 * top.sales / today_rows.sales.sum())
         if share >= DRIVER_SHARE and len(by_product) > 1:
-            lines.append(f'Günün satışının %{share} kadarı tek üründen geldi: {top_name} ({_amount(top.sales, unit)}).')
+            lines.append(line(f'Günün satışının %{share} kadarı tek üründen geldi: {top_name} '
+                              f'({_amount(top.sales, unit)}).', 'highlight'))
     loss_name = None
     if by_product is not None and 'profit' in by_product:
         losses = by_product.loc[by_product.profit < 0].sort_values('profit')
         for name, row in losses.head(2).iterrows():
             loss_name = loss_name or name
             sold = f' ({_count(row.units)} adet satıldı)' if 'units' in row else ''
-            lines.append(f'⚠ {name} o gün {_amount(-row.profit, unit)} zarar ettirdi{sold}.')
+            lines.append(line(f'⚠ {name} o gün {_amount(-row.profit, unit)} zarar ettirdi{sold}.', 'warning'))
 
     # guncel: o günden bugüne
     last = min(reference_date, frame.date.max().date())
@@ -161,8 +165,9 @@ def day_package(item, path, config, reference_date, *, returns_rule=None):
         base = _value_text(metric, baseline, unit, average=True)
         trend = (f'önceki 4 haftanın ortalamasına ({base}) yakın' if abs(change) < SINCE_CHANGE else
                  f'önceki 4 haftanın ortalamasından ({base}) %{abs(change)} {"yüksek" if change > 0 else "düşük"}')
-        lines.append(f'O günden bu yana ({span}) kayıtlı gün ortalaması '
-                     f'{_value_text(metric, average, unit, average=True)}; {trend}.')
+        lines.append(line(f'O günden bu yana ({span}) kayıtlı gün ortalaması '
+                          f'{_value_text(metric, average, unit, average=True)}; {trend}.',
+                          'since_flat' if abs(change) < SINCE_CHANGE else 'since'))
         since_lower = change <= -SINCE_CHANGE
 
     # sonraki: bu araçla cevaplanabilen bir soru
@@ -175,7 +180,7 @@ def day_package(item, path, config, reference_date, *, returns_rule=None):
     else:
         suggestion = None
     if suggestion:
-        lines.append(f'Şunu da sorabilirsin: “{suggestion}”')
+        lines.append(line(f'Şunu da sorabilirsin: “{suggestion}”', 'suggest'))
     return lines if len(lines) > 1 else []
 
 
