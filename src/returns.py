@@ -82,7 +82,10 @@ def returns_note(path, config, period, rule, fields):
     values = [name for name in fields if name in returned and name != 'order_id']
     if not values:
         return f'Bu dönemde {count} {label} kaydı var; sipariş sayısından ayrıca düşülmedi.'
-    if all(returned[name].dropna().le(0).all() for name in values):
+    # Satırın yönünü adet ve satış söyler. Kâr yön göstermez: zararla satılmış ürünün iadesinde kâr artıdır
+    # (satış -600, kâr +40) ama satır yine toplamdan düşülür (eval #21, #72).
+    direction = [name for name in ('quantity', 'sales') if name in returned] or values
+    if all(returned[name].dropna().le(0).all() for name in direction):
         return f'Bu dönemdeki {count} {label} kaydı dosyada eksi değerli; toplamdan düşüldü, rakamlar net.'
     return (f'Bu dönemdeki {count} {label} kaydı dosyada artı değerli olduğu için satış gibi toplandı; '
             f'rakamlar {label}ler düşülmeden hesaplandı.')

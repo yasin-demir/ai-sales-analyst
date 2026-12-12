@@ -101,6 +101,22 @@ class ReturnsNoteTests(_File):
         self.assertNotIn(OLD_NOTE, trend['text'] + margin['text'])
 
 
+class LossMakingReturnTests(_File):
+    # Zararla satılan ürünün iadesi: adet ve satış eksi, kâr artı (zarar geri alınır). Satır yine de eksi
+    # yönlü; toplamdan düşülmüştür. Eskiden kârın işaretine bakıp "artı değerli" diyordu (eval #21, #72).
+    rows = [row if row[8] != 'İade' else (*row[:5], -1, -600, 40, 'İade') for row in ROWS]
+
+    def test_profit_ranking_calls_the_return_netted(self):
+        answer = ranked_answer(self.path, self.config, NOVEMBER, 'profit', 'product', returns_rule=NEGATIVE_RULE)
+        self.assertIn('1 iade kaydı dosyada eksi değerli; toplamdan düşüldü, rakamlar net.', answer['text'])
+        self.assertNotIn('artı değerli', answer['text'])
+
+    def test_margin_calls_the_return_netted(self):
+        margin = ratio_answer(self.path, self.config, NOVEMBER, 'margin', returns_rule=NEGATIVE_RULE)
+        self.assertIn('rakamlar net', margin['text'])
+        self.assertNotIn('artı değerli', margin['text'])
+
+
 class PositiveReturnRowsTests(_File):
     # Durum sütunuyla işaretli iade satırı artı değerli: toplam iadeyi satış gibi sayar.
     rows = [row if row[8] != 'İade' else (*row[:5], 1, 500, 100, 'İade') for row in ROWS]
