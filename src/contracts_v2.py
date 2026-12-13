@@ -246,13 +246,25 @@ class Figure(ContractModel):
 
 
 class Change(ContractModel):
-    """Eski → yeni. Fark ve yüzde buradan hesaplanır, ayrıca saklanmaz."""
+    """Eski → yeni. Fark ve yüzde buradan hesaplanır, ayrıca saklanmaz.
+
+    asked_period: sorulan kıyas dönemi, gün sayısı farklı olduğu için yalnızca aynı uzunluktaki başı alındıysa
+    ("bu ay geçen aya göre": 8 günlük Aralık, Kasım'ın 1–8 günleriyle). before_period o zaman bu baştır."""
     type: Literal['change']
     metric: QueryMetric
     before: Number
     after: Number
     before_period: Span
     after_period: Span
+    asked_period: Span | None = None
+
+    @model_validator(mode='after')
+    def aligned(self):
+        if self.asked_period is not None and not (
+                self.asked_period.start == self.before_period.start <= self.before_period.end
+                < self.asked_period.end):
+            raise ValueError('An aligned comparison uses the start of the asked period.')
+        return self
 
 
 class TypicalRange(ContractModel):

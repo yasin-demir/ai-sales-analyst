@@ -157,14 +157,36 @@ def _comparison(kind, item, frame, period, figures):
     if kind == 'trend':
         return _extremes(figures)
     if kind == 'comparison':
-        row = item['comparison']['rows'][0]
-        return {'type': 'change', 'metric': item['metric'], 'before': _number(row['previous']),
-                'after': _number(row['current']), 'before_period': _span(item['compare_to']['start'],
-                                                                         item['compare_to']['end']),
-                'after_period': period}
+        return _change(item, frame, period)
     if period['start'] == period['end']:
         return _typical_range(item['metric'], frame, period['start'])
     return None
+
+
+def _days(span):
+    return (date.fromisoformat(span['end']) - date.fromisoformat(span['start'])).days + 1
+
+
+def _complete_month(span):
+    return span['start'][8:] == '01' and _month_end(span['end'][:7]).isoformat() == span['end'] \
+        and span['start'][:7] == span['end'][:7]
+
+
+def _change(item, frame, period):
+    """Eski → yeni. Gün sayısı farklıysa (iki tam ay hariç) kıyas, sorulan dönemin aynı uzunluktaki başıyla yapılır:
+    8 günlük Aralık 30 günlük Kasım'la değil, 1–8 Kasım'la. Şimdiki dönem daha uzunsa None (seçim yok)."""
+    row = item['comparison']['rows'][0]
+    before = _span(item['compare_to']['start'], item['compare_to']['end'])
+    change = {'type': 'change', 'metric': item['metric'], 'before': _number(row['previous']),
+              'after': _number(row['current']), 'before_period': before, 'after_period': period}
+    if _days(period) == _days(before) or (_complete_month(period) and _complete_month(before)):
+        return change
+    if _days(period) > _days(before):
+        return None
+    end = date.fromisoformat(before['start']).toordinal() + _days(period) - 1
+    aligned = _span(before['start'], date.fromordinal(end).isoformat())
+    value = _value(_in(frame, aligned['start'], aligned['end']), item['metric'])
+    return {**change, 'before': _number(value), 'before_period': aligned, 'asked_period': before}
 
 
 def _loss_notes(frame, period):
@@ -217,7 +239,7 @@ def _monthly_bars(item, frame):
             for m in _months(start, end)]
 
 
-def _chart(kind, state, item, frame, figures):
+def _chart(kind, state, item, frame, figures, comparison=None):
     if state == 'insufficient_data':
         return {'type': 'bars', 'figures': _monthly_bars(item, frame)}
     if state != 'ok':
@@ -227,11 +249,10 @@ def _chart(kind, state, item, frame, figures):
     if kind == 'trend':
         return {'type': 'line', 'figures': figures}
     if kind == 'comparison':
-        before, after = item['compare_to'], item['period']
-        row = item['comparison']['rows'][0]
+        before, after = comparison['before_period'], comparison['after_period']
         return {'type': 'pair', 'figures': [
-            {'metric': item['metric'], 'value': _number(row['previous']), 'label': f"{before['start']}/{before['end']}"},
-            {'metric': item['metric'], 'value': _number(row['current']), 'label': f"{after['start']}/{after['end']}"}]}
+            {'metric': item['metric'], 'value': comparison['before'], 'label': f"{before['start']}/{before['end']}"},
+            {'metric': item['metric'], 'value': comparison['after'], 'label': f"{after['start']}/{after['end']}"}]}
     return None
 
 
@@ -304,10 +325,13 @@ def select(item, v2_result, frame):
             period = _span(f'{full[0]}-01', _month_end(full[-1]).isoformat())
         figures = _answer(kind, item, frame, period)
         comparison = None if state == 'insufficient_data' else _comparison(kind, item, frame, period, figures)
+        if kind == 'comparison' and state == 'ok' and comparison is None:
+            return None  # şimdiki dönem kıyas döneminden uzun: adil bir kıyas kurulamıyor, eski yol uyarır
         note, hidden = _notes(kind, state, item, v2_result, frame, period, figures)
     return Selection.model_validate({
         'kind': kind, 'state': state, 'period': period, 'file': _span(file['start'], file['end']),
         'answer': figures, 'comparison': comparison, 'note': note, 'hidden_notes': hidden,
-        'chart': None if state in ('outside_file', 'no_records') else _chart(kind, state, item, frame, figures),
+        'chart': None if state in ('outside_file', 'no_records') else _chart(kind, state, item, frame, figures,
+                                                                            comparison),
         'buttons': _buttons(kind, state, item, v2_result, note, hidden, figures),
     })

@@ -37,7 +37,8 @@ class SuffixTests(unittest.TestCase):
                  ("Kasım", 'acc', "Kasım'ı"), ("Eylül–Ekim", 'acc', "Eylül–Ekim'i"), ("Temmuz", 'acc', "Temmuz'u"),
                  ("1 Haziran 2026", 'loc', "1 Haziran 2026'da"), ("8 Aralık 2025", 'loc', "8 Aralık 2025'te"),
                  ("2020", 'loc', "2020'de"), ("2030", 'dat', "2030'a"), ("Vazo", 'dat', "Vazo'ya"),
-                 ("Kırlent", 'acc', "Kırlent'i")]
+                 ("Kırlent", 'acc', "Kırlent'i"), ("Kasım", 'gen', "Kasım'ın"), ("Ekim", 'gen', "Ekim'in"),
+                 ("Eylül", 'gen', "Eylül'ün"), ("Ağustos", 'gen', "Ağustos'un"), ("Vazo", 'gen', "Vazo'nun")]
         for word, case, expected in cases:
             with self.subTest(word=word, case=case):
                 self.assertEqual(suffix(word, case), expected)
@@ -48,7 +49,9 @@ class SuffixTests(unittest.TestCase):
                  ({'start': '2026-09-01', 'end': '2026-11-30'}, 'Eylül–Kasım'),
                  ({'start': '2025-11-01', 'end': '2026-01-31'}, 'Kasım 2025–Ocak'),
                  ({'start': '2026-12-07', 'end': '2026-12-07'}, '7 Aralık'),
-                 ({'start': '2026-11-03', 'end': '2026-11-20'}, '3 Kasım 2026 – 20 Kasım 2026')]
+                 ({'start': '2026-11-03', 'end': '2026-11-20'}, '3–20 Kasım'),
+                 ({'start': '2025-11-03', 'end': '2025-11-20'}, '3–20 Kasım 2025'),
+                 ({'start': '2026-10-20', 'end': '2026-11-05'}, '20 Ekim 2026 – 5 Kasım 2026')]
         for span, expected in cases:
             with self.subTest(span=span):
                 self.assertEqual(period_name(span, TODAY), expected)
@@ -88,6 +91,21 @@ class OtherShapeTests(unittest.TestCase):
                                           "Ekim'e göre satışınız 19.040 TL (%31) arttı (61.030 TL → 80.070 TL).\n"
                                           "Artışın en büyük kaynağı Nevresim Takımı (+15.600 TL).")
         self.assertEqual(written['buttons'], ['Hangi ürünler değişti'])
+
+    def test_aligned_order_comparison_names_the_asked_period_and_counts_plainly(self):
+        sel = self.selection(
+            kind='comparison', state='ok', period={'start': '2026-12-01', 'end': '2026-12-08'},
+            answer=[{'metric': 'orders', 'value': 24}],
+            comparison={'type': 'change', 'metric': 'orders', 'before': 31, 'after': 24,
+                        'before_period': {'start': '2026-11-01', 'end': '2026-11-08'},
+                        'after_period': {'start': '2026-12-01', 'end': '2026-12-08'},
+                        'asked_period': {'start': '2026-11-01', 'end': '2026-11-30'}},
+            chart={'type': 'pair', 'figures': [{'metric': 'orders', 'value': 31, 'label': 'a'},
+                                               {'metric': 'orders', 'value': 24, 'label': 'b'}]},
+            buttons=[{'action': 'show_changed_products'}])
+        self.assertEqual(write(sel, {'request': {}}, TODAY)['text'],
+                         "1–8 Aralık'ta 24 sipariş aldınız.\n"
+                         "Kasım'ın aynı günlerine (1–8 Kasım) göre sipariş sayınız 7 (%23) düştü (31 → 24).")
 
     def test_period_after_the_file_and_month_without_records(self):
         after = self.selection(kind='total', state='outside_file', period={'start': '2027-01-01', 'end': '2027-01-31'},

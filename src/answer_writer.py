@@ -19,7 +19,7 @@ BACK = 'aıou'
 HARD = 'fstkçşhp'
 DIGIT_WORDS = ('sıfır', 'bir', 'iki', 'üç', 'dört', 'beş', 'altı', 'yedi', 'sekiz', 'dokuz')
 TEN_WORDS = ('', 'on', 'yirmi', 'otuz', 'kırk', 'elli', 'altmış', 'yetmiş', 'seksen', 'doksan')
-NOUN = {'sales': 'satışınız', 'profit': 'kârınız', 'units': 'sattığınız adet', 'orders': 'aldığınız sipariş'}
+NOUN = {'sales': 'satışınız', 'profit': 'kârınız', 'units': 'sattığınız ürün adedi', 'orders': 'sipariş sayınız'}
 GROUP_NOUN = {'product': 'ürününüz', 'category': 'kategoriniz', 'region': 'bölgeniz'}
 RANK_VERB = {('sales', 'desc'): 'en çok satan', ('sales', 'asc'): 'en az satan',
              ('units', 'desc'): 'en çok adet satan', ('units', 'asc'): 'en az adet satan',
@@ -45,7 +45,7 @@ def _spoken_tail(word):
 
 
 def suffix(word, case):
-    """Özel ada kesme işaretiyle ek: loc (Kasım'da), dat (Ekim'e), acc (Kasım'ı)."""
+    """Özel ada kesme işaretiyle ek: loc (Kasım'da), dat (Ekim'e), acc (Kasım'ı), gen (Kasım'ın)."""
     tail = _spoken_tail(word)
     last = [ch for ch in tail if ch in VOWELS][-1]
     back, ends_vowel, hard = last in BACK, tail[-1] in VOWELS, tail[-1] in HARD
@@ -53,6 +53,9 @@ def suffix(word, case):
         ending = ('t' if hard else 'd') + ('a' if back else 'e')
     elif case == 'dat':
         ending = ('y' if ends_vowel else '') + ('a' if back else 'e')
+    elif case == 'gen':
+        ending = ('n' if ends_vowel else '') + {'a': 'ı', 'ı': 'ı', 'e': 'i', 'i': 'i', 'o': 'u', 'u': 'u',
+                                                 'ö': 'ü', 'ü': 'ü'}[last] + 'n'
     else:
         ending = ('y' if ends_vowel else '') + {'a': 'ı', 'ı': 'ı', 'e': 'i', 'i': 'i', 'o': 'u', 'u': 'u',
                                                  'ö': 'ü', 'ü': 'ü'}[last]
@@ -87,7 +90,7 @@ def _is_full_months(start, end):
 
 
 def period_name(span, today):
-    """'Kasım', 'Eylül–Kasım', '7 Aralık', 'Kasım 2025'; başka aralıklar tam tarihle."""
+    """'Kasım', 'Eylül–Kasım', '7 Aralık', 'Kasım 2025', '1–8 Aralık'; başka aralıklar tam tarihle."""
     start, end = (span['start'], span['end']) if isinstance(span, dict) else (span.start, span.end)
     if start == end:
         day = date.fromisoformat(start)
@@ -101,6 +104,8 @@ def period_name(span, today):
             year = '' if int(first[:4]) == today.year else f' {first[:4]}'
             return f'{MONTH_NAMES[int(first[5:]) - 1]}–{MONTH_NAMES[int(last[5:]) - 1]}{year}'
         return f'{month_name(first, today)}–{month_name(last, today)}'
+    if start[:7] == end[:7]:
+        return f'{int(start[8:])}–{int(end[8:])} {month_name(start[:7], today)}'
     return period_words(start, end)
 
 
@@ -182,13 +187,20 @@ def _comparison_line(sel, today, unit):
                 f'{last} {NOUN[known[-1].metric]} {again}{verb}.')
     difference = comp.after - comp.before
     base = suffix(period_name(comp.before_period, today), 'dat')
+    if comp.asked_period is not None:  # gün sayısı farklı: sorulan dönemin aynı günleriyle
+        base = (f'{suffix(period_name(comp.asked_period, today), "gen")} aynı günlerine '
+                f'({period_name(comp.before_period, today)})')
     noun = NOUN[comp.metric]
     if difference == 0:
         return f'{base} göre {noun} değişmedi ({_amount(comp.metric, comp.before, unit)}).'
     percent = f' (%{round(abs(difference) * 100 / abs(comp.before))})' if comp.before else ''
     verb = 'arttı' if difference > 0 else 'düştü'
-    return (f'{base} göre {noun} {_amount(comp.metric, abs(difference), unit)}{percent} {verb} '
-            f'({_amount(comp.metric, comp.before, unit)} → {_amount(comp.metric, comp.after, unit)}).')
+    if comp.metric in ('orders', 'units'):  # "sipariş sayınız 7 (%23) düştü (31 → 24)": birim adda
+        show = lambda value: f'{value:,.0f}'.replace(',', '.')  # noqa: E731
+    else:
+        show = lambda value: _amount(comp.metric, value, unit)  # noqa: E731
+    return (f'{base} göre {noun} {show(abs(difference))}{percent} {verb} '
+            f'({show(comp.before)} → {show(comp.after)}).')
 
 
 def runs_text(months, today):

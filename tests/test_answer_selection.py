@@ -50,6 +50,19 @@ class SelectorTests(unittest.TestCase):
                          [('loss', 'Duvar Saati'), ('change_cause', 'Nevresim Takımı')])
         self.assertEqual([b.action for b in got.buttons], ['show_changed_products'])
 
+    def test_unequal_periods_compare_with_the_same_days(self):
+        """Eval #14: 8 günlük Aralık 30 günlük Kasım'la değil, 1–8 Kasım'la kıyaslanır."""
+        got = self.selection({'metric': 'sales', 'period': _month(0), 'compare_to': _month(1)})
+        comp = got.comparison
+        self.assertEqual((comp.before, comp.after), (20270, 16690))
+        self.assertEqual(comp.before_period.model_dump(), {'start': '2026-11-01', 'end': '2026-11-08'})
+        self.assertEqual(comp.asked_period.model_dump(), NOVEMBER)
+        self.assertEqual([f.value for f in got.chart.figures], [20270, 16690])
+
+    def test_complete_months_of_different_length_are_not_aligned(self):
+        got = self.selection({'metric': 'sales', 'period': _month(1), 'compare_to': _month(2)})
+        self.assertIsNone(got.comparison.asked_period)
+
     def test_month_without_records_offers_upload_and_latest_full_month(self):
         got = self.selection({'metric': 'sales', 'period': {'type': 'month', 'month': 8}})
         self.assertEqual((got.state, got.answer, got.chart), ('no_records', [], None))

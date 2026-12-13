@@ -14,6 +14,7 @@ WHOLE_FILE = re.compile(r'dosyadaki (?:tüm|bütün) satış|dosyadaki satış (
 # "iade/iptal kuralı ayrıca uygulanmadı", "iade veya iptal düzeltmesi yapılmamıştır", "kural uygulanmadığı için"
 RETURNS_NOT_APPLIED = re.compile(r'iade[^.\n]{0,30}(?:kural|düzeltme)[^.\n]{0,30}(?:uygulanma|yapılma)', re.I)
 UNEQUAL_NOTE = 'gün sayısı farklı'
+ALIGNED_NOTE = 'aynı günlerine'  # yuvalı cevap: kıyas, sorulan dönemin aynı uzunluktaki başıyla yapıldı
 
 
 def _days(period):
@@ -50,7 +51,7 @@ def wording_problems(text, summary=None, items=(), v2=None):
         if not _unequal(item):
             continue
         days = f"{_days(item['period'])} gün / {_days(item['compare_to'])} gün"
-        if UNEQUAL_NOTE not in text:
+        if UNEQUAL_NOTE not in text and ALIGNED_NOTE not in text:
             problems.append(f'farklı uzunlukta dönemler ({days}) uyarısız kıyaslandı')
         elif summary_text and 'gün' not in summary_text:
             problems.append(f'özet farklı uzunlukta dönem uyarısını ({days}) atladı')

@@ -181,6 +181,9 @@ class EvalWordingCheckTests(unittest.TestCase):
         self.assertIn('özet', skipped[0])
         months = {'metric': 'sales', 'period': NOVEMBER, 'compare_to': OCTOBER}
         self.assertEqual(wording_problems('Tablo', None, [months]), [])
+        # Yuvalı cevap kıyası Kasım'ın aynı günleriyle yaptığını söyler: uyarı gerekmez.
+        aligned = "Kasım'ın aynı günlerine (1–8 Kasım) göre satışınız 3.580 TL (%18) düştü."
+        self.assertEqual(wording_problems(aligned, None, [item]), [])
 
 
 if __name__ == '__main__':
