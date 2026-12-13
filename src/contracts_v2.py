@@ -306,7 +306,9 @@ Note = Annotated[MissingMonths | Loss | ChangeCause, Field(discriminator='type')
 
 
 def note_rank(note):
-    """Küçük olan önce seçilir: önce tür önceliği, aynı türde büyük tutar."""
+    """Küçük olan önce seçilir: önce tür önceliği, aynı türde büyük tutar. note: sözleşme nesnesi ya da sözlüğü."""
+    if isinstance(note, dict):
+        return NOTE_PRIORITY.index(note['type']), -abs(note.get('value', 0))
     return NOTE_PRIORITY.index(note.type), -abs(getattr(note, 'value', 0))
 
 

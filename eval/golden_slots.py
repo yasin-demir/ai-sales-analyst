@@ -8,6 +8,7 @@ Tanımlar:
   #13 normal aralık  önceki 28 günün (9 Kasım – 6 Aralık) günlük sipariş sayısının çeyrekleri (2,75 → 3, 4).
   #20 notlar         Kasım'da 100 TL üstü zarar eden iki ürün: Çaydanlık (−720) seçilir, Duvar Saati (−300) ayrıntıda.
   #31 dönem          tam aylar: Aralık 8 günlük olduğu için seride yok (file.end > period.end'den okunur).
+  #31, #84 notlar    not eksik ay (Ağustos); cevabın dönemindeki zararlar (Çaydanlık, Duvar Saati) ayrıntıda.
 """
 from src.contracts_v2 import Selection
 
@@ -47,6 +48,8 @@ EXPECTED = {
         'answer': MONTHLY_SALES,
         'comparison': {'type': 'extremes', 'highest': '2026-09', 'lowest': '2026-10', 'last_direction': 'up'},
         'note': AUGUST_MISSING,
+        'hidden_notes': [{'type': 'loss', 'label': 'Çaydanlık', 'value': -3080},
+                         {'type': 'loss', 'label': 'Duvar Saati', 'value': -1850}],
         'chart': {'type': 'line', 'figures': MONTHLY_SALES},
         'buttons': [{'action': 'pick_month'}, {'action': 'upload_file'}],
     },
@@ -60,6 +63,8 @@ EXPECTED = {
         'file': FILE,
         'answer': [{'metric': 'sales', 'value': 222560}],
         'note': AUGUST_MISSING,
+        'hidden_notes': [{'type': 'loss', 'label': 'Çaydanlık', 'value': -1960},
+                         {'type': 'loss', 'label': 'Duvar Saati', 'value': -1275}],
         'chart': {'type': 'bars', 'figures': MONTHLY_SALES},
         'buttons': [{'action': 'upload_file'},
                     {'action': 'compare', 'period': {'start': '2026-09-01', 'end': '2026-10-31'},
