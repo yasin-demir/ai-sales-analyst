@@ -14,8 +14,8 @@ Yuvaların kuralları (13 Aralık 2026, eval/ALTIN_CEVAPLAR.md "Kalıp"):
   grafik     contracts_v2.CHART_FOR; eksik veriyle kıyasta iki dönemin aylık çubukları
   düğmeler   türden ve durumdan, en fazla 2
 
-Kapsam: süzgeçsiz, ayrıştırmasız, sales/orders/units/profit; sıralamalı kıyas, oranlar ve sipariş biçimi ayarlı
-dosyalar henüz yok. Kapsam dışında None döner: çağıran eski yolu kullanır.
+Kapsam: süzgeçsiz, ayrıştırmasız, sales/orders/units/profit; sıralamalı kıyas, oranlar, "yalnızca zarardakiler"
+(only) sıralamaları, boş sıralamalar ve sipariş biçimi ayarlı dosyalar henüz yok. Kapsam dışında None döner: çağıran eski yolu kullanır.
 """
 from calendar import monthrange
 from datetime import date
@@ -104,6 +104,8 @@ def _kind(request):
 
 def _supported(request, frame):
     if request.get('filters') or request.get('breakdown') or request['metric'] not in METRICS:
+        return False
+    if request.get('only'):  # "yalnızca zarardakiler": başlığı ve boş sonucu şablon henüz yazmıyor
         return False
     if request.get('group_by') and request.get('group_by') != 'month' and request['metric'] == 'orders':
         return False
@@ -324,6 +326,8 @@ def select(item, v2_result, frame):
                 return None
             period = _span(f'{full[0]}-01', _month_end(full[-1]).isoformat())
         figures = _answer(kind, item, frame, period)
+        if not figures:  # boş sıralama: eski yol nedenini söyler
+            return None
         comparison = None if state == 'insufficient_data' else _comparison(kind, item, frame, period, figures)
         if kind == 'comparison' and state == 'ok' and comparison is None:
             return None  # şimdiki dönem kıyas döneminden uzun: adil bir kıyas kurulamıyor, eski yol uyarır

@@ -91,7 +91,10 @@ class SelectorTests(unittest.TestCase):
         for call in ({'metric': 'margin', 'period': _month(1)},
                      {'metric': 'sales', 'period': _month(1), 'filters': {'region': ['Ankara']}},
                      {'metric': 'sales', 'period': _month(1), 'compare_to': _month(2), 'group_by': 'product',
-                      'order': 'desc', 'limit': 5}):
+                      'order': 'desc', 'limit': 5},
+                     # Eval #73: zararda kategori yok (boş sıralama) ve "yalnızca zarardakiler" başlığı yok
+                     {'metric': 'profit', 'period': _month(1), 'group_by': 'category', 'order': 'desc', 'limit': 10,
+                      'only': 'negative'}):
             with self.subTest(call=call):
                 self.assertIsNone(self.selection(call))
 
