@@ -505,7 +505,8 @@ def rejudge(report, model=None):
     for number, row in enumerate(rows, 1):
         question = row['question'].split(' → ')[-1]  # takip sorusunda yalnızca son soru puanlanır
         row['quality'] = (None if row.get('status') in UNJUDGED else
-                          judge(question, row['text'], row.get('summary'), send=judge_send, model=model))
+                          judge(question, row['text'], row.get('summary'), send=judge_send, model=model,
+                                buttons=row.get('buttons'), chart=row.get('chart')))
         print(f'\r{number}/{len(rows)} puanlandı', end='', flush=True)
     print('\r' + ' ' * 30 + '\r', end='')
     summary['quality'] = {**quality_stats(rows), 'cost': sum(costs), 'retries': len(retries)}
@@ -609,10 +610,13 @@ def main(argv=None):
                          'summary': result.get('summary'), **verdict,
                          'wording': wording_problems(result.get('text', ''), result.get('summary'),
                                                      result.get('results') or [], result.get('v2')),
-                         'v2': result.get('v2'), 'v2_error': result.get('v2_error')})
+                         'v2': result.get('v2'), 'v2_error': result.get('v2_error'),
+                         'buttons': result.get('buttons'), 'chart': result.get('chart'),
+                         'selection': result.get('selection'), 'selection_error': result.get('selection_error')})
             if args.judge and result.get('status') not in UNJUDGED:
                 rows[-1]['quality'] = judge(case.question, result.get('text', ''), result.get('summary'),
-                                            send=judge_send, model=args.model)
+                                            send=judge_send, model=args.model, buttons=result.get('buttons'),
+                                            chart=result.get('chart'))
             print(f"\r{number}/{len(cases)} soruldu", end='', flush=True)
     finally:
         tools.send, tools.build_payload = plain_send, original_build
