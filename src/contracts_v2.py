@@ -1,0 +1,404 @@
+"""İkinci sürüm sözleşmeler: query tool yolunun istek ve yanıt şemaları.
+
+v1 (contracts.py) API yolunun sözleşmesidir ve değişmez. v2 sohbetin kullandığı query yolunu kapsar; ortak taban
+(ContractModel: bilinmeyen alan yok, katı tipler, sonsuz sayı yok) v1'den gelir.
+
+İlke: girdi esnek, çıktı katı. Modelden gelen argümanları sales_tools._query_call toparlar (metin olarak gelen sayı,
+boş alanlar, JSON metni olarak gelen nesne). QueryRequest toparlanmış çağrıyı doğrular: buradan geçemeyen bir çağrı
+toparlayıcıdaki bir hatadır ve hiçbir hesap çalışmaz.
+
+Dönem formunun anlamını (ay 1-12 mi, tarih gerçek mi, gelecekte mi) period_resolver denetler ve sorun varsa
+kullanıcıya sorar. Bu yüzden PeriodForm yalnızca türü katı denetler; diğer alanlar olduğu gibi çözümleyiciye gider.
+"""
+import re
+from typing import Annotated, Literal
+
+from pydantic import ConfigDict, Field, StrictBool, field_validator, model_validator
+
+from .contracts import ContractModel, ISODate, Month, Number, Text
+
+# sales_tools'taki listelerle aynı olmalı (test_contracts_v2 bunu denetler). Buradan içe aktarılmıyor: sales_tools
+# bu dosyayı kullanıyor, döngü olmasın.
+QueryMetric = Literal['sales', 'units', 'profit', 'returns', 'orders', 'margin', 'avg_order_value', 'return_rate']
+PeriodType = Literal['relative_month', 'relative_day', 'date', 'month', 'year', 'year_to_date', 'range', 'last_n',
+                     'same_days_last_month', 'unspecified']
+GroupBy = Literal['product', 'category', 'region', 'month']
+Breakdown = Literal['product', 'category', 'region']
+FilterField = Literal['product', 'category', 'region']
+MAX_LIMIT = 50
+MAX_BREAKDOWN = 10
+
+
+class PeriodForm(ContractModel):
+    """Modelin doldurduğu dönem formu. Tür katı; diğer alanların anlamı period_resolver'ın işi."""
+    model_config = ConfigDict(extra='allow')
+
+    type: PeriodType
+
+
+class QueryRequest(ContractModel):
+    """Toparlanmış query çağrısı. Yalnızca gerçekten kullanılan alanlar yazılır (model_dump(exclude_unset=True))."""
+    metric: QueryMetric
+    period: PeriodForm
+    compare_to: PeriodForm | None = None
+    group_by: GroupBy | None = None
+    breakdown: Breakdown | None = None
+    order: Literal['desc', 'asc'] | None = None
+    limit: Annotated[int, Field(strict=True, ge=1, le=MAX_LIMIT)] | None = None
+    only: Literal['negative', 'positive'] | None = None
+    sort_by: Literal['change'] | None = None  # 'value' varsayılandır ve yazılmaz
+    filters: dict[FilterField, Annotated[list[Text], Field(min_length=1)]] | None = None
+
+    # Alanların birlikte anlamlı olduğu durumlar: toparlayıcı bu kurallara uygun çağrı üretmeli.
+    @model_validator(mode='after')
+    def consistent(self):
+        ranking = self.group_by in ('product', 'category', 'region')
+        if self.compare_to is not None and self.compare_to.type == 'unspecified':
+            raise ValueError("compare_to 'unspecified' means no comparison; omit it.")
+        if self.breakdown is not None and self.group_by != 'month':
+            raise ValueError('breakdown is only used with group_by=month.')
+        if (self.order is None) != (self.limit is None):
+            raise ValueError('order and limit are given together.')
+        if (ranking or self.breakdown is not None) != (self.order is not None):
+            raise ValueError('order and limit belong to rankings and breakdowns only.')
+        if self.breakdown is not None and self.limit > MAX_BREAKDOWN:
+            raise ValueError(f'A breakdown shows at most {MAX_BREAKDOWN} groups.')
+        if not ranking and (self.only is not None or self.sort_by is not None):
+            raise ValueError('only and sort_by belong to rankings only.')
+        if self.sort_by == 'change' and self.compare_to is None:
+            raise ValueError('sort_by=change needs compare_to.')
+        if self.filters is not None:
+            if not self.filters:
+                raise ValueError('Empty filters are omitted.')
+            for items in self.filters.values():
+                if len(set(items)) != len(items) or any(item != item.strip() for item in items):
+                    raise ValueError('Filter values are unique and trimmed.')
+        return self
+
+    def as_call(self):
+        """sales_tools'un kullandığı sade sözlük: yalnızca yazılmış alanlar."""
+        return self.model_dump(mode='json', exclude_unset=True)
+
+
+def parse_query_call(call):
+    """Toparlanmış çağrı sözlüğünü doğrula ve aynı biçimde geri ver. Uymazsa pydantic ValidationError (ValueError)."""
+    return QueryRequest.model_validate(call).as_call()
+
+
+# --- 2. adım: sonuç durumu, kapsam ve zarf ----------------------------------------------------------------------
+#
+# Bir sonucun durumu şu sırayla belirlenir (answer_v2.result_state):
+#   unsupported > outside_file > no_records > insufficient_data > ok
+# Cevap sayılan durumlar ok ve no_records'tur ("bu dönemde kayıt yok" da bir cevaptır). Zarf durumu sonuçlardan
+# türetilir; sonuçlar birbirini ezmez. Kararlar: learning/V2_GECIS_PLANI.md, bölüm 3b.
+
+ResultState = Literal['ok', 'no_records', 'outside_file', 'unsupported', 'insufficient_data']
+UnsupportedReason = Literal['missing_field', 'order_format', 'not_implemented', 'not_computable']
+EnvelopeStatus = Literal['answered', 'partial', 'not_answered', 'needs_clarification']
+ANSWERED_STATES = frozenset({'ok', 'no_records'})
+
+
+def envelope_status(states):
+    """Zarf durumu: hepsi cevap → answered, bir kısmı → partial, hiçbiri → not_answered; sonuç yoksa netleştirme."""
+    if not states:
+        return 'needs_clarification'
+    answered = [state in ANSWERED_STATES for state in states]
+    return 'answered' if all(answered) else 'partial' if any(answered) else 'not_answered'
+
+
+class Span(ContractModel):
+    start: ISODate
+    end: ISODate
+
+    @model_validator(mode='after')
+    def ordered(self):
+        if self.start > self.end:
+            raise ValueError('Start date must not exceed end date.')
+        return self
+
+
+class Coverage(ContractModel):
+    """İstenen dönem ile dosyanın tarih aralığı. Dosya dışı aylar ile dosya içindeki kayıtsız aylar ayrı tutulur.
+
+    months_without_records: dosyanın aralığında olup hiç kaydı olmayan aylar. Bunun satışsız bir ay mı yoksa eksik
+    veri mi olduğu bilinmez; sözleşme sıfır satış iddiasında bulunmaz.
+    """
+    requested: Span
+    file: Span
+    overlaps_file: StrictBool
+    clipped_to_file: StrictBool
+    months_outside_file: list[Month]
+    months_without_records: list[Month]
+
+    @model_validator(mode='after')
+    def consistent(self):
+        req, file = self.requested, self.file
+        if self.overlaps_file != (req.start <= file.end and req.end >= file.start):
+            raise ValueError('overlaps_file must match the two date ranges.')
+        if self.clipped_to_file != (req.start < file.start or req.end > file.end):
+            raise ValueError('clipped_to_file must match the two date ranges.')
+        for months in (self.months_outside_file, self.months_without_records):
+            if months != sorted(set(months)) or any(not req.start[:7] <= m <= req.end[:7] for m in months):
+                raise ValueError('Months are unique, sorted and inside the requested period.')
+        if set(self.months_outside_file) & set(self.months_without_records):
+            raise ValueError('A month is either outside the file or without records, not both.')
+        if any(file.start[:7] <= m <= file.end[:7] for m in self.months_outside_file):
+            raise ValueError('A month inside the file range is not outside the file.')
+        if not self.overlaps_file and self.months_without_records:
+            raise ValueError('A period outside the file has no months without records.')
+        return self
+
+
+class Result(ContractModel):
+    """Bir araç çağrısının sonucu. data/presentation sonraki adımlarda eklenecek."""
+    state: ResultState
+    reason: UnsupportedReason | None = None
+    request: QueryRequest
+    coverage: Coverage | None  # tarih sütunu okunamıyorsa None
+    compare_coverage: Coverage | None = None
+
+    @model_validator(mode='after')
+    def consistent(self):
+        if (self.state == 'unsupported') != (self.reason is not None):
+            raise ValueError('reason is given exactly when the state is unsupported.')
+        if (self.request.compare_to is None) != (self.compare_coverage is None) and self.coverage is not None:
+            raise ValueError('compare_coverage is given exactly when the request compares two periods.')
+        if self.state == 'insufficient_data' and self.request.compare_to is None:
+            raise ValueError('insufficient_data applies only to comparisons.')
+        if self.coverage is not None:
+            if self.state == 'outside_file' and self.coverage.overlaps_file:
+                raise ValueError('outside_file requires a period outside the file.')
+            if self.state in ('ok', 'no_records', 'insufficient_data') and not self.coverage.overlaps_file:
+                raise ValueError('A period outside the file is outside_file.')
+        elif self.state == 'outside_file':
+            raise ValueError('outside_file needs coverage.')
+        if self.state == 'ok' and self.compare_coverage is not None and any(
+                not cov.overlaps_file or cov.months_outside_file or cov.months_without_records
+                for cov in (self.coverage, self.compare_coverage) if cov is not None):
+            raise ValueError('A comparison with missing months in either period is insufficient_data, not ok.')
+        return self
+
+
+class Clarification(ContractModel):
+    missing: Literal['period', 'filter', 'other']
+    message: Text
+
+
+class AnswerResponse(ContractModel):
+    schema_version: Literal[2]
+    question: Text
+    status: EnvelopeStatus
+    clarification: Clarification | None
+    results: list[Result]
+
+    @field_validator('schema_version', mode='before')
+    @classmethod
+    def strict_version(cls, value):  # v1 tabanındaki aynı adlı doğrulayıcıyı (yalnızca 1) geçersiz kılar
+        if type(value) is not int or value != 2:
+            raise ValueError('schema_version must be the integer 2.')
+        return value
+
+    @model_validator(mode='after')
+    def consistent(self):
+        if self.status != envelope_status([result.state for result in self.results]):
+            raise ValueError('Envelope status must follow from the result states.')
+        if (self.status == 'needs_clarification') != (self.clarification is not None):
+            raise ValueError('clarification is given exactly when the status is needs_clarification.')
+        return self
+
+
+
+# --- 3. adım: seçim (yuvalar) ------------------------------------------------------------------------------------
+#
+# Cevabın uzunluğunu denetim değil yapı sınırlar (13 Aralık 2026 kararı, eval/ALTIN_CEVAPLAR.md "Kalıp"). Python
+# soruyu hesaplar, türün sabit yuvalarını doldurur; metni tür başına tek şablon yazar; model metin yazmaz.
+#
+#   answer      cevap yuvası: sorulan rakam(lar). Tek rakamlı türlerde 1–2 rakam (ör. 4 sipariş + 1.410 TL),
+#               liste türlerinde etiketli rakamlar (ürün ya da ay). Liste satırları metin satırı sayılmaz.
+#   comparison  kıyas yuvası, en fazla bir tane: eski → yeni, normal aralık ya da serinin en yüksek/en düşük ayı.
+#   note        tek not: adaylardan önceliği en yüksek olan (NOTE_PRIORITY, sonra tutarın büyüklüğü).
+#   hidden_notes seçilmeyen notlar: kaybolmaz, ayrıntıda durur.
+#   chart       türden belirlenir (CHART_FOR); tek rakamda ve veri olmayan durumda grafik yok.
+#   buttons     cevabın doğal devamı, 1–2 tane.
+#
+# Böylece metin en fazla 3 satırdır: cevap + kıyas + not. Tür × durum: "veri yok" bir tür değil, durumdur
+# (ResultState); her tür her durumda yer alabilir, durum yuvaları boşaltır. unsupported bir seçim üretmez
+# (netleştirme yolu). Testler metne değil bu yuvalara bakar.
+
+AnswerKind = Literal['count', 'total', 'ratio', 'comparison', 'ranking', 'distribution', 'trend']
+SelectionState = Literal['ok', 'no_records', 'outside_file', 'insufficient_data']
+SINGLE_KINDS = frozenset({'count', 'total', 'ratio', 'comparison'})   # cevap yuvası 1–2 etiketsiz rakam
+LIST_KINDS = frozenset({'ranking', 'distribution', 'trend'})         # cevap yuvası etiketli rakam listesi
+ChartType = Literal['line', 'hbar', 'pair', 'bars']
+CHART_FOR = {'trend': 'line', 'ranking': 'hbar', 'distribution': 'hbar', 'comparison': 'pair'}
+NOTE_PRIORITY = ('missing_months', 'loss', 'change_cause')  # 1. rakamı yanlış gösteren eksik veri, 2. zarar, 3. neden
+LOSS_THRESHOLD = 100  # TL; bundan küçük zarar not olmaz
+ButtonAction = Literal['show_orders', 'show_products', 'show_loss_products', 'show_changed_products',
+                       'pick_month', 'show_period', 'compare', 'upload_file']
+MAX_BUTTONS = 2
+
+
+class Figure(ContractModel):
+    """Bir rakam. value None yalnızca aylık seride kaydı olmayan aydır (0 değil, boşluk)."""
+    metric: QueryMetric
+    value: Number | None
+    label: Text | None = None  # ürün adı ya da '2026-09' biçiminde ay; tek rakamda yok
+
+
+class Change(ContractModel):
+    """Eski → yeni. Fark ve yüzde buradan hesaplanır, ayrıca saklanmaz."""
+    type: Literal['change']
+    metric: QueryMetric
+    before: Number
+    after: Number
+    before_period: Span
+    after_period: Span
+
+
+class TypicalRange(ContractModel):
+    """"Normalde günde 3–4 sipariş": dayanak dönemindeki günlük değerin olağan aralığı."""
+    type: Literal['typical_range']
+    metric: QueryMetric
+    low: Number
+    high: Number
+    basis: Span
+
+    @model_validator(mode='after')
+    def ordered(self):
+        if self.low > self.high:
+            raise ValueError('low must not exceed high.')
+        return self
+
+
+class Extremes(ContractModel):
+    """Serinin en yüksek ve en düşük ayı, son ayın yönü (bir önceki kayıtlı aya göre)."""
+    type: Literal['extremes']
+    highest: Month
+    lowest: Month
+    last_direction: Literal['up', 'down', 'flat']
+
+
+class MissingMonths(ContractModel):
+    type: Literal['missing_months']
+    months: Annotated[list[Month], Field(min_length=1)]
+
+
+class Loss(ContractModel):
+    type: Literal['loss']
+    label: Text
+    value: Number  # eksi tutar
+
+    @model_validator(mode='after')
+    def large_enough(self):
+        if self.value > -LOSS_THRESHOLD:
+            raise ValueError(f'A loss note needs a loss of at least {LOSS_THRESHOLD}.')
+        return self
+
+
+class ChangeCause(ContractModel):
+    type: Literal['change_cause']
+    label: Text
+    value: Number  # değişime katkı (eksi ya da artı)
+
+
+Comparison = Annotated[Change | TypicalRange | Extremes, Field(discriminator='type')]
+Note = Annotated[MissingMonths | Loss | ChangeCause, Field(discriminator='type')]
+
+
+def note_rank(note):
+    """Küçük olan önce seçilir: önce tür önceliği, aynı türde büyük tutar."""
+    return NOTE_PRIORITY.index(note.type), -abs(getattr(note, 'value', 0))
+
+
+class Chart(ContractModel):
+    type: ChartType
+    figures: Annotated[list[Figure], Field(min_length=1)]
+
+
+class Button(ContractModel):
+    action: ButtonAction
+    period: Span | None = None
+    compare_to: Span | None = None
+
+    @model_validator(mode='after')
+    def consistent(self):
+        if (self.period is not None) != (self.action in ('show_period', 'compare')):
+            raise ValueError('period is given exactly for show_period and compare.')
+        if (self.compare_to is not None) != (self.action == 'compare'):
+            raise ValueError('compare_to is given exactly for compare.')
+        return self
+
+
+class Selection(ContractModel):
+    """Bir sonucun yuvaları. period: cevabın kapsadığı dönem (dosya dışıysa istenen dönem); file: dosyanın aralığı."""
+    kind: AnswerKind
+    state: SelectionState
+    period: Span
+    file: Span
+    answer: list[Figure]
+    comparison: Comparison | None = None
+    note: Note | None = None
+    hidden_notes: list[Note] = []
+    chart: Chart | None = None
+    buttons: Annotated[list[Button], Field(min_length=1, max_length=MAX_BUTTONS)]
+
+    @model_validator(mode='after')
+    def consistent(self):
+        kind, state, answer = self.kind, self.state, self.answer
+        # Durum yuvaları boşaltır.
+        if state in ('outside_file', 'no_records'):
+            if answer or self.comparison is not None or self.chart is not None:
+                raise ValueError(f'{state} has no answer, comparison or chart.')
+        elif not answer:
+            raise ValueError(f'{state} needs an answer.')
+        if state == 'insufficient_data':
+            if kind != 'comparison':
+                raise ValueError('insufficient_data applies only to comparisons.')
+            if self.comparison is not None:
+                raise ValueError('insufficient_data gives no comparison: a missing month fakes a change.')
+        if kind == 'comparison' and state == 'ok' and (self.comparison is None or self.comparison.type != 'change'):
+            raise ValueError('A comparison answer needs a change.')
+        # Cevap yuvasının biçimi türden gelir.
+        if kind in SINGLE_KINDS and (len(answer) > 2 or any(f.label is not None for f in answer)):
+            raise ValueError('A single-figure answer has at most two unlabeled figures.')
+        if kind in LIST_KINDS and any(f.label is None for f in answer):
+            raise ValueError('A list answer labels every figure.')
+        if kind == 'trend':
+            months = [f.label for f in answer]
+            if any(not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', m) for m in months) or months != sorted(set(months)):
+                raise ValueError('A trend lists unique months in order.')
+        gaps = [f.label for f in answer if f.value is None]
+        if gaps and kind != 'trend':
+            raise ValueError('Only a monthly series has months without records.')
+        # Kıyas yuvasının türü.
+        if self.comparison is not None:
+            allowed = {'trend': {'extremes'}, 'comparison': {'change'}}.get(
+                kind, {'change', 'typical_range'} if kind in SINGLE_KINDS else set())
+            if self.comparison.type not in allowed:
+                raise ValueError(f'A {kind} answer cannot carry a {self.comparison.type} comparison.')
+            if self.comparison.type == 'extremes':
+                known = [(f.value, f.label) for f in answer if f.value is not None]
+                last = known[-1][0] - known[-2][0] if len(known) > 1 else 0
+                direction = 'up' if last > 0 else 'down' if last < 0 else 'flat'
+                if (self.comparison.highest, self.comparison.lowest, self.comparison.last_direction) != (
+                        max(known)[1], min(known)[1], direction):
+                    raise ValueError('Extremes must follow from the series.')
+        # Tek not: eksik veri varsa not odur; seçilmeyenler ayrıntıda, seçilenden önce gelemez.
+        if gaps and (self.note is None or self.note.type != 'missing_months' or not set(gaps) <= set(self.note.months)):
+            raise ValueError('Months without records in the answer are the note.')
+        if self.hidden_notes and self.note is None:
+            raise ValueError('Hidden notes need a chosen note.')
+        if any(note_rank(hidden) < note_rank(self.note) for hidden in self.hidden_notes):
+            raise ValueError('The note is the highest-priority candidate.')
+        # Grafik türden gelir.
+        expected = None
+        if state == 'ok':
+            expected = CHART_FOR.get(kind)
+        elif state == 'insufficient_data':
+            expected = 'bars'  # kıyas yok; aylık seride eksik ay görünsün
+        if (self.chart.type if self.chart else None) != expected:
+            raise ValueError(f'A {kind} answer in state {state} has chart {expected}.')
+        actions = [button.action for button in self.buttons]
+        if len(set(actions)) != len(actions):
+            raise ValueError('Buttons are distinct.')
+        return self

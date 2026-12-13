@@ -1,4 +1,5 @@
-"""OpenRouter bağlantısı: bulut modeline yalnızca soru metni ve araç tanımları gider, satış verisi gitmez.
+"""OpenRouter bağlantısı. Araç seçiminde modele soru metni ve araç tanımları gider. Özet açıksa (summary.py)
+ikinci istekte hesaplanmış sonuç da gider; dosyanın satırları hiçbir istekte gitmez.
 
 OpenRouter OpenAI formatında /chat/completions uç noktası sunar. Cevap çevrilmeden döner; doğrulamayı
 sales_tools.parse_tool_calls yapar. OpenAI formatı standart olduğu için başka bir sağlayıcıya geçmek
@@ -39,12 +40,12 @@ def openrouter_model(model=None):
 
 
 def build_payload(system_prompt, question, tools, model=None, history=()):
-    """history: system ile yeni soru arasına girecek önceki sohbet mesajları (OpenAI formatında)."""
-    return {
+    """history: system ile yeni soru arasına girecek önceki sohbet mesajları (OpenAI formatında).
+    tools=None: araçsız metin isteği (P3b özeti); 'tools' ve 'tool_choice' alanları hiç yazılmaz."""
+    payload = {
         'model': openrouter_model(model),
         'messages': [{'role': 'system', 'content': system_prompt}, *history,
                      {'role': 'user', 'content': question.strip()}],
-        'tools': tools, 'tool_choice': 'auto',
         # max_tokens düşünme (reasoning) token'larını da kapsar. DeepSeek V4 Flash araç çağırmadan önce düşünür;
         # 512 sınırında 8 denemenin 2'si düşünürken kesildi (finish_reason=length). Ücret kullanılan token kadar
         # olduğundan tavanı yükseltmek normal soruyu pahalılaştırmaz; takılan bir soru en fazla ~$0.0004 tutar.
@@ -63,6 +64,9 @@ def build_payload(system_prompt, question, tools, model=None, history=()):
         'provider': {'data_collection': 'deny', 'zdr': True, 'only': ['cohere', 'deepinfra'],
                      'sort': {'by': 'price', 'partition': 'none'}, 'quantizations': ['fp8', 'bf16']},
     }
+    if tools is not None:
+        payload.update(tools=tools, tool_choice='auto')
+    return payload
 
 
 def send(payload, *, api_key=None, timeout=60):

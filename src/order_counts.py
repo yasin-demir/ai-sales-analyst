@@ -84,9 +84,9 @@ def order_count_answer(path, config, period, *, one_row_per_order=False, count_c
         leaders = [day for day, volume in counts.items() if volume == busiest]
         if len(leaders) == 1 and len(counts) > 1:
             lines.append(f'Yorum: En çok sipariş {leaders[0]} tarihinde alındı ({busiest} sipariş).')
-        else:
-            active_days = sum(volume > 0 for volume in counts.values())
-            lines.append(f'Yorum: Dosyada {active_days} farklı günde sipariş görünüyor.')
+        elif len(counts) > 1:
+            # Eskiden "Dosyada 7 farklı günde sipariş görünüyor" yazıyordu: 7 günlük dönem için bilgi değil.
+            lines.append(f'Yorum: En çok sipariş {len(leaders)} günde eşit ({busiest} sipariş).')
     answer = {**result, 'status': 'ok', 'order_count': count, 'method': method, 'text': '\n'.join(lines)}
     average = (_order_average(selected, config, period, count, method, counts, dates, sales_total_per_order)
                if allow_average and count else None)

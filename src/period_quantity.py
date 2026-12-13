@@ -260,7 +260,9 @@ def period_quantity_answer(path, config, period, *, returns_rule=None, completed
                 share = 100 * leader_count / total
                 result['leading_product'] = {'label': leader['label'], 'quantity': leader_count, 'share_percent': share}
                 if leader_count == total:
-                    lines.extend(['', f'Dosyadaki satış adedinin tamamı {leader["label"]} ürününe ait.'])
+                    # Ürün filtresi varken "hepsi bu ürün" bilgi değil; filtresizken de dosyanın değil dönemin tamamı.
+                    if not getattr(config, 'row_filters', None):
+                        lines.extend(['', f'Bu dönemde satılan ürünlerin tamamı {leader["label"]}.'])
                 else:
                     basis_text = 'İadeler sonrası' if net_known else 'Toplamda'
                     share_text = ('satış adedinin dörtte birini oluşturdu' if 4 * leader_count == total

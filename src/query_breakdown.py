@@ -19,6 +19,8 @@ import pandas as pd
 from .query_rank import GROUPS, RANK_METRICS, _period_label, _table, keep_sign, load_period_frame, sign_word
 from .query_ratios import PERCENT_RATIOS, RATIOS, _aggregate, _load, _lower, _parts, _points, _source
 from .query_trend import _month_label, _month_table, _signed_percent, calendar_months, joined, month_runs
+from .period_comparison import _days
+from .returns import returns_note
 from .sales_assistant import _amount, _number
 
 BREAKDOWN_LIMIT = 5      # kırılımlı trendde varsayılan sütun (grup) sayısı
@@ -108,8 +110,9 @@ def _measure(path, config, period, metric, group_by, *, returns_rule=None, by_mo
         frame, error = load_period_frame(path, config, period, metric, {group_field}, purpose=purpose)
         if error:
             return None, error
-        if returns_rule is not None:
-            notes.append('İade/iptal kuralı bu dökümde ayrıca uygulanmadı; dosyadaki tutarlar olduğu gibi toplandı.')
+        returns_text = returns_note(path, config, period, returns_rule, [RANK_METRICS[metric][0]])
+        if returns_text:
+            notes.append(returns_text)
     unlabeled = int(frame[group_field].isna().sum())
     if unlabeled:
         notes.insert(0, f'{unlabeled} kaydın {_lower(group_label)} bilgisi boş; bu kayıtlar dökümün dışında kaldı.')
@@ -282,6 +285,15 @@ def grouped_compare_answer(path, config, period, previous_period, metric, group_
     current, previous = measured['current'], measured['previous']
     group_label = current.group_label
     now_label, before_label = _short_period(period), _short_period(previous_period)
+    # İade notu iki dönemde farklı sayı taşıyabilir; "Bu dönemdeki" hangisi olduğunu söylemez.
+    for item, name in ((current, now_label), (previous, before_label)):
+        item.notes[:] = [note.replace('Bu dönemdeki ', f'{name} dönemindeki ', 1)
+                             .replace('Bu dönemde ', f'{name} döneminde ', 1) for note in item.notes]
+    now_days, before_days = _days(period), _days(previous_period)
+    unequal_days = (metric not in RATIOS and now_days != before_days
+                    and not period.get('rule') == previous_period.get('rule') == 'complete_month')
+    if unequal_days:
+        result['unequal_days'] = [now_days, before_days]
     before_parts = dict(previous.parts)
     comparisons, blocks = [], []
     for unit, part in current.parts:
@@ -341,6 +353,12 @@ def grouped_compare_answer(path, config, period, previous_period, metric, group_
                         + ([] if metric in PERCENT_RATIOS else [percent]))
         header = ['Sıra', group_label, now_label, before_label, change_header] \
             + ([] if metric in PERCENT_RATIOS else ['Değişim'])
+        if unequal_days:
+            # Tablodan önce: 8 günü 30 günle kıyaslayınca bütün gruplar "düşmüş" görünür.
+            heading += (f'\n⚠ Dikkat: Dönemlerin gün sayısı farklı ({now_days} gün / {before_days} gün); '
+                        'gruplardaki düşüş ve artışlar bu yüzden yanıltıcı olabilir. İstersen eşit uzunlukta '
+                        'dönemleri karşılaştırayım (örneğin bu ayın bugüne kadarki günlerini geçen ayın aynı '
+                        'günleriyle).')
         if shown:
             lines = [heading, '', *_table(header, body)]
         elif sort_by == 'change':

@@ -26,6 +26,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from src.importing import ImportConfig
 from src.insights import build_insights, concentration, insight_lines
@@ -53,7 +54,13 @@ def month(number):
 
 
 class _InsightFile(unittest.TestCase):
+    """İçgörü katmanını tek başına sınar: cevap paketi (answer_package.py) kapalı, çünkü paket varken içgörüler
+    gösterilmez."""
+
     def setUp(self):
+        no_package = patch('src.sales_tools.build_package', return_value=[])
+        no_package.start()
+        self.addCleanup(no_package.stop)
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / 'sales.csv'

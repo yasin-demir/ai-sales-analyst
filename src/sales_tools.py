@@ -9,6 +9,11 @@ from datetime import date
 import json
 
 from .importing import order_options, parse_source_date, read_input
+from .answer_details import accepts_details, show_details
+from .answer_package import build_package, package_text
+from .answer_v2 import build as build_v2
+from .answer_v2_text import coverage_notes, insufficient_text, no_records_text, outside_text
+from .contracts_v2 import parse_query_call
 from .insights import build_insights, insight_lines
 from .llm_openrouter import build_payload as _openrouter_payload, send
 from .order_counts import order_count_answer
@@ -18,12 +23,14 @@ from .period_quantity import period_quantity_answer
 from .period_resolver import (PERIOD_TYPES, UNITS, PeriodError, align_period_years, ensure_question_months_used,
                               ensure_question_years_used, is_complete_month, resolve_period_spec)
 from .period_sales import period_sales_answer
+from .presentation import DETAIL_PHRASES, present as present_answer, presentable
 from .query_breakdown import BREAKDOWN_LIMIT, MAX_BREAKDOWN, breakdown_trend_answer, grouped_compare_answer
 from .query_filters import FILTER_FIELDS, FilterError, filter_note, resolve_filters
 from .query_rank import SIGNS, ranked_answer
 from .query_ratios import RATIOS, compare_ratios, ratio_answer, ratio_ranked_answer, ratio_trend_answer
 from .query_trend import month_runs, joined, trend_answer
 from .returns import product_returns_answer
+from .summary import summarize as summarize_answer, with_summary
 
 
 _DAY_FORM = {
@@ -289,7 +296,8 @@ QUERY_FIELDS = {'metric', 'period', 'compare_to', 'group_by', 'breakdown', 'orde
 
 
 def _query_call(arguments):
-    """query argümanlarını doğrula ve sade bir çağrı sözlüğüne çevir. Boş isteğe bağlı alanlar atılır."""
+    """query argümanlarını toparla, QueryRequest ile doğrula ve sade bir çağrı sözlüğüne çevir. Boş isteğe bağlı
+    alanlar atılır. Girdi esnek (modeller sayıyı metin, nesneyi JSON metni yollayabiliyor), çıktı katı."""
     def invalid():
         return ValueError(f'Model sent invalid query arguments: {arguments!r}')
 
@@ -336,7 +344,10 @@ def _query_call(arguments):
     filters = _filters(_json_object(arguments.get('filters')), invalid)
     if filters:
         call['filters'] = filters
-    return call
+    try:  # toparlanmış çağrı v2 sözleşmesine (QueryRequest) uymalı; uymazsa hiçbir hesap çalışmaz
+        return parse_query_call(call)
+    except ValueError:
+        raise invalid() from None
 
 
 def _order_limit(arguments, invalid, *, default, maximum):
@@ -479,7 +490,16 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
         if key in seen:  # sırası düzeltilince aynı karşılaştırmaya dönüşen tekrar
             continue
         seen.add(key)
-        item = {'metric': call['metric'], 'period': period}
+        item = {'metric': call['metric'], 'period': period, 'request': call}
+        # v2 durumu için: filtre uygulanmış dönemde kaç kayıt var (0 ise "kayıt yok", dosya dışı değilse)
+        dates = file_dates if not applied else _file_dates(path, scoped)
+        if dates is not None:
+            start, end = date.fromisoformat(period['start']), date.fromisoformat(period['end'])
+            item['records_in_period'] = sum(start <= day <= end for day in dates)
+            if not item['records_in_period']:  # "kayıt yok" cevabında en yakın kayıtlar söylenir
+                before, after = [d for d in dates if d < start], [d for d in dates if d > end]
+                item['nearest_records'] = {'before': max(before).isoformat() if before else None,
+                                           'after': min(after).isoformat() if after else None}
         if _is_ranking(call):
             item['group_by'] = call['group_by']
         if call.get('breakdown'):
@@ -490,6 +510,7 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
         if limit_text:
             # Dosyanın sipariş biçimi bu hesabı desteklemiyor: yanlış rakam yerine nedenini ve sorulabileni söyle.
             item['answer'] = {'status': 'unavailable', 'text': limit_text}
+            item['unsupported'] = 'order_format'
             if previous is not None:
                 item['compare_to'] = previous
             results.append(item)
@@ -500,6 +521,7 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
                 'İki dönemin aylık trendini karşılaştırmayı henüz yapamıyorum. Dönemleri ayrı ayrı sorabilirsin; '
                 'örneğin "bu yıl aylık satış" ve "geçen yıl aylık satış". Ürün bazında iki ayı karşılaştırmak '
                 'için "Kasım\'da ürünlerin satışı Ekim\'e göre" diye sorabilirsin.')}
+            item.update(unsupported='not_implemented', compare_to=previous)
             results.append(item)
             continue
         if previous is not None and _is_ranking(call):
@@ -528,6 +550,9 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
             item['missing_months'] = sorted(set(missing))
         if answer.get('status') == 'ok':
             item['insights'] = _safe_insights(item, path, scoped, file_period, returns_rule)
+            item['package'] = _safe_package(item, path, scoped, reference_date, returns_rule, file_period)
+            if item['package']:  # paket içgörülerin işini daha geniş yapıyor; aynı şey iki kez yazılmasın
+                item['insights'] = []
         results.append(item)
     return results
 
@@ -537,6 +562,15 @@ def _safe_insights(item, path, config, file_period, returns_rule):
     try:
         return build_insights(item, path, config, file_period=file_period, returns_rule=returns_rule)
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return []
+
+
+def _safe_package(item, path, config, reference_date, returns_rule, file_period=None):
+    """Cevap paketi yardımcıdır: hesaplanamazsa cevap paketsiz gösterilir."""
+    try:
+        return build_package(item, path, config, reference_date, returns_rule=returns_rule,
+                             file_period=file_period)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError, AttributeError):
         return []
 
 
@@ -623,53 +657,111 @@ def _missing_note(months):
             f'eksik ayların verisi varsa o dosyayı da yükle.')
 
 
-def _result_text(item):
-    """Karşılaştırma varsa önce farkı, sonra iki dönemin ayrıntılarını göster. Eksik ay uyarısı ilk paragraftan sonra."""
+def _result_text(item, v2=None):
+    """Karşılaştırma varsa önce farkı, sonra iki dönemin ayrıntılarını göster. Eksik ay uyarısı ilk paragraftan sonra.
+
+    v2: bu sonucun v2 kaydı (state, coverage). Varsa durum cümleleri ve kapsam notları ondan yazılır (answer_v2_text):
+    dosya dışı dönem, kayıt yok, eksik ayla kıyas (fark verilmez). Yoksa eski davranış.
+    """
+    state = v2['state'] if v2 else None
+    if state in ('outside_file', 'no_records', 'insufficient_data'):
+        if state == 'outside_file':
+            parts = [outside_text(v2)]
+        elif state == 'no_records':
+            parts = [no_records_text(v2, item)]
+        else:  # fark verilmez; basit kıyasta dönemin kendi cevabı gösterilir, öne çıkanlar/paket eklenmez
+            parts = [insufficient_text(v2, item)] + ([item['answer'].get('text', '')] if 'comparison' in item else [])
+        parts = [part for part in parts if part]
+        if item.get('filters') and parts:
+            parts[0] = filter_note(item['filters']) + '\n' + parts[0]
+        return '\n\n'.join(parts)
     parts = [item['comparison']['text']] if 'comparison' in item else []
     parts += [answer.get('text', '') for answer in (item['answer'], item.get('previous_answer') or {})]
     parts = list(dict.fromkeys(part for part in parts if part))  # aynı uyarı iki kez yazılmasın
-    if item.get('missing_months') and parts:
+    notes = (coverage_notes(v2, item) if state == 'ok' else
+             [_missing_note(item['missing_months'])] if item.get('missing_months') and not v2 else [])
+    if notes and parts:
         head, _, rest = parts[0].partition('\n\n')
-        parts[0] = '\n\n'.join(piece for piece in (head, _missing_note(item['missing_months']), rest) if piece)
+        parts[0] = '\n\n'.join(piece for piece in (head, *notes, rest) if piece)
     if item.get('filters') and parts:
         parts[0] = filter_note(item['filters']) + '\n' + parts[0]
     # Öne çıkanlar doğrudan cevabın hemen altında: uzun karşılaştırmalarda en sonda kaybolmasın.
     highlights = insight_lines(item.get('insights'))
     if highlights and parts:
         parts.insert(1, highlights)
+    package = package_text(item.get('package'))
+    if package and parts:
+        parts.insert(1, package)
     return '\n\n'.join(parts)
 
 
 def answer_with_tools(question, path, config, reference_date, *, model=None, transport=None, returns_rule=None,
-                      history=()):
+                      history=(), summarize=False, present=False):
     """Seç → çalıştır → Python metinlerini birleştir. Araç yoksa modelin sorusunu/açıklamasını döndür.
 
     history: önceki cevabın 'conversation' alanı. Dönen sözlüğün 'conversation' alanı bir sonraki soruya verilir.
+    summarize: True ise başarılı cevaba modelden kısa bir özet istenir (summary.py). Varsayılan kapalı; açıp açmamaya
+    kullanıcının ayarına bakan kapı (cli) karar verir. Özet sohbet geçmişine girmez.
+    present: True ise uygun cevaplar (tek dönem toplamı, tek gün) kısa sunumla gösterilir (presentation.py); şablonun
+    tamamı 'details' alanına geçer ve sohbette "göster" ile açılır. summarize de açıksa ana cümleyi ve madde seçimini
+    model yapar (B), değilse Python (A).
     """
     try:
         choice = choose_tools(question, model=model, transport=transport, history=history)
     except PeriodError as exc:
         text = str(exc)  # yalnızca tarih kuralı; dosyadan bilgi içermez
-        return {'status': 'needs_clarification', 'tool_calls': [], 'text': text,
-                'conversation': _turn(history, question, [], text)}
+        return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
+                         'conversation': _turn(history, question, [], text)}, question, config, path, 'period')
     if not choice['calls']:
         text = choice['text'] or 'Hangi dönemi ve hangi ölçüyü istediğini biraz daha açar mısın?'
-        return {'status': 'needs_clarification', 'tool_calls': [], 'text': text,
-                'conversation': _turn(history, question, [], text)}
+        return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
+                         'conversation': _turn(history, question, [], text)}, question, config, path, 'other')
     try:
         results = run_tool_calls(choice['calls'], path, config, reference_date, returns_rule=returns_rule)
     except (PeriodError, FilterError) as exc:
         # Dönem yok, geçersiz veya gelecekte: başka bir dönemin rakamını göstermek yerine kullanıcıya sor.
         # Filtre mesajı dosyadaki adları içerebilir; modele yalnızca 'açıklama istendi' gider.
-        return {'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc),
-                'conversation': _turn(history, question, choice['calls'], RESULT_ASKED)}
+        return _with_v2({'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc),
+                         'conversation': _turn(history, question, choice['calls'], RESULT_ASKED)}, question, config,
+                        path, 'filter' if isinstance(exc, FilterError) else 'period')
     statuses = {item['answer'].get('status') for item in results}
-    return {
-        'status': 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable',
-        'tool_calls': choice['calls'], 'results': results,
-        'text': '\n\n'.join(text for text in map(_result_text, results) if text),
-        'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN),
-    }
+    status = 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable'
+    # v2 zarfı metinden ÖNCE: cümleler sonucun durumuna göre yazılır (dosya dışı, kayıt yok, eksik ayla kıyas).
+    v2, v2_error = build_v2(question, {'results': results}, config, _file_dates(path, config))
+    v2_results = v2['results'] if v2 else [None] * len(results)
+    text = '\n\n'.join(text for text in map(_result_text, results, v2_results) if text)
+    result = {'status': status, 'tool_calls': choice['calls'], 'results': results, 'text': text,
+              'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN), 'v2': v2}
+    if v2_error:
+        result['v2_error'] = v2_error
+    if present and presentable(results, v2):
+        result['text'], outcome = present_answer(question, results, v2, use_model=summarize,
+                                                 send=transport or send, model=model)
+        if outcome is not None:
+            result['summary'] = outcome
+        result.update(details=text, next_analysis='answer_details',
+                      followup_details={'text': text, 'phrases': list(DETAIL_PHRASES), 'kind': None})
+        return result
+    # Yalnızca tamamen hesaplanmış cevap özetlenir: 'partial' bir cevabın özeti eksik kısmı gizleyebilir.
+    # v2'de 'answered' olmayan (ör. fark verilemeyen kıyas) cevap da özetlenmez.
+    if summarize and status == 'ok' and (v2 is None or v2['status'] == 'answered'):
+        # Araç seçimiyle aynı bağlantı: testte sahte transport (veya taklit edilen send) özete de geçer.
+        summary = result['summary'] = summarize_answer(question, text, model=model, transport=transport or send)
+        if summary['status'] == 'ok':
+            result['text'] = with_summary(summary['text'], text)
+    return result
+
+
+def _with_v2(result, question, config, path, missing=None):
+    """v2 zarfını (AnswerResponse) ek alan olarak koy. Kullanıcıya giden metin ve eski alanlar değişmez.
+    Sözleşmeye uymayan bir zarf cevabı düşürmez: 'v2' None olur ve 'v2_error' nedeni taşır (eval sayar)."""
+    clarification = ({'missing': missing, 'message': result['text']} if result['status'] == 'needs_clarification'
+                     else None)
+    file_dates = _file_dates(path, config) if result.get('results') else None
+    result['v2'], error = build_v2(question, result, config, file_dates, clarification=clarification)
+    if error:
+        result['v2_error'] = error
+    return result
 
 
 TOOL_EXAMPLES = ('Geçen ay ne kadar sattım?', "Kasım'da en çok satan 3 ürün hangisi?", 'Peki Ekim?',
@@ -677,7 +769,8 @@ TOOL_EXAMPLES = ('Geçen ay ne kadar sattım?', "Kasım'da en çok satan 3 ürü
                  'Sadece zarar eden ürünlerimi listele', 'Son 3 ayda aylık satış trendim')
 
 
-def tool_conversation(path, config, reference_date, *, model=None, transport=None, returns_rule=None):
+def tool_conversation(path, config, reference_date, *, model=None, transport=None, returns_rule=None,
+                      summarize=False, present=False):
     """conversation.run_conversation için answer(question, previous) fonksiyonu.
 
     Sohbet geçmişi burada tutulur ve her soruda güncellenir; 'hangi dönem?' gibi açıklama turları da geçmişe girer
@@ -686,9 +779,12 @@ def tool_conversation(path, config, reference_date, *, model=None, transport=Non
     state = {'turns': []}
 
     def answer(question, previous):
+        if accepts_details(question, previous):  # kısa sunumdan sonra "göster": şablonun tamamı, modele gitmeden
+            return show_details(previous)
         try:
             result = answer_with_tools(question, path, config, reference_date, model=model, transport=transport,
-                                       returns_rule=returns_rule, history=state['turns'])
+                                       returns_rule=returns_rule, history=state['turns'], summarize=summarize,
+                                       present=present)
         except ValueError as exc:
             return {'status': 'error', 'tool_calls': [], 'text': f'Bu soruyu işleyemedim: {exc}'}
         state['turns'] = result['conversation']

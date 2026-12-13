@@ -18,7 +18,7 @@ from .importing import prepare, read_input
 from .query_rank import GROUPS, _count, _period_label, _table, keep_sign, sign_word
 from .query_trend import MONTH_NAMES, _month_table, calendar_months, joined, month_runs
 from .questions import apply_filters
-from .returns import _returned_rows, _validate_rule
+from .returns import _returned_rows, _validate_rule, returns_note
 from .sales_assistant import _amount, _number
 
 RATIOS = {
@@ -123,8 +123,10 @@ def _load(path, config, period, metric, extra_fields=(), returns_rule=None):
         if empty_ids:
             notes.append(f'{empty_ids} kaydın sipariş numarası boş; bu kayıtların tutarı ortalamaya katılmadı.')
             frame = frame.loc[frame.order_id.notna()]
-    if returns_rule is not None and metric != 'return_rate':
-        notes.append('İade/iptal kuralı bu oranda ayrıca uygulanmadı; dosyadaki tutarlar olduğu gibi kullanıldı.')
+    if metric != 'return_rate':
+        returns_text = returns_note(path, config, period, returns_rule, sorted(needed))
+        if returns_text:
+            notes.append(returns_text)
     unit_split = 'currency' in frame and (metric != 'return_rate' or basis == 'sales')
     columns = {name: mapping[name] for name in needed}
     return _Setup(frame, metric, basis, unit_split, notes, columns), None

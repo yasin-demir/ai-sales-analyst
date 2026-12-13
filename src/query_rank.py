@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .importing import prepare, read_input
 from .questions import apply_filters
+from .returns import returns_note
 from .sales_assistant import _amount, _number
 
 # Ölçü → (dosyadaki ortak alan, Türkçe ad, para mı?)
@@ -121,8 +122,9 @@ def ranked_answer(path, config, period, metric, group_by, *, order='desc', limit
         empty_ids = int(frame.order_id.isna().sum())
         if empty_ids:
             notes.append(f'{empty_ids} kaydın sipariş numarası boş; bu kayıtlar sayılmadı.')
-    if returns_rule is not None:
-        notes.append('İade/iptal kuralı bu sıralamada ayrıca uygulanmadı; dosyadaki tutarlar olduğu gibi toplandı.')
+    returns_text = returns_note(path, config, period, returns_rule, [field])
+    if returns_text:
+        notes.append(returns_text)
 
     default_unit = config.currency or 'dosya birimi'
     if monetary and 'currency' in frame:

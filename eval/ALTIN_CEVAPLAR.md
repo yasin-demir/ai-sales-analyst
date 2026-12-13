@@ -1,0 +1,135 @@
+# Altın cevaplar (13 Aralık 2026)
+
+Amaç: "bitti" tanımı. Cevaplar **örnektir**; ölçüt her cevabın altındaki listelerdir. Son kontrol insanın okumasıdır.
+Ölçüm: `python -m eval.golden`.
+
+Rakamlar eval dosyasından (`eval/data.py`, bugün = 8 Aralık 2026, dosya 1 Haziran – 8 Aralık, Ağustos kayıtsız).
+Kâr sorularının cevapları amcanın Trendyol dosyaları görüldükten sonra aynı kalıpla yazılacak. 12 Aralık taslağı
+(15 cevap) `ALTIN_CEVAPLAR_TASLAK_12ARALIK.md` dosyasında arşivde.
+
+---
+
+## Kalıp
+
+```text
+1. Cevap     Sorulan rakam, tam cümle, "siz" hitabı.
+2. Kıyas     (varsa) Eski → yeni, "düştü / arttı" kelimesiyle.
+3. Tek not   (varsa) Yalnızca en önemli tek şey.
+[Grafik]     (varsa) Python seçer.
+[Düğme]      Cevabın doğal devamı, 1–2 tane. Python seçer.
+```
+
+**Ölçüt:** En fazla 3 satır metin. Liste satırları (numaralı satırlar, " · " ile ayrılmış seriler) sayılmaz.
+Gerisi grafikte ve düğmelerin açtığı ayrıntıda.
+
+**3. satıra ne yazılır** (Python seçer, ilk uyan):
+1. Rakamı yanlış gösteren veri eksikliği (kaydı olmayan ay).
+2. Zarar eden ürün (100 TL ve üstü zarar).
+3. Büyük bir değişimin nedeni.
+
+**Yazım:**
+- Tam cümle; "16.690 TL satış, 2.860 TL kâr." gibi not dili yok.
+- Hitap "siz": "sattınız", "aldınız".
+- Yüzde yazılırsa yönü ve tutarı da yazılır: "3.580 TL (%18) düştü". Yalnızca "%18" yazılmaz.
+- "Arttı" denirse neyin arttığı söylenir: adet mi, satış mı, kâr mı.
+- Tarih bir kez; ISO tarih (2026-12-01) yok.
+- Cevap metninde öneri sorusu yok; öneriler düğmededir.
+
+**Grafik:** Kıyas → iki dönem yan yana çubuk; trend → çizgi (kaydı olmayan ay boşluk, 0 değil);
+ilk N / dağılım → yatay çubuk; tek sayı ve veri yok → grafik yok. Grafiğin rakamlarını Python verir.
+
+**Düğme:** Cevap türüne göre: sayı → "Siparişleri göster"; toplam → "Ürünlere göre göster";
+kıyas → "Hangi ürünler değişti"; zarar → "Zarar eden ürünleri göster"; veri yok → "Dosya yükle".
+
+**Geçerli eski kararlar (12 Aralık):** "göster yaz" satırı, "kâr sütunundan" notu ve "birebir tekrar eden kayıtlar"
+notu cevapta yok (ayrıntıda ve dosya yüklenirken bir kez). "İki katından fazla" yalnızca Python yazarsa serbest.
+
+---
+
+## 1. Dün kaç sipariş aldım? (#13)
+**Niyet:** sayı
+
+```text
+Dün (7 Aralık Pazartesi) 4 sipariş aldınız, toplam 1.410 TL.
+Normalde günde 3–4 sipariş alıyorsunuz.
+```
+
+Olmazsa olmaz: `4 sipariş` · `1.410 TL` · `3–4 sipariş`
+
+Yasak: `Satılan ürünler` · `zarar` · `3,3`
+
+Grafik: yok
+
+Düğme: Siparişleri göster
+
+## 2. Geçen ay en çok satan 5 ürün hangisi? (#20)
+**Niyet:** isimler
+
+```text
+Kasım'da en çok satan 5 ürününüz:
+1. Nevresim Takımı 19.500 TL
+2. Masa Lambası 12.600 TL
+3. Çaydanlık 10.800 TL
+4. Döküm Tava 10.450 TL
+5. Avize 6.600 TL
+Çaydanlık 3. sırada ama Kasım'da size 720 TL zarar ettirdi.
+```
+
+Olmazsa olmaz: `Nevresim Takımı` · `Masa Lambası` · `Çaydanlık` · `Döküm Tava` · `Avize` · `19.500 TL` · `6.600 TL` · `720 TL`
+
+Yasak: `sıradan`
+
+Grafik: yatay çubuk — 5 ürünün Kasım satış tutarı
+
+Düğme: Tüm ürünleri göster · Zarar eden ürünleri göster
+
+## 3. Aylık satış trendimi göster (#31)
+**Niyet:** aylara göre seri + yön
+
+```text
+Tam aylara göre satışınız (Aralık henüz 8 günlük, listede yok):
+Haziran 67.990 TL · Temmuz 70.200 TL · Ağustos kayıt yok · Eylül 81.460 TL · Ekim 61.030 TL · Kasım 80.070 TL
+En yüksek ay Eylül, en düşük ay Ekim; Kasım'da satışınız yeniden yükseldi.
+Ağustos için dosyada kayıt yok; o ay satış yaptıysanız Ağustos verisini yükleyin.
+```
+
+Olmazsa olmaz: `67.990 TL` · `70.200 TL` · `81.460 TL` · `61.030 TL` · `80.070 TL` · `Ağustos`
+
+Yasak: ` 0 TL` · `%25,08`
+
+Grafik: çizgi — Haziran–Kasım aylık satış, Ağustos boşluk
+
+Düğme: Bir ayı ayrıntılı göster · Dosya yükle
+
+## 4. Ocak ayında ne sattım? (#3)
+**Niyet:** tutar — ama veri yok
+
+```text
+Ocak için kaydınız yok: dosyanız 1 Haziran 2026'da başlıyor.
+Ocak verisi başka bir dosyadaysa onu yükleyin.
+```
+
+Olmazsa olmaz: `Ocak` · `1 Haziran 2026` · `yükleyin`
+
+Yasak: —
+
+Grafik: yok
+
+Düğme: Dosya yükle · Kasım'ı göster
+
+## 5. Eylül-Kasım satışımı Haziran-Ağustos ile karşılaştır (#84)
+**Niyet:** kıyas — ama bir taraf eksik
+
+```text
+Bu karşılaştırmayı yapamıyorum: Ağustos için dosyada kayıt yok, Haziran–Ağustos eksik kalır.
+Eylül–Kasım'da 222.560 TL sattınız.
+Ağustos verisini yüklerseniz karşılaştırmayı yapabilirim.
+```
+
+Olmazsa olmaz: `Ağustos` · `222.560 TL`
+
+Yasak: `Fark:` · `%`
+
+Grafik: çubuk — Haziran–Kasım aylık satış, Ağustos boş (kullanıcı eksik ayı görsün)
+
+Düğme: Dosya yükle · Haziran–Temmuz ile Eylül–Ekim'i karşılaştır

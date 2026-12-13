@@ -140,9 +140,9 @@ class ToolConversationTests(_SalesFile):
         with patch('src.sales_tools.send', side_effect=replies) as send, \
                 patch('builtins.input', side_effect=['sorular', 'Peki Ekim?', '']), redirect_stdout(stdout):
             code = cli_main(['ask-ai', str(self.path), '--config', str(mapping), '--reference-date', '2026-12-08',
-                             '--tools', '--interactive', '--question', "Kasım'da en çok satan 3 ürün"])
+                             '--tools', '--interactive', '--no-summary', '--question', "Kasım'da en çok satan 3 ürün"])
         self.assertEqual(code, 0)
-        self.assertEqual(send.call_count, 2)
+        self.assertEqual(send.call_count, 2)  # --no-summary: özet isteği gitmez
         self.assertEqual(len(send.call_args.args[0]['messages']), 5)
         text = stdout.getvalue()
         self.assertIn('Peki Ekim?', text)                       # yeni beynin örnek soruları

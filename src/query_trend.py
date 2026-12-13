@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from .query_rank import RANK_METRICS, _formatter, _period_label, load_period_frame
+from .returns import returns_note
 from .sales_assistant import _number
 
 MONTH_NAMES = ('Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
@@ -78,8 +79,9 @@ def trend_answer(path, config, period, metric, *, returns_rule=None, whole_file=
         empty_ids = int(frame.order_id.isna().sum())
         if empty_ids:
             notes.append(f'{empty_ids} kaydın sipariş numarası boş; bu kayıtlar sayılmadı.')
-    if returns_rule is not None:
-        notes.append('İade/iptal kuralı bu trendde ayrıca uygulanmadı; dosyadaki tutarlar olduğu gibi toplandı.')
+    returns_text = returns_note(path, config, period, returns_rule, [field])
+    if returns_text:
+        notes.append(returns_text)
 
     default_unit = config.currency or 'dosya birimi'
     parts = list(frame.groupby('currency', sort=True)) if monetary and 'currency' in frame else [(default_unit, frame)]

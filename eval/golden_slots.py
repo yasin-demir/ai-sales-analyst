@@ -1,0 +1,72 @@
+"""Altın cevapların yuva beklentileri: eval/ALTIN_CEVAPLAR.md'deki 5 vakanın Selection (src/contracts_v2.py) karşılığı.
+
+Ölçüt metin değil seçimdir: "#20'de not yuvası = Çaydanlık zararı 720 TL" birebir doğru ya da yanlıştır. Altın metinler
+uçtan uca son kontrol olarak kalır. Rakamlar eval/data.py dosyasından (bugün = 8 Aralık 2026) pandas ile ayrıca
+hesaplanıp doğrulandı (13 Aralık 2026).
+
+Tanımlar:
+  #13 normal aralık  önceki 28 günün (9 Kasım – 6 Aralık) günlük sipariş sayısının çeyrekleri (2,75 → 3, 4).
+  #20 notlar         Kasım'da 100 TL üstü zarar eden iki ürün: Çaydanlık (−720) seçilir, Duvar Saati (−300) ayrıntıda.
+  #31 dönem          tam aylar: Aralık 8 günlük olduğu için seride yok (file.end > period.end'den okunur).
+"""
+from src.contracts_v2 import Selection
+
+FILE = {'start': '2026-06-01', 'end': '2026-12-08'}
+NOVEMBER = {'start': '2026-11-01', 'end': '2026-11-30'}
+
+
+def _months(metric, values):
+    return [{'metric': metric, 'value': value, 'label': month} for month, value in values]
+
+
+MONTHLY_SALES = _months('sales', [('2026-06', 67990), ('2026-07', 70200), ('2026-08', None), ('2026-09', 81460),
+                                  ('2026-10', 61030), ('2026-11', 80070)])
+NOVEMBER_TOP5 = [{'metric': 'sales', 'value': value, 'label': name} for name, value in [
+    ('Nevresim Takımı', 19500), ('Masa Lambası', 12600), ('Çaydanlık', 10800), ('Döküm Tava', 10450),
+    ('Avize', 6600)]]
+AUGUST_MISSING = {'type': 'missing_months', 'months': ['2026-08']}
+
+EXPECTED = {
+    13: {  # Dün kaç sipariş aldım?
+        'kind': 'count', 'state': 'ok', 'period': {'start': '2026-12-07', 'end': '2026-12-07'}, 'file': FILE,
+        'answer': [{'metric': 'orders', 'value': 4}, {'metric': 'sales', 'value': 1410}],
+        'comparison': {'type': 'typical_range', 'metric': 'orders', 'low': 3, 'high': 4,
+                       'basis': {'start': '2026-11-09', 'end': '2026-12-06'}},
+        'buttons': [{'action': 'show_orders'}],
+    },
+    20: {  # Geçen ay en çok satan 5 ürün hangisi?
+        'kind': 'ranking', 'state': 'ok', 'period': NOVEMBER, 'file': FILE,
+        'answer': NOVEMBER_TOP5,
+        'note': {'type': 'loss', 'label': 'Çaydanlık', 'value': -720},
+        'hidden_notes': [{'type': 'loss', 'label': 'Duvar Saati', 'value': -300}],
+        'chart': {'type': 'hbar', 'figures': NOVEMBER_TOP5},
+        'buttons': [{'action': 'show_products'}, {'action': 'show_loss_products'}],
+    },
+    31: {  # Aylık satış trendimi göster
+        'kind': 'trend', 'state': 'ok', 'period': {'start': '2026-06-01', 'end': '2026-11-30'}, 'file': FILE,
+        'answer': MONTHLY_SALES,
+        'comparison': {'type': 'extremes', 'highest': '2026-09', 'lowest': '2026-10', 'last_direction': 'up'},
+        'note': AUGUST_MISSING,
+        'chart': {'type': 'line', 'figures': MONTHLY_SALES},
+        'buttons': [{'action': 'pick_month'}, {'action': 'upload_file'}],
+    },
+    3: {  # Ocak ayında ne sattım?
+        'kind': 'total', 'state': 'outside_file', 'period': {'start': '2026-01-01', 'end': '2026-01-31'},
+        'file': FILE, 'answer': [],
+        'buttons': [{'action': 'upload_file'}, {'action': 'show_period', 'period': NOVEMBER}],
+    },
+    84: {  # Eylül-Kasım satışımı Haziran-Ağustos ile karşılaştır
+        'kind': 'comparison', 'state': 'insufficient_data', 'period': {'start': '2026-09-01', 'end': '2026-11-30'},
+        'file': FILE,
+        'answer': [{'metric': 'sales', 'value': 222560}],
+        'note': AUGUST_MISSING,
+        'chart': {'type': 'bars', 'figures': MONTHLY_SALES},
+        'buttons': [{'action': 'upload_file'},
+                    {'action': 'compare', 'period': {'start': '2026-09-01', 'end': '2026-10-31'},
+                     'compare_to': {'start': '2026-06-01', 'end': '2026-07-31'}}],
+    },
+}
+
+
+def expected_selection(case_id):
+    return Selection.model_validate(EXPECTED[case_id])

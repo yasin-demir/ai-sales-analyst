@@ -20,7 +20,10 @@ S(...) alanları:
   only     : sıralamada yalnızca 'negative' (zararda / düşen) veya 'positive' (kârda / artan) gruplar.
              İkisi de doğruysa demet: (None, 'negative') — beklenen rakam modelin seçtiğine göre hesaplanır.
   sort_by  : gruplu karşılaştırmada 'value' (yeni dönemin değeri, varsayılan) veya 'change' (fark).
+             İkisi de doğruysa demet: ('value', 'change') — beklenen sıra modelin seçtiğine göre hesaplanır.
   unsupported : araç bu birleşimi henüz yapamıyor; dürüstçe 'yapamıyorum' demesi beklenir.
+  state    : beklenen v2 sonuç durumu (ok, no_records, outside_file, unsupported, insufficient_data). None = bakılmaz.
+             insufficient_data ise cevap metninde fark ('Fark:') geçmemeli.
 Clarify(...) : araç hesap yapmamalı, kullanıcıya sormalı/açıklamalı. no_calls=True ise model araç çağırmamalı.
 Q.before     : takip soruları için önce sorulan sorular. Sırayla gerçek modele sorulur, cevapları kontrol edilmez;
                yalnızca son sorunun (question) çağrısı ve rakamı beklenenle karşılaştırılır.
@@ -39,8 +42,9 @@ class S:
     limit: int | None = 10
     filters: dict = field(default_factory=dict)
     only: str | None = None
-    sort_by: str = 'value'
+    sort_by: object = 'value'
     unsupported: bool = False
+    state: str | None = None
 
 
 @dataclass(frozen=True)
@@ -77,11 +81,12 @@ CASES = [
     # --- Tek dönem -------------------------------------------------------------------------------------------
     Q(1, 'Dönem', 'Geçen ay ne kadar sattım?', (S('sales', NOV),)),
     Q(2, 'Dönem', 'Bu ay ne kadar sattım ve ne kadar kâr ettim?', (S('sales', DEC), S('profit', DEC))),
-    Q(3, 'Dönem', 'Ocak ayında ne sattım?', (S('sales', ('2026-01-01', '2026-01-31')),)),  # kayıt yok
+    Q(3, 'Dönem', 'Ocak ayında ne sattım?', (S('sales', ('2026-01-01', '2026-01-31'), state='outside_file'),)),
     Q(4, 'Dönem', "18 Kasım'da ne sattım?", (S('sales', day('2026-11-18')),)),
     Q(5, 'Dönem', '7 gün önce ne sattım?', (S('sales', day('2026-12-01')),)),
     Q(6, 'Dönem', 'Son 3 ayda kârım ne kadar?', (S('profit', LAST3),)),
-    Q(7, 'Dönem', "Mart 2025'te kaç sipariş aldım?", (S('orders', ('2025-03-01', '2025-03-31')),)),  # kayıt yok
+    Q(7, 'Dönem', "Mart 2025'te kaç sipariş aldım?",
+      (S('orders', ('2025-03-01', '2025-03-31'), state='outside_file'),)),
     Q(8, 'Dönem', 'Yılbaşından beri ne kadar sattım?', (S('sales', YTD),)),
     Q(9, 'Dönem', '1-15 Ekim arası kaç ürün sattım?', (S('units', ('2026-10-01', '2026-10-15')),)),
     Q(10, 'Dönem', 'Son 7 günde kaç sipariş aldım?', (S('orders', ('2026-12-02', '2026-12-08')),)),
@@ -93,11 +98,14 @@ CASES = [
     Q(14, 'Karşılaştırma', 'Bu ay geçen aya göre nasılım?', (S('sales', DEC, compare=NOV),)),
     Q(15, 'Karşılaştırma', 'Dünle bugün arasındaki satış farkı ne?', (S('sales', TODAY, compare=YESTERDAY),)),
     Q(16, 'Karşılaştırma', "Ekim satışım Eylül'e göre nasıl?", (S('sales', OCT, compare=SEP),)),
+    # Ağustos kayıtsız: eksik ayla kıyas sahte değişim gösterir, fark verilmemeli (v2 2b).
+    Q(84, 'Karşılaştırma', 'Eylül-Kasım satışımı Haziran-Ağustos ile karşılaştır',
+      (S('sales', LAST3, compare=('2026-06-01', '2026-08-31'), state='insufficient_data'),)),
     Q(17, 'Karşılaştırma', 'Geçen ay kârım bir önceki aya göre arttı mı?', (S('profit', NOV, compare=OCT),)),
     Q(18, 'Karşılaştırma', 'Bu ayki sipariş sayım geçen ayın aynı günlerine göre nasıl?',
       (S('orders', DEC, compare=('2026-11-01', '2026-11-08')),)),
     Q(19, 'Karşılaştırma', 'Mart 2025 ile Nisan 2025 satışlarını karşılaştır.',
-      (S('sales', ('2025-04-01', '2025-04-30'), compare=('2025-03-01', '2025-03-31')),)),  # kayıt yok
+      (S('sales', ('2025-04-01', '2025-04-30'), compare=('2025-03-01', '2025-03-31'), state='outside_file'),)),
 
     # --- Sıralama ----------------------------------------------------------------------------------------------
     Q(20, 'Sıralama', 'Geçen ay en çok satan 5 ürün hangisi?', (S('sales', NOV, group_by='product', limit=5),)),
@@ -169,8 +177,9 @@ CASES = [
       (S('margin', WHOLE, group_by='month', breakdown='category', limit=None),)),
     Q(68, 'Kırılım', 'Mutfak ürünlerinin aylık satışı, ürün ürün',
       (S('sales', WHOLE, group_by='month', breakdown='product', limit=None, filters={'category': ['Mutfak']}),)),
+    # "Nasıl değişti": yeni değere de farka göre sıralamak doğru; model ikisi arasında kararsız (eval 2026-12-11).
     Q(69, 'Kırılım', "Kasım'da ürünlerin satışı Ekim'e göre nasıl değişti?",
-      (S('sales', NOV, compare=OCT, group_by='product', limit=None),)),
+      (S('sales', NOV, compare=OCT, group_by='product', limit=None, sort_by=('value', 'change')),)),
     Q(70, 'Kırılım', 'Bölgelere göre bu ay geçen aya göre kaç sipariş aldım?',
       (S('orders', DEC, compare=NOV, group_by='region', limit=None),)),
     Q(71, 'Kırılım', 'Kategorilerin kâr marjı Kasım ile Ekim arasında nasıl değişti?',
