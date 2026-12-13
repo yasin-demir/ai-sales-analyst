@@ -146,4 +146,4 @@ class ToolConversationTests(_SalesFile):
         self.assertEqual(len(send.call_args.args[0]['messages']), 5)
         text = stdout.getvalue()
         self.assertIn('Peki Ekim?', text)                       # yeni beynin örnek soruları
-        self.assertIn('2026-10-01 – 2026-10-31', text)
+        self.assertIn("Ekim'de en çok satan 2 ürününüz:", text)  # ikinci tur önceki sorunun argümanlarıyla; Ekim'de 2 ürün var

@@ -4,7 +4,9 @@ Altın cevaplar örnektir; ölçüt birebir metin değil, listeler (12 Aralık 2
   Olmazsa olmaz  cevapta mutlaka geçmesi gerekenler (rakamlar, ürün adları) — soruya özel, .md dosyasında
   Yasak          hiç geçmemesi gerekenler — soruya özel (.md) + her cevap için ortak (aşağıda, COMMON)
   Satır sınırı   en fazla 3 satır metin; liste satırları sayılmaz (13 Aralık kalıbı)
-Grafik ve Düğme alanları okunur ama henüz ölçülmez: cevap paketi bunları döndürmeye başlayınca ölçülecek.
+  Düğme          düğme yazıları sırasıyla aynı olmalı
+  Grafik         türü aynı olmalı (yok / çizgi / yatay çubuk / çubuk); grafiğin rakamları yuva testlerinde
+                 (tests/test_answer_selection.py) ölçülür
 Karakter sayısı ölçüt değildir: kısa ama sıkıştırılmış bir cevap da kötüdür. Son kontrol insanın okumasıdır.
 
 Soru sabit bir araç çağrısıyla çalıştırılır (model yok: soruyu anlama ayrı ölçülür, eval/__main__.py); ücretsiz ve
@@ -63,6 +65,10 @@ CALLS = {
 }
 
 
+# .md'deki grafik sözcüğü → yuvadaki grafik türü (çubuk: kıyasta yan yana çubuk ya da aylık çubuklar)
+CHART_TYPES = {'yok': {None}, 'çizgi': {'line'}, 'yatay çubuk': {'hbar'}, 'çubuk': {'pair', 'bars'}}
+
+
 def _buttons(field):
     return [part.strip() for part in (field or '').split('·') if part.strip()]
 
@@ -75,8 +81,21 @@ def golden_cases(path=GOLDEN):
             for m in SECTION.finditer(path.read_text('utf-8'))]
 
 
+def shape_problems(buttons, chart, case):
+    """Düğme ve grafik ölçütlerinin ihlalleri. chart: cevabın 'chart' alanı (yoksa None)."""
+    found = [] if buttons == case['buttons'] else [f"düğmeler: {buttons} (beklenen {case['buttons']})"]
+    word = case['chart'].split(' — ')[0].strip()
+    wanted = CHART_TYPES.get(word)
+    got = chart['type'] if chart else None
+    if wanted is None:
+        found.append(f'grafik: bilinmeyen tür sözcüğü "{word}"')
+    elif got not in wanted:
+        found.append(f'grafik: {got} (beklenen {word})')
+    return found
+
+
 def problems(text, case):
-    """Cevabın ölçüt ihlalleri (Türkçe açıklama listesi). Boş liste = geçti."""
+    """Cevabın metin ölçütlerinin ihlalleri (Türkçe açıklama listesi). Boş liste = geçti."""
     found = [f'eksik: {item}' for item in case['must'] if item not in text]
     found += [f'yasak: {item.strip()}' for item in case['banned'] if item in text]
     found += [f'yasak: {name}' for name, pattern in COMMON if pattern.search(text)]
@@ -98,9 +117,9 @@ def _transport(calls):
 
 
 def produce(question, calls, path, config):
-    result = answer_with_tools(question, path, config, data.TODAY, transport=_transport(calls),
-                               returns_rule=data.RETURN_RULE, present=True)
-    return result['text'].strip()
+    """Cevabın tamamı (text, buttons, chart, ...)."""
+    return answer_with_tools(question, path, config, data.TODAY, transport=_transport(calls),
+                             returns_rule=data.RETURN_RULE, present=True)
 
 
 def measure(only=None, show=True):
@@ -112,8 +131,9 @@ def measure(only=None, show=True):
         for case in golden_cases():
             if only and case['id'] not in only:
                 continue
-            text = produce(case['question'], CALLS[case['id']], path, config)
-            found = problems(text, case)
+            result = produce(case['question'], CALLS[case['id']], path, config)
+            text = result['text'].strip()
+            found = problems(text, case) + shape_problems(result.get('buttons', []), result.get('chart'), case)
             rows.append((case['id'], found, text))
             if show:
                 print(f"{'✓' if not found else '✗'} #{case['id']} {case['question']}")

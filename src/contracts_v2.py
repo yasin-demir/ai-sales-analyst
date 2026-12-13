@@ -279,8 +279,17 @@ class Extremes(ContractModel):
 
 
 class MissingMonths(ContractModel):
+    """Rakamı eksik gösteren veri: dosyada kaydı olmayan aylar (months) ve sorulan dönemin dosya dışında kalan
+    ayları (outside_file, ör. "yılbaşından beri" sorusunda dosya Haziran'da başlıyorsa Ocak–Mayıs). Tek not."""
     type: Literal['missing_months']
-    months: Annotated[list[Month], Field(min_length=1)]
+    months: list[Month] = []
+    outside_file: list[Month] = []
+
+    @model_validator(mode='after')
+    def not_empty(self):
+        if not self.months and not self.outside_file:
+            raise ValueError('A missing data note names at least one month.')
+        return self
 
 
 class Loss(ContractModel):

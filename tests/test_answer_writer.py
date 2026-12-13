@@ -1,0 +1,176 @@
+"""Şablon (src/answer_writer.py): yuvalardan metin ve düğme yazıları; yuvalı cevabın sohbete bağlanması.
+
+Altın vakalarda metin ve düğmeler ALTIN_CEVAPLAR.md ile birebir aynı olmalı. Ekler (Kasım'da, Ekim'e, Kasım'ı) ünlü
+uyumu ve sert ünsüz kuralından gelir.
+"""
+from datetime import date
+from pathlib import Path
+import tempfile
+import unittest
+
+from eval import data
+from eval.golden import CALLS, _month, _transport, golden_cases, problems
+from eval.golden_slots import EXPECTED, expected_selection
+from src.answer_writer import period_name, suffix, write
+from src.contracts_v2 import Selection
+from src.importing import ImportConfig
+from src.sales_tools import answer_with_tools
+
+TODAY = data.TODAY
+FILE = {'start': '2026-06-01', 'end': '2026-12-08'}
+
+
+def _item(call):
+    """Şablonun okuduğu sonuç alanları: istek (sıralama yönü) ve kıyasın iki dönemi (çözülmüş)."""
+    item = {'request': call}
+    if 'compare_to' in call:  # #84: aralıklar zaten tarih
+        span = lambda p: {'start': f"2026-{p['start']['month']:02d}-{p['start']['day']:02d}",  # noqa: E731
+                          'end': f"2026-{p['end']['month']:02d}-{p['end']['day']:02d}"}
+        item.update(period=span(call['period']), compare_to=span(call['compare_to']))
+    return item
+
+
+class SuffixTests(unittest.TestCase):
+    def test_locative_dative_and_accusative(self):
+        cases = [("Kasım", 'loc', "Kasım'da"), ("Ağustos", 'loc', "Ağustos'ta"), ("Ekim", 'loc', "Ekim'de"),
+                 ("Mart", 'loc', "Mart'ta"), ("Ekim", 'dat', "Ekim'e"), ("Kasım", 'dat', "Kasım'a"),
+                 ("Kasım", 'acc', "Kasım'ı"), ("Eylül–Ekim", 'acc', "Eylül–Ekim'i"), ("Temmuz", 'acc', "Temmuz'u"),
+                 ("1 Haziran 2026", 'loc', "1 Haziran 2026'da"), ("8 Aralık 2025", 'loc', "8 Aralık 2025'te"),
+                 ("2020", 'loc', "2020'de"), ("2030", 'dat', "2030'a"), ("Vazo", 'dat', "Vazo'ya"),
+                 ("Kırlent", 'acc', "Kırlent'i")]
+        for word, case, expected in cases:
+            with self.subTest(word=word, case=case):
+                self.assertEqual(suffix(word, case), expected)
+
+    def test_period_names(self):
+        cases = [({'start': '2026-11-01', 'end': '2026-11-30'}, 'Kasım'),
+                 ({'start': '2025-11-01', 'end': '2025-11-30'}, 'Kasım 2025'),
+                 ({'start': '2026-09-01', 'end': '2026-11-30'}, 'Eylül–Kasım'),
+                 ({'start': '2025-11-01', 'end': '2026-01-31'}, 'Kasım 2025–Ocak'),
+                 ({'start': '2026-12-07', 'end': '2026-12-07'}, '7 Aralık'),
+                 ({'start': '2026-11-03', 'end': '2026-11-20'}, '3 Kasım 2026 – 20 Kasım 2026')]
+        for span, expected in cases:
+            with self.subTest(span=span):
+                self.assertEqual(period_name(span, TODAY), expected)
+
+
+class GoldenTemplateTests(unittest.TestCase):
+    def test_golden_slots_write_the_golden_text_and_buttons(self):
+        for case in golden_cases():
+            with self.subTest(case=case['id']):
+                written = write(expected_selection(case['id']), _item(CALLS[case['id']][0]), TODAY)
+                self.assertEqual(written['text'], case['answer'])
+                self.assertEqual(written['buttons'], case['buttons'])
+
+    def test_hidden_notes_are_written_for_details(self):
+        written = write(expected_selection(20), _item(CALLS[20][0]), TODAY)
+        self.assertEqual(written['hidden'], ["Duvar Saati Kasım'da size 300 TL zarar ettirdi."])
+
+
+class OtherShapeTests(unittest.TestCase):
+    def selection(self, **fields):
+        base = {'file': FILE, 'buttons': [{'action': 'upload_file'}]}
+        return Selection.model_validate({**base, **fields})
+
+    def test_comparison_states_amount_percent_and_both_values(self):
+        sel = self.selection(
+            kind='comparison', state='ok', period={'start': '2026-11-01', 'end': '2026-11-30'},
+            answer=[{'metric': 'sales', 'value': 80070}],
+            comparison={'type': 'change', 'metric': 'sales', 'before': 61030, 'after': 80070,
+                        'before_period': {'start': '2026-10-01', 'end': '2026-10-31'},
+                        'after_period': {'start': '2026-11-01', 'end': '2026-11-30'}},
+            note={'type': 'change_cause', 'label': 'Nevresim Takımı', 'value': 15600},
+            chart={'type': 'pair', 'figures': [{'metric': 'sales', 'value': 61030, 'label': 'a'},
+                                               {'metric': 'sales', 'value': 80070, 'label': 'b'}]},
+            buttons=[{'action': 'show_changed_products'}])
+        written = write(sel, {'request': {}}, TODAY)
+        self.assertEqual(written['text'], "Kasım'da 80.070 TL sattınız.\n"
+                                          "Ekim'e göre satışınız 19.040 TL (%31) arttı (61.030 TL → 80.070 TL).\n"
+                                          "Artışın en büyük kaynağı Nevresim Takımı (+15.600 TL).")
+        self.assertEqual(written['buttons'], ['Hangi ürünler değişti'])
+
+    def test_period_after_the_file_and_month_without_records(self):
+        after = self.selection(kind='total', state='outside_file', period={'start': '2027-01-01', 'end': '2027-01-31'},
+                               answer=[])
+        self.assertEqual(write(after, {'request': {}}, TODAY)['text'].splitlines()[0],
+                         "Ocak 2027 için kaydınız yok: dosyanız 8 Aralık 2026'da bitiyor.")
+        empty = self.selection(kind='total', state='no_records', period={'start': '2026-08-01', 'end': '2026-08-31'},
+                               answer=[])
+        self.assertEqual(write(empty, {'request': {}}, TODAY)['text'],
+                         'Ağustos için dosyada kayıt yok.\nDosyanız 1 Haziran 2026 – 8 Aralık 2026 arasını kapsıyor; '
+                         'o dönemde satış yaptıysanız verisini yükleyin.')
+
+    def test_other_days_and_profit_losses(self):
+        sel = self.selection(kind='total', state='ok', period={'start': '2026-12-05', 'end': '2026-12-05'},
+                             answer=[{'metric': 'profit', 'value': -150}])
+        self.assertEqual(write(sel, {'request': {}}, TODAY)['text'], '5 Aralık Cumartesi günü 150 TL zarar ettiniz.')
+
+
+class SlotAnswerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.path = data.write_dataset(Path(cls.folder.name) / 'eval_data.csv')
+        cls.config = ImportConfig(mapping=dict(data.COLUMNS), mapping_reviewed=True, currency='TRY',
+                                  allow_returns=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def answer(self, call, **options):
+        return answer_with_tools('q', self.path, self.config, data.TODAY, transport=_transport([call]),
+                                 returns_rule=data.RETURN_RULE, **options)
+
+    def test_present_gives_slot_text_buttons_chart_and_details_with_hidden_notes(self):
+        result = self.answer(CALLS[20][0], present=True)
+        case = next(c for c in golden_cases() if c['id'] == 20)
+        self.assertEqual((result['text'], result['buttons']), (case['answer'], case['buttons']))
+        self.assertEqual(result['chart']['type'], 'hbar')
+        self.assertEqual(result['selection'], expected_selection(20).model_dump(mode='json'))
+        self.assertTrue(result['details'].startswith("Diğer notlar:\n- Duvar Saati Kasım'da size 300 TL zarar"))
+        self.assertEqual(result['next_analysis'], 'answer_details')
+
+    def test_model_does_not_write_slot_answers_even_with_summary_on(self):
+        def send(payload):  # ilk istek araç seçimi; ikinci bir model isteği gelmemeli
+            send.calls += 1
+            return _transport([{'metric': 'sales', 'period': _month(1)}])(payload)
+        send.calls = 0
+        result = answer_with_tools('q', self.path, self.config, data.TODAY, transport=send,
+                                   returns_rule=data.RETURN_RULE, present=True, summarize=True)
+        self.assertEqual(send.calls, 1)
+        self.assertEqual(result['text'].splitlines()[0], "Kasım'da 80.070 TL sattınız.")
+        self.assertNotIn('summary', result)
+
+    def test_shapes_outside_scope_keep_the_old_path(self):
+        result = self.answer({'metric': 'sales', 'period': _month(1), 'filters': {'region': ['Ankara']}},
+                             present=True)
+        self.assertNotIn('selection', result)
+
+    def test_without_present_nothing_changes(self):
+        result = self.answer(CALLS[20][0])
+        self.assertNotIn('selection', result)
+        self.assertNotEqual(result['text'], next(c for c in golden_cases() if c['id'] == 20)['answer'])
+
+    def test_clipped_period_states_the_covered_range_and_the_file_start(self):
+        """Eval #8: "Yılbaşından beri" — dosya 1 Haziran'da başlıyor, Ağustos kayıtsız."""
+        result = self.answer({'metric': 'sales', 'period': {'type': 'year_to_date'}}, present=True)
+        self.assertEqual(result['text'], "1 Haziran 2026 – 8 Aralık 2026'da 377.440 TL sattınız.\n"
+                                         "Dosyanız 1 Haziran 2026'da başlıyor ve Ağustos için kayıt yok; bu sonuç "
+                                         "yalnızca kaydı olan aylardan hesaplandı.")
+        self.assertEqual(result['selection']['note']['outside_file'],
+                         ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05'])
+
+    def test_written_answers_keep_the_three_line_rule(self):
+        for call in ({'metric': 'sales', 'period': _month(1), 'compare_to': _month(2)},
+                     {'metric': 'profit', 'period': {'type': 'relative_day', 'days_ago': 1}},
+                     {'metric': 'units', 'period': _month(1)},
+                     {'metric': 'profit', 'period': {'type': 'unspecified'}, 'group_by': 'month'}):
+            with self.subTest(call=call):
+                result = self.answer(call, present=True)
+                self.assertIn('selection', result)
+                self.assertEqual(problems(result['text'], {'must': [], 'banned': []}), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -204,9 +204,13 @@ class SummarySettingTests(_InsightFile):
         return send.call_count, stdout.getvalue()
 
     def test_cli_shows_summary_by_default(self):
-        calls, text = self.cli()
-        self.assertEqual(calls, 2)
-        self.assertTrue(text.startswith(GOOD))
+        # Ayar varsayılan açık. Bu soru yuvalı cevapla gösterildiği için model metin yazmaz (tek istek); özet yalnızca
+        # yuvalı cevabın kapsamı dışındaki sorularda istenir.
+        with patch('src.sales_tools.answer_with_tools', wraps=answer_with_tools) as spy:
+            calls, text = self.cli()
+        self.assertTrue(spy.call_args.kwargs['summarize'])
+        self.assertEqual(calls, 1)
+        self.assertNotIn(GOOD, text)
 
     def test_cli_flag_and_setting_turn_it_off(self):
         for extra, env in ((('--no-summary',), 'on'), ((), 'off')):

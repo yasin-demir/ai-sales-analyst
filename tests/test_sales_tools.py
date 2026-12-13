@@ -334,7 +334,7 @@ class CliToolsTests(unittest.TestCase):
         # Özet ayrı test edilir (test_summary); burada yalnızca araç seçimi ölçülür.
         code, stdout, send = self.run_cli('--tools', '--no-summary', '--output', str(output), reply=reply)
         self.assertEqual(code, 0)
-        self.assertIn('10.000 TL arttı (%25,00)', stdout)
+        self.assertIn("Eylül'e göre satışınız 10.000 TL (%25) arttı (40.000 TL → 50.000 TL).", stdout)
         self.assertIn('tools', send.call_args.args[0])
         self.assertEqual(json.loads(output.read_text(encoding='utf-8'))['status'], 'ok')
 

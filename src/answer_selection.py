@@ -44,6 +44,14 @@ def _round(value):
     return int(math.floor(value + 0.5))
 
 
+def _round_money(value):
+    """Olağan aralık bir tahmin: iki anlamlı basamak yeter (3.713 → 3.700, 599 → 600, 85 → 85)."""
+    if abs(value) < 100:
+        return _round(value)
+    step = 10 ** (len(str(int(abs(value)))) - 2)
+    return _round(value / step) * step
+
+
 def _number(value):
     """Tam sayı olan değerler int (sözleşme katı tip ister; 1410.0 yerine 1410)."""
     value = float(value)
@@ -129,7 +137,8 @@ def _typical_range(metric, frame, day):
     daily = window.groupby(window.date.dt.normalize()).apply(lambda rows: _value(rows, metric))
     if len(daily) < MIN_BASELINE_DAYS:
         return None
-    low, high = _round(daily.quantile(0.25)), _round(daily.quantile(0.75))
+    rounding = _round if metric in ('orders', 'units') else _round_money
+    low, high = rounding(daily.quantile(0.25)), rounding(daily.quantile(0.75))
     first = (stamp - pd.Timedelta(days=BASELINE_DAYS)).date().isoformat()
     last = (stamp - pd.Timedelta(days=1)).date().isoformat()
     return {'type': 'typical_range', 'metric': metric, 'low': low, 'high': high, 'basis': _span(first, last)}
@@ -186,7 +195,9 @@ def _notes(kind, state, item, v2_result, frame, period, figures):
         missing |= set(v2_result['compare_coverage']['months_without_records'])
     if kind == 'trend':
         missing &= set(_full_months(period['start'], period['end']))
-    candidates = [{'type': 'missing_months', 'months': sorted(missing)}] if missing else []
+    outside = sorted(set(v2_result['coverage']['months_outside_file']) - set(_months(period['start'], period['end'])))
+    candidates = [{'type': 'missing_months', 'months': sorted(missing), 'outside_file': outside}] if (
+        missing or outside) else []
     # Kârı cevapta zaten yazan ürünün zarar notu aynı rakamı tekrar eder: aday olmaz.
     shown = {f['label'] for f in figures if f['metric'] == 'profit' and f.get('label')}
     candidates += [note for note in _loss_notes(frame, period) if note['label'] not in shown]
@@ -248,7 +259,7 @@ def _alternative_compare(item, v2_result):
     return {'action': 'compare', 'period': pick(now_months), 'compare_to': pick(before_months)}
 
 
-def _buttons(kind, state, item, v2_result, note, hidden):
+def _buttons(kind, state, item, v2_result, note, hidden, figures):
     file = v2_result['coverage']['file']
     if state in ('outside_file', 'no_records'):
         latest = _last_full_month(file)
@@ -256,7 +267,8 @@ def _buttons(kind, state, item, v2_result, note, hidden):
     if state == 'insufficient_data':
         alternative = _alternative_compare(item, v2_result)
         return [{'action': 'upload_file'}] + ([alternative] if alternative else [])
-    losses = any(n['type'] == 'loss' for n in [note, *hidden] if n)
+    losses = any(n['type'] == 'loss' for n in [note, *hidden] if n) or any(
+        f['metric'] == 'profit' and f['value'] is not None and f['value'] < 0 for f in figures)
     if kind == 'count':
         return [{'action': 'show_orders' if item['metric'] == 'orders' else 'show_products'}]
     if kind == 'total':
@@ -284,7 +296,7 @@ def select(item, v2_result, frame):
         figures, comparison = [], None
         note, hidden = None, []
     else:
-        period = _span(item['period']['start'], item['period']['end'])
+        period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
         if kind == 'trend':
             full = _full_months(period['start'], period['end'])
             if not full:
@@ -297,5 +309,5 @@ def select(item, v2_result, frame):
         'kind': kind, 'state': state, 'period': period, 'file': _span(file['start'], file['end']),
         'answer': figures, 'comparison': comparison, 'note': note, 'hidden_notes': hidden,
         'chart': None if state in ('outside_file', 'no_records') else _chart(kind, state, item, frame, figures),
-        'buttons': _buttons(kind, state, item, v2_result, note, hidden),
+        'buttons': _buttons(kind, state, item, v2_result, note, hidden, figures),
     })

@@ -68,6 +68,11 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual([f.label for f in got.answer][:2], ['Çaydanlık', 'Duvar Saati'])
         self.assertIsNone(got.note)
         self.assertEqual(got.hidden_notes, [])
+        self.assertEqual([b.action for b in got.buttons], ['show_products', 'show_loss_products'])
+
+    def test_money_typical_range_is_rounded_to_two_significant_digits(self):
+        got = self.selection({'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 0}})
+        self.assertEqual((got.comparison.low, got.comparison.high), (1100, 3700))
 
     def test_shapes_outside_scope_return_none(self):
         for call in ({'metric': 'margin', 'period': _month(1)},
