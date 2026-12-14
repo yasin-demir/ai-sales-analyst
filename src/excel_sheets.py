@@ -3,6 +3,8 @@
 Trendyol dışa aktarmalarında başlık her zaman ilk satırda değil (bazılarında ilk satır KVKK uyarısı) ve boş hücreler
 '-' ile yazılabiliyor. Okuyucular bu modülü kullanır; dosyaya özgü sütun bilgisi okuyucuda kalır.
 """
+from datetime import date, datetime
+
 import pandas as pd
 
 from .importing import normalized
@@ -60,3 +62,36 @@ def optional_columns(raw, index, headers):
     """Başlık satırında bulunan isteğe bağlı başlıklar → {başlık: sütun sırası}; olmayanlar atlanır."""
     cells = [normalized(cell) if text(cell) else None for cell in raw.iloc[index]]
     return {header: cells.index(normalized(header)) for header in headers if normalized(header) in cells}
+
+
+def number(value):
+    """Tutar hücresi → float; boş → None. Sayı hücresi olduğu gibi. Metinde ondalık ayırıcı son gelen ayırıcıdır:
+    '1234.56', '1234,56', '1.234,56' ve '1,234.56' hepsi 1234.56. Sayı değilse ValueError."""
+    if isinstance(value, bool):
+        raise ValueError(value)
+    if isinstance(value, (int, float)):
+        return None if pd.isna(value) else float(value)
+    cell = text(value)
+    if cell is None:
+        return None
+    cleaned = cell.replace('TL', '').replace('₺', '').replace(' ', '')
+    if ',' in cleaned and '.' in cleaned:
+        decimal = ',' if cleaned.rfind(',') > cleaned.rfind('.') else '.'
+        cleaned = cleaned.replace('.' if decimal == ',' else ',', '').replace(decimal, '.')
+    else:
+        cleaned = cleaned.replace(',', '.')
+    return float(cleaned)
+
+
+def day(value):
+    """Tarih hücresi veya '14.03.2026 12:34' gibi gün-ay-yıl metni → saatsiz Timestamp; boş → NaT.
+    Tarih değilse ValueError."""
+    if isinstance(value, (datetime, date, pd.Timestamp)):
+        return pd.Timestamp(value).normalize()
+    cell = text(value)
+    if cell is None:
+        return pd.NaT
+    parsed = pd.to_datetime(cell, dayfirst=True, errors='coerce')
+    if pd.isna(parsed):
+        raise ValueError(value)
+    return parsed.normalize()

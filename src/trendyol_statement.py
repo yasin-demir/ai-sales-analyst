@@ -21,11 +21,9 @@ Kararlar (kullanıcıyla, 14 Aralık 2026):
     `unknown_labels` ile bildirilir.
 """
 from dataclasses import dataclass, field
-from datetime import date, datetime
-
 import pandas as pd
 
-from .excel_sheets import SheetError, find_sheet, text as _text
+from .excel_sheets import SheetError, day, find_sheet, number, text as _text
 from .importing import normalized
 
 
@@ -105,33 +103,23 @@ def row_type(label):
 
 
 def _amount(value, row_number, header):
-    """Borç / Alacak hücresi: boş = 0; sayı hücresi olduğu gibi; metinde Türkçe biçim (1.234,56) de olur."""
-    if value is None or (isinstance(value, float) and pd.isna(value)):
-        return 0.0
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    text = str(value).strip().replace('TL', '').replace(' ', '')
-    if _text(text) is None:
-        return 0.0
-    if ',' in text:
-        text = text.replace('.', '').replace(',', '.')
+    """Borç / Alacak hücresi: boş = 0; metinde Türkçe biçim (1.234,56) de olur."""
     try:
-        return float(text)
+        amount = number(value)
     except ValueError:
         raise StatementError(f"{row_number}. satırdaki '{header}' değeri sayı değil: {value!r}") from None
+    return amount or 0.0
 
 
 def _day(value, row_number, header, required):
     """Tarih hücresi veya '14.03.2026 12:34' gibi metin → saatsiz Timestamp."""
-    text = _text(value) if not isinstance(value, (datetime, date, pd.Timestamp)) else value
-    if text is None:
-        if required:
-            raise StatementError(f"{row_number}. satırda '{header}' boş.")
-        return pd.NaT
-    parsed = pd.to_datetime(text, dayfirst=True, errors='coerce') if isinstance(text, str) else pd.Timestamp(text)
-    if pd.isna(parsed):
-        raise StatementError(f"{row_number}. satırdaki '{header}' tarih değil: {value!r}")
-    return parsed.normalize()
+    try:
+        parsed = day(value)
+    except ValueError:
+        raise StatementError(f"{row_number}. satırdaki '{header}' tarih değil: {value!r}") from None
+    if pd.isna(parsed) and required:
+        raise StatementError(f"{row_number}. satırda '{header}' boş.")
+    return parsed
 
 
 def read_statement(path):
