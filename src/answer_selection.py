@@ -24,6 +24,7 @@ import math
 import pandas as pd
 
 from .contracts_v2 import LOSS_THRESHOLD, Selection, note_rank
+from .date_text import period_words
 from .importing import order_options, prepare, read_input
 
 BASELINE_DAYS = 28
@@ -253,8 +254,8 @@ def _chart(kind, state, item, frame, figures, comparison=None):
     if kind == 'comparison':
         before, after = comparison['before_period'], comparison['after_period']
         return {'type': 'pair', 'figures': [
-            {'metric': item['metric'], 'value': comparison['before'], 'label': f"{before['start']}/{before['end']}"},
-            {'metric': item['metric'], 'value': comparison['after'], 'label': f"{after['start']}/{after['end']}"}]}
+            {'metric': item['metric'], 'value': comparison[side],
+             'label': period_words(span['start'], span['end'])} for side, span in (('before', before), ('after', after))]}
     return None
 
 

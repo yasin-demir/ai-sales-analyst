@@ -4,6 +4,7 @@ from datetime import date
 from math import isfinite
 from pathlib import Path
 
+from .date_text import day_words, period_words, table_date
 from .importing import prepare, read_input
 from .questions import apply_filters, summarize_sales
 from .returns import _returned_rows, _validate_rule
@@ -40,7 +41,7 @@ def period_sales_answer(path, config, period, *, sales_total_per_order=False, re
     period_rows = apply_filters(frame, period)
     selected = period_rows
     if selected.empty:
-        return {**result, 'text': f'{start} – {end} aralığı için dosyada satış kaydı yok.'}
+        return {**result, 'text': f'{period_words(start, end)} dönemi için dosyada satış kaydı yok.'}
 
     cancelled_records = 0
     if returns_rule is not None:
@@ -76,7 +77,7 @@ def period_sales_answer(path, config, period, *, sales_total_per_order=False, re
         return {**result, 'text': 'Bu dönemin satış toplamı hesaplanamadı.'}
 
     amounts = ', '.join(map(_sales_amount, totals))
-    lines = [f'{start} – {end} arasında dosyadaki toplam satışın {amounts}.', '',
+    lines = [f'{period_words(start, end)} döneminde dosyadaki toplam satışın {amounts}.', '',
              f'Dayanak: {Path(path).name} dosyasındaki “{config.mapping["sales"]}” sütununu '
              f'“{config.mapping["date"]}” tarihine göre filtreleyip topladım. Hesapta {len(selected)} kayıt var.']
     if sales_total_per_order:
@@ -107,7 +108,7 @@ def period_sales_answer(path, config, period, *, sales_total_per_order=False, re
                     continue
                 highest = max(row['amount'] for row in rows)
                 leaders = [row['date'] for row in rows if row['amount'] == highest]
-                peak = leaders[0] if len(leaders) == 1 else f'{len(leaders)} gün eşit'
+                peak = table_date(leaders[0]) if len(leaders) == 1 else f'{len(leaders)} gün eşit'
                 summary_table.append((('TL' if unit == 'TRY' else unit) or 'Dosya birimi', str(len(rows)),
                                       _sales_amount({**total, 'amount': total['amount'] / len(rows)}),
                                       f'{_sales_amount({**total, "amount": highest})} ({peak})'))
@@ -115,14 +116,14 @@ def period_sales_answer(path, config, period, *, sales_total_per_order=False, re
         if day_count == 1:
             # Tek günlük dönemde "hepsi o gün" bilgi değil. Eskiden "dosyadaki satışın tamamı" yazıyordu: yanlıştı.
             if period['start'] != period['end']:
-                lines.extend(['', f'Yorum: Bu dönemdeki satışın tamamı {by_day.day.iloc[0]} tarihinde yapıldı.'])
+                lines.extend(['', f'Yorum: Bu dönemdeki satışın tamamı {day_words(by_day.day.iloc[0])} tarihinde yapıldı.'])
         else:
             observation = f'Bu toplam, dosyada satış kaydı olan {day_count} farklı güne dayanıyor.'
             if len(totals) == 1:
                 leaders = by_day.loc[by_day.sales.eq(by_day.sales.max()), 'day']
                 if len(leaders) == 1:
                     leading = next(row for row in daily_sales if row['date'] == leaders.iloc[0])
-                    observation += f' En yüksek günlük tutar {leading["date"]} tarihinde {_sales_amount(leading)}.'
+                    observation += f' En yüksek günlük tutar {day_words(leading["date"])} tarihinde {_sales_amount(leading)}.'
                     average = totals[0]['amount'] / day_count
                     if average > 0 and leading['amount'] / average >= 1.2:
                         ratio = f'{leading["amount"] / average:.1f}'.replace('.', ',')
@@ -140,11 +141,11 @@ def period_sales_answer(path, config, period, *, sales_total_per_order=False, re
 def daily_sales_answer(previous):
     """Aynı dönemin onaylı satış kayıtlarından hesaplanan gün toplamlarını göster."""
     period, rows = previous['period'], previous['daily_sales']
-    lines = [f'{period["start"]} – {period["end"]} için gün gün satış tutarları.', '',
+    lines = [f'{period_words(period["start"], period["end"])} için gün gün satış tutarları.', '',
              'Dayanak: Önceki satış hesabındaki kayıtları satış tarihine göre grupladım.',
              *_daily_sales_table(rows)]
     return {'status': 'ok', 'period': period, 'daily_sales': rows, 'text': '\n'.join(lines)}
 
 
 def _daily_sales_table(rows):
-    return _aligned_table([('Tarih', 'Satış tutarı')] + [(row['date'], _sales_amount(row)) for row in rows])
+    return _aligned_table([('Tarih', 'Satış tutarı')] + [(table_date(row['date']), _sales_amount(row)) for row in rows])

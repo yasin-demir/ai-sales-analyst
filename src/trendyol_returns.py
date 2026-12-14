@@ -4,6 +4,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from .answer_details import offer_details
+from .date_text import period_words, table_date
 from .importing import ImportConfig, normalized, parse_number, read_input
 from .sales_assistant import _aligned_table
 
@@ -102,13 +103,13 @@ def trendyol_returns_answer(path, period, event, *, offer_daily=True):
             record['duplicate_source_row'] = True
         records.append(record)
 
-    bounds = f'{start.isoformat()} – {end.isoformat()}'
+    bounds = period_words(start, end)
     event_label = 'satıcıya ulaşan iadeler' if event == 'received' else 'açılan iade talepleri'
     notes = []
     if invalid_rows:
         notes.append(f'{len(invalid_rows)} kayıtta tarih veya barkod okunamadı. Özet bu kayıtları içermiyor.')
     if not records:
-        text = '\n'.join([f'{bounds} arasında dosyada {event_label} için kayıt bulunamadı.', *notes])
+        text = '\n'.join([f'{bounds} döneminde dosyada {event_label} için kayıt bulunamadı.', *notes])
         return {**result, 'status': 'partial' if invalid_rows else 'ok',
                 'invalid_source_rows': invalid_rows, 'text': text}
 
@@ -139,7 +140,7 @@ def trendyol_returns_answer(path, period, event, *, offer_daily=True):
 
     evidence = [('Dosya kaydı', 'Teslim tarihi' if event == 'received' else 'Talep tarihi', 'Sipariş no', 'Barkod')]
     for row in records[:5]:
-        evidence.append((str(row['record']), row['date'], row['order_id'] or '—', row['product_id']))
+        evidence.append((str(row['record']), table_date(row['date']), row['order_id'] or '—', row['product_id']))
     summary = f"Bu dönemde {event_label} için dosyada {len(records)} kayıt var. "
     summary += (f"Bu kayıtlar {products[0]['product_id']} barkodlu ürüne ait." if len(products) == 1
                 else f'Bu kayıtlar {len(products)} farklı barkoda ait.')
@@ -165,9 +166,9 @@ def trendyol_returns_answer(path, period, event, *, offer_daily=True):
     days = Counter(row['date'] for row in records)
     if offer_daily and len(days) > 1:
         return offer_details(answer, 'İade kayıtlarının günlere dağılımını göstereyim mi?',
-                             '\n'.join([f'{bounds} arasında gün gün {event_label} kayıtları.',
+                             '\n'.join([f'{bounds} döneminde gün gün {event_label} kayıtları.',
                                         *_aligned_table([('Tarih', 'İade kaydı')] +
-                                        [(day, str(count)) for day, count in sorted(days.items())])]),
+                                        [(table_date(day), str(count)) for day, count in sorted(days.items())])]),
                              'İade kayıtlarını gün gün göster', 'Gün gün göster', kind='event_days')
     return answer
 
@@ -307,7 +308,7 @@ def match_trendyol_sales(returns, sales_path):
         summary += f' {other} kayıtta sipariş bilgisi veya tarih doğrulanamadı.'
     date_label = 'Teslim tarihi' if returns['date_basis'] == 'received' else 'Talep tarihi'
     period = returns['period']
-    bounds = f"{period['start']} – {period['end']}"
+    bounds = period_words(period['start'], period['end'])
     basis = ('Dayanak: İade ve satış dosyalarını sipariş numarası ve barkodla, '
              'iki dosyada da kalem kimliği varsa kalem kimliğiyle karşılaştırdım.')
     lines = [bounds, '', summary, '', basis, *_matches_table(matches, date_label, limit=10),
@@ -320,7 +321,7 @@ def match_trendyol_sales(returns, sales_path):
               'text': '\n'.join(lines)}
     unresolved = [row for row in matches if row['status'] != 'matched']
     if unresolved:
-        details = [f'{bounds} arasında eşleşmeyen {len(unresolved)} iade kaydı.', basis,
+        details = [f'{bounds} döneminde eşleşmeyen {len(unresolved)} iade kaydı.', basis,
                    *_matches_table(unresolved, date_label, limit=20)]
         if len(unresolved) > 20:
             details.append('İlk 20 kayıt gösteriliyor. Önceki eşleştirme çıktısında tüm kayıtlar yer alıyor.')
@@ -344,6 +345,6 @@ def _matches_table(matches, date_label, *, limit):
             sale_records = ', '.join(map(str, candidates[:3]))
             if len(candidates) > 3:
                 sale_records += f' +{len(candidates) - 3}'
-        table.append((row['order_id'] or '—', row['barcode'], row['sale_date'] or '—', row['return_date'],
+        table.append((row['order_id'] or '—', row['barcode'], table_date(row['sale_date']), table_date(row['return_date']),
                       sale_records, str(row['return_record']), status_names[row['status']]))
     return _aligned_table(table)

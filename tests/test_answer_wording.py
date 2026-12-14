@@ -61,7 +61,7 @@ class WholeFileClaimTests(_File):
 
     def test_one_sales_day_in_a_longer_period_speaks_of_the_period(self):
         answer = period_sales_answer(self.path, self.config, {'start': '2026-12-01', 'end': '2026-12-08'})
-        self.assertIn('Bu dönemdeki satışın tamamı 2026-12-03 tarihinde yapıldı.', answer['text'])
+        self.assertIn('Bu dönemdeki satışın tamamı 3 Aralık 2026 tarihinde yapıldı.', answer['text'])
         self.assertNotIn('Dosyadaki satış', answer['text'])
 
     def test_product_filter_does_not_say_all_units_belong_to_the_product(self):

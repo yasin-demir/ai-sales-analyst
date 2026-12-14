@@ -10,34 +10,10 @@ from calendar import monthrange
 from datetime import date
 from pathlib import Path
 
+from .date_text import MONTH_NAMES, joined, month_runs  # noqa: F401 (yeniden dışa aktarım)
 from .query_rank import RANK_METRICS, _formatter, _period_label, load_period_frame
 from .returns import returns_note
 from .sales_assistant import _number
-
-MONTH_NAMES = ('Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
-               'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık')
-
-
-def month_runs(months):
-    """['2026-01', '2026-02', '2026-03', '2026-06'] → ['Ocak – Mart 2026', 'Haziran 2026']."""
-    runs = []
-    for text in months:
-        year, month = int(text[:4]), int(text[5:])
-        index = year * 12 + month - 1
-        if runs and runs[-1][1] == index - 1:
-            runs[-1][1] = index
-        else:
-            runs.append([index, index])
-
-    def name(index, with_year=True):
-        return MONTH_NAMES[index % 12] + (f' {index // 12}' if with_year else '')
-
-    return [name(first) if first == last else
-            f'{name(first, first // 12 != last // 12)} – {name(last)}' for first, last in runs]
-
-
-def joined(names):
-    return ', '.join(names[:-1]) + ' ve ' + names[-1] if len(names) > 1 else names[0]
 
 
 def calendar_months(period):

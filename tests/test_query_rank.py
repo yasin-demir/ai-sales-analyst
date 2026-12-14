@@ -151,7 +151,7 @@ class QueryRoutingTests(_SalesFile):
         item = result['results'][0]
         self.assertEqual(item['period'], {'start': '2026-10-20', 'end': '2026-11-20', 'rule': 'whole_file'})
         self.assertTrue(result['text'].startswith(
-            'Dosyadaki tüm dönem (2026-10-20 – 2026-11-20; soruda dönem belirtilmediği için)'))
+            'Dosyadaki tüm dönem (20 Ekim 2026 – 20 Kasım 2026; soruda dönem belirtilmediği için)'))
         self.assertEqual(item['answer']['rankings'][0]['rows'][0], {
             'rank': 1, 'label': 'Masa', 'value': -300.0, 'share_percent': None})
         self.assertNotIn('99.999', result['text'])

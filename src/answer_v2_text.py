@@ -8,27 +8,7 @@
 from calendar import monthrange
 from datetime import date
 
-from .query_trend import MONTH_NAMES, joined, month_runs
-
-
-def day_words(value):
-    day = date.fromisoformat(value) if isinstance(value, str) else value
-    return f'{day.day} {MONTH_NAMES[day.month - 1]} {day.year}'
-
-
-def period_words(start, end):
-    """'Kasım 2026', 'Ocak – Aralık 2025', '8 Aralık 2026', '1 Haziran 2026 – 30 Kasım 2026'."""
-    start = date.fromisoformat(start) if isinstance(start, str) else start
-    end = date.fromisoformat(end) if isinstance(end, str) else end
-    if start == end:
-        return day_words(start)
-    if start.day == 1 and end.day == monthrange(end.year, end.month)[1]:
-        months, year, month = [], start.year, start.month
-        while (year, month) <= (end.year, end.month):
-            months.append(f'{year}-{month:02d}')
-            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-        return joined(month_runs(months))
-    return f'{day_words(start)} – {day_words(end)}'
+from .date_text import MONTH_NAMES, day_words, joined, month_runs, period_words  # noqa: F401 (yeniden dışa aktarım)
 
 
 def _span(cov):

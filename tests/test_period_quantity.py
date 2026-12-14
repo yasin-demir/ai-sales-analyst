@@ -62,9 +62,9 @@ class PeriodQuantityTests(unittest.TestCase):
         self.assertIn('Bu cevapta kullanılabilen takip: günlük, ürünler', stdout.getvalue())
         self.assertNotIn('previous_month_comparison', answer)
         self.assertEqual(stdout.getvalue().count('günlere göre satış adedi'), 2)
-        self.assertRegex(stdout.getvalue(), r'2026-11-01\s+Urun A\s+6\b')
-        self.assertRegex(stdout.getvalue(), r'2026-11-01\s+Urun B\s+1\b')
-        self.assertRegex(stdout.getvalue(), r'2026-11-29\s+Urun B\s+3\b')
+        self.assertRegex(stdout.getvalue(), r'01\.11\.2026\s+Urun A\s+6\b')
+        self.assertRegex(stdout.getvalue(), r'01\.11\.2026\s+Urun B\s+1\b')
+        self.assertRegex(stdout.getvalue(), r'29\.11\.2026\s+Urun B\s+3\b')
         self.assertIn('Gün toplamları', stdout.getvalue())
 
     def test_cancelled_rows_and_returns_are_attributed_to_original_sale_date(self):
@@ -81,7 +81,7 @@ class PeriodQuantityTests(unittest.TestCase):
         self.assertIn('Bunların 2 adedi iade edildi, geriye 11 adet kaldı.', answer['text'])
         self.assertEqual([row['returned_quantity'] for row in answer['sales_units_by_day']], [2, 0])
         daily = answer_natural_language(self.path, config, 'günlük', date(2026, 12, 7), previous=answer)
-        self.assertRegex(daily['text'], r'2026-11-01\s+Gömlek \(A\)\s+8\s+2\s+6\b')
+        self.assertRegex(daily['text'], r'01\.11\.2026\s+Gömlek \(A\)\s+8\s+2\s+6\b')
         product = answer_natural_language(self.path, config, 'ürünler', date(2026, 12, 7), previous=answer)
         self.assertEqual(product['period'], PERIOD)
         self.assertIn('Gömlek (A)', product['text'])

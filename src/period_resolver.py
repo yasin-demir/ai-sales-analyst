@@ -7,6 +7,8 @@ from copy import deepcopy
 from datetime import date, timedelta
 import re
 
+from .date_text import day_words
+
 
 PERIOD_TYPES = (
     'relative_month', 'relative_day', 'date', 'month', 'year', 'year_to_date',
@@ -148,7 +150,7 @@ def resolve_period_spec(spec, reference_date):
         end = previous_end.replace(day=min(reference_date.day, previous_end.day))
 
     if start > reference_date:
-        raise PeriodError(f'Bu tarih henüz gelmedi: {start.isoformat()}')
+        raise PeriodError(f'Bu tarih henüz gelmedi: {day_words(start)}')
     return {'start': start, 'end': min(end, reference_date)}
 
 

@@ -3,6 +3,7 @@ from collections import Counter
 from pathlib import Path
 
 from .answer_details import offer_details
+from .date_text import day_words, period_words, table_date
 from .sales_assistant import _aligned_table, _number
 from .trendyol_returns import _excel_day, match_return_records, read_trendyol_sales, trendyol_returns_answer
 
@@ -54,7 +55,7 @@ def trendyol_return_rate(path, sales_file, sale_period, reference_date):
         return {**result, 'duplicate_sales': duplicate_sales,
                 'text': 'Seçilen ayda yinelenen satış kayıtları var. Satış adedi doğrulanınca iade oranı hesaplanabilir.'}
     if not cohort:
-        return {**result, 'status': 'insufficient_data', 'text': f'{start} – {end} arasında geçerli satış bulunamadı.'}
+        return {**result, 'status': 'insufficient_data', 'text': f'{period_words(start, end)} döneminde geçerli satış bulunamadı.'}
 
     # Mart satışının Nisan teslimini de saymak için iade aralığı hesap gününe kadar açık kalır.
     returns = trendyol_returns_answer(path, {'start': start, 'end': as_of}, 'received', offer_daily=False)
@@ -133,9 +134,9 @@ def trendyol_return_rate(path, sales_file, sale_period, reference_date):
     table.extend((row['product_id'], str(row['sold']), str(row['returned']), _format_rate(row['rate_percent']))
                  for row in products)
     lines = [
-        f'Satış dönemi: {start} – {end}',
-        f'Dosyalara göre {start} – {end} arasında sattığın {total_sold} üründen {total_returned} adedi '
-        f'{as_of} tarihine kadar sana geri ulaştı. İade oranı {_format_rate(rate)}.',
+        f'Satış dönemi: {period_words(start, end)}',
+        f'Dosyalara göre {period_words(start, end)} döneminde sattığın {total_sold} üründen {total_returned} adedi '
+        f'{day_words(as_of)} tarihine kadar sana geri ulaştı. İade oranı {_format_rate(rate)}.',
         'Dayanak: Satış ve iade Excel’lerinde eşleşen, satıcıya ulaşmış iade adetlerini dönemin satış adedine böldüm.',
     ]
     if total_returned:
@@ -163,7 +164,7 @@ def trendyol_return_rate(path, sales_file, sale_period, reference_date):
     if total_returned:
         focus = {row['product_id'] for row in volume_leaders}
         matches = [row for row in included if row['barcode'] in focus]
-        details = [f'{start} – {end} satışlarından {as_of} tarihine kadar en çok iade görülen ürünlerin kayıtları.',
+        details = [f'{period_words(start, end)} satışlarından {day_words(as_of)} tarihine kadar en çok iade görülen ürünlerin kayıtları.',
                    f'Dayanak: {len(matches)} eşleşmiş iade kaydı.', *_return_evidence(matches[:20])]
         if len(matches) > 20:
             details.append('İlk 20 kayıt gösteriliyor.')
@@ -177,7 +178,7 @@ def _return_evidence(rows):
     headers = ('Barkod', 'İade kaydı', 'Satış kaydı', 'Sipariş no', 'Satış tarihi', 'Teslim tarihi', 'İade adedi')
     return _aligned_table([headers] + [
         (row['barcode'], str(row['return_record']), str(row['sale_record']), row['order_id'],
-         row['sale_date'], row['return_date'], str(row['quantity'])) for row in rows
+         table_date(row['sale_date']), table_date(row['return_date']), str(row['quantity'])) for row in rows
     ])
 
 

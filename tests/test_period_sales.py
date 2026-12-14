@@ -52,7 +52,7 @@ class PeriodSalesTests(unittest.TestCase):
         self.assertIn('2.000 TL', stdout.getvalue())
         self.assertIn('Dayanak: sales.xlsx dosyasındaki “Satış Tutarı”', stdout.getvalue())
         self.assertIn('Yorum: Bu toplam, dosyada satış kaydı olan 2 farklı güne dayanıyor.', stdout.getvalue())
-        self.assertIn('En yüksek günlük tutar 2026-11-01 tarihinde 1.200 TL.', stdout.getvalue())
+        self.assertIn('En yüksek günlük tutar 1 Kasım 2026 tarihinde 1.200 TL.', stdout.getvalue())
         self.assertIn('Satış tutarı', stdout.getvalue())
         self.assertNotIn('Günlük tablonun tamamını göstereyim mi?', answer['text'])
 
@@ -81,7 +81,7 @@ class PeriodSalesTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(model.call_count, 2)
         self.assertIn('7 adet ürün sattın.', stdout.getvalue())
-        self.assertIn('2024-02-01 – 2024-02-29 arasında dosyadaki toplam satışın 350 TL.', stdout.getvalue())
+        self.assertIn('Şubat 2024 döneminde dosyadaki toplam satışın 350 TL.', stdout.getvalue())
         self.assertEqual(answer['period'], {'start': '2024-02-01', 'end': '2024-02-29'})
         self.assertEqual(answer['daily_sales'], [{'date': '2024-02-01', 'currency': 'TRY', 'amount': 100.0},
                                                 {'date': '2024-02-29', 'currency': 'TRY', 'amount': 250.0}])

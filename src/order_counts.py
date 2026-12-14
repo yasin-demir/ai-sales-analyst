@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from .answer_details import offer_details
+from .date_text import period_words
 from .importing import parse_number, parse_source_date, prepare, read_input
 from .sales_assistant import _amount
 
@@ -47,7 +48,7 @@ def order_count_answer(path, config, period, *, one_row_per_order=False, count_c
     in_period = dates.between(start, end)
     selected = raw.loc[in_period]
     if selected.empty:
-        return {**result, 'text': f'{start} – {end} aralığı için dosyada kayıt yok. Bu döneme ait dosyayı yükle.'}
+        return {**result, 'text': f'{period_words(start, end)} dönemi için dosyada kayıt yok. Bu döneme ait dosyayı yükle.'}
     if method == 'daily_totals':
         if dates.loc[in_period].duplicated().any():
             return {**result, 'text': 'Günlük özette aynı tarihe ait birden fazla satır var. Her gün için tek toplam içeren raporu yükle.'}
@@ -76,7 +77,7 @@ def order_count_answer(path, config, period, *, one_row_per_order=False, count_c
             dates.loc[in_period].groupby(ids).nunique().gt(1).any()) else {}
         explanation = 'Tekrarlanan sipariş kimlikleri bir kez sayıldı.'
 
-    lines = [f'{start} – {end} arasında dosyada {count} sipariş görünüyor.',
+    lines = [f'{period_words(start, end)} döneminde dosyada {count} sipariş görünüyor.',
              f'Dayanak: {Path(path).name} dosyasında “{date_column}” sütununa göre {len(selected)} kayıt seçildi.',
              f'“{column}” sütunu kullanıldı. {explanation}' if column else explanation]
     if counts and count:
@@ -123,7 +124,7 @@ def _order_average(selected, config, period, count, method, counts, dates, sales
     if not isfinite(sales):
         return None
     value = sales / count
-    text = (f'{period["start"]} – {period["end"]} arasında sipariş başına ortalama satışın {_amount(value, unit)}.\n'
+    text = (f'{period_words(period["start"], period["end"])} döneminde sipariş başına ortalama satışın {_amount(value, unit)}.\n'
             f'Dayanak: Aynı dosya ve dönemde {_amount(sales, unit)} satış tutarını {count} siparişe böldüm.')
     return {'currency': currency, 'sales': sales, 'orders': count, 'amount': value, 'text': text}
 

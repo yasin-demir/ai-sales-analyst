@@ -1,6 +1,7 @@
 """Doğrulanmış analiz isteğini tarihlere, sayısal sonuca ve Türkçe cevap metnine dönüştürür."""
 from datetime import date
 
+from .date_text import period_words
 from .periods import last_two_complete_months
 from .question_io import answer_file_question
 
@@ -191,8 +192,8 @@ def render_period_dialogue(payload, question, *, show_available_drivers=False):
         headings = ' ve '.join(f'“{column}”' for column in columns)
         baseline, current = periods['baseline'], periods['current']
         lines.extend(['', f'Dayanak: {source} dosyasındaki {headings} tutarlarını iki dönem için ayrı topladım. '
-                      f'{baseline["start"]} – {baseline["end"]} arasında {baseline["records"]}, '
-                      f'{current["start"]} – {current["end"]} arasında {current["records"]} kayıt kullanıldı.'])
+                      f'{period_words(baseline["start"], baseline["end"])} döneminde {baseline["records"]}, '
+                      f'{period_words(current["start"], current["end"])} döneminde {current["records"]} kayıt kullanıldı.'])
 
         margin = rows.get('margin_percent', {})
         margin_change = margin.get('margin_change_pp')

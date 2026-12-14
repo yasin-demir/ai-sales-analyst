@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .answer_details import offer_details
 from .contribution import ALLOCATED, REQUIRED_FIELDS, prepare_contribution
+from .date_text import period_words
 from .importing import prepare, read_input
 from .questions import apply_filters, segment_table, summary_metrics
 from .returns import _returned_rows, _validate_rule
@@ -49,7 +50,7 @@ def _select_profit(raw, config, period, basis, returns_rule, sales_total_per_ord
                 selection = selection.loc[~excluded]
     if selection.empty:
         start, end = period['start'], period['end']
-        return f'{start} – {end} aralığında kâr hesabına girebilecek satış kaydı yok.'
+        return f'{period_words(start, end)} döneminde kâr hesabına girebilecek satış kaydı yok.'
     if sales_total_per_order and ('order_id' not in selection or selection.order_id.isna().any()
                                   or selection.order_id.duplicated().any()):
         return 'Sipariş toplamı birden fazla satırdaysa kâr için kalem tutarlarını veya sipariş başına tek satırlık dosyayı yükle.'
@@ -94,7 +95,7 @@ def period_profit_answer(path, config, period, *, expenses_only=False, losses_on
 
     frame, notes = selected
     start, end = period['start'], period['end']
-    bounds = f'{start} – {end}'
+    bounds = period_words(start, end)
     source = Path(path).name
     if basis == 'reported_profit':
         evidence = (f'{source} dosyasındaki “{config.mapping["profit"]}” sütununu '
@@ -148,7 +149,7 @@ def period_profit_answer(path, config, period, *, expenses_only=False, losses_on
         if losses_only:
             return {**answer, 'status': 'unavailable', 'text': 'Ürün zararını hesaplamak için ürün adı veya ürün kodu gerekli.'}
         return answer
-    detail = '\n\n'.join([f'{bounds} arasında ürün zararı.', f'Dayanak: {evidence}',
+    detail = '\n\n'.join([f'{bounds} döneminde ürün zararı.', f'Dayanak: {evidence}',
                           'Net sonuç ürünün dönemdeki tüm kâr ve zararlarını içerir. '
                           'Zarar yazan satırlar ayrıca toplanır.', *loss_sections, *notes])
     if losses_only:

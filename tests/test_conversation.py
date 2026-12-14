@@ -37,7 +37,7 @@ class ConversationTests(unittest.TestCase):
         self.assertIn('Bu cevapta kullanılabilen takip: zararlar, devam, göster veya evet.', text)
         self.assertIn('Ürün zararlarını göster', text)
         self.assertEqual(text.count('Giderlerden sonra kalan tutarın 9.240 TL.'), 4)
-        self.assertEqual(text.count('arasında ürün zararı.'), 3)
+        self.assertEqual(text.count('döneminde ürün zararı.'), 3)
         self.assertIn('İleride kayıtlı bir cevap yok.', text)
         self.assertEqual(answer['period'], {'start': '2026-02-01', 'end': '2026-02-28'})
         self.assertIn('ürün zararı', answer['text'])
