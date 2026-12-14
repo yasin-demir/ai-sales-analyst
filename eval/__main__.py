@@ -323,12 +323,15 @@ def check(case, result, frame):
 
 # --- Rapor ------------------------------------------------------------------------------------------------------
 
-def _previous_run(current_name):
-    runs = sorted(path for path in REPORTS.glob('*.json') if path.stem != current_name)
-    if not runs:
-        return None, {}
-    previous = json.loads(runs[-1].read_text(encoding='utf-8'))
-    return runs[-1].name, {row['id']: row['passed'] for row in previous['cases']}
+def _previous_run(current_name, reports=None):
+    """En son TAM çalıştırma. --only / --group ile yapılan kısmi çalıştırmalar ('partial') kıyas noktası olmaz."""
+    folder = REPORTS if reports is None else reports
+    for path in sorted((p for p in folder.glob('*.json') if p.stem != current_name), reverse=True):
+        previous = json.loads(path.read_text(encoding='utf-8'))
+        if previous.get('summary', {}).get('partial'):
+            continue
+        return path.name, {row['id']: row['passed'] for row in previous['cases']}
+    return None, {}
 
 
 SUMMARY_REASONS = {'scale_word': "'bin/milyon' kısaltması", 'too_long': 'çok uzun', 'incomplete': 'yarım kaldı',
@@ -639,7 +642,8 @@ def main(argv=None):
         commit = '?'
     model_name = openrouter_model(args.model) + (f" ({'/'.join(quant)})" if quant else '')
     summary = {'started': started.strftime('%Y-%m-%d %H:%M'), 'model': model_name,
-               'commit': commit, 'passed': sum(row['passed'] for row in rows), 'total': len(rows),
+               'commit': commit, 'partial': bool(args.only or args.group),
+               'passed': sum(row['passed'] for row in rows), 'total': len(rows),
                'groups': groups, 'requests': len(log), 'retries': len(retries), 'cost': sum(cost for _, cost in log),
                'providers': sorted({str(p) for p, _ in log if p}), 'seconds': time.time() - clock,
                'changes': {'previous': previous_name, 'broken': ', '.join(f'#{i}' for i in broken),
