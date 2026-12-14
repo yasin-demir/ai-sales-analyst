@@ -25,6 +25,7 @@ from datetime import date, datetime
 
 import pandas as pd
 
+from .excel_sheets import SheetError, find_sheet, text as _text
 from .importing import normalized
 
 
@@ -77,12 +78,7 @@ LABELS = {
 }
 ROW_TYPES = {normalized(label): kind for label, kind in LABELS.items()}
 
-# Ekstrede boş hücre yerine yazılan işaretler.
-EMPTY = {'', '-', 'nan', 'none'}
-HEADER_SEARCH_ROWS = 10
-
-
-class StatementError(ValueError):
+class StatementError(SheetError):
     """Dosya Cari Hesap Ekstresi olarak okunamadı; mesaj kullanıcıya gösterilir."""
 
 
@@ -108,15 +104,6 @@ def row_type(label):
     return (*known, True) if known else ('other', None, False)
 
 
-def _text(value):
-    if value is None or (isinstance(value, float) and pd.isna(value)):
-        return None
-    if isinstance(value, float) and value.is_integer():
-        value = int(value)  # Excel sayı olarak saklarsa '12345.0' yazılmasın
-    text = str(value).strip()
-    return None if text.lower() in EMPTY else text
-
-
 def _amount(value, row_number, header):
     """Borç / Alacak hücresi: boş = 0; sayı hücresi olduğu gibi; metinde Türkçe biçim (1.234,56) de olur."""
     if value is None or (isinstance(value, float) and pd.isna(value)):
@@ -124,7 +111,7 @@ def _amount(value, row_number, header):
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
     text = str(value).strip().replace('TL', '').replace(' ', '')
-    if text.lower() in EMPTY:
+    if _text(text) is None:
         return 0.0
     if ',' in text:
         text = text.replace('.', '').replace(',', '.')
@@ -147,38 +134,14 @@ def _day(value, row_number, header, required):
     return parsed.normalize()
 
 
-def _header_row(raw):
-    """Başlık satırını bul (Trendyol bazı dışa aktarmalarda ilk satıra uyarı metni koyuyor)."""
-    wanted = {normalized(header) for header in HEADERS.values()}
-    for index in range(min(HEADER_SEARCH_ROWS, len(raw))):
-        cells = {normalized(cell) for cell in raw.iloc[index] if _text(cell)}
-        if wanted <= cells:
-            return index
-    return None
-
-
-def _sheet(path):
-    try:
-        sheets = pd.read_excel(path, sheet_name=None, header=None, dtype=object)
-    except Exception as error:  # bozuk / Excel olmayan dosya
-        raise StatementError(f'Dosya Excel olarak açılamadı: {error}') from None
-    # Önce 'Detay' sayfası; yoksa başlıkları taşıyan ilk sayfa.
-    ordered = sorted(sheets, key=lambda name: normalized(name) != 'detay')
-    for name in ordered:
-        index = _header_row(sheets[name])
-        if index is not None:
-            return name, sheets[name], index
-    found = ', '.join(str(cell) for cell in sheets[ordered[0]].iloc[0] if _text(cell)) if ordered else ''
-    raise StatementError('Bu dosya Trendyol Cari Hesap Ekstresi gibi görünmüyor: '
-                         f"{', '.join(HEADERS.values())} sütunları bulunamadı."
-                         + (f' İlk satırdaki başlıklar: {found}' if found else ''))
-
-
 def read_statement(path):
     """Trendyol Cari Hesap Ekstresi (.xlsx) → Statement (movements tablosu + bilinmeyen türler)."""
-    sheet_name, raw, header_index = _sheet(path)
-    headers = [normalized(cell) if _text(cell) else None for cell in raw.iloc[header_index]]
-    position = {field_name: headers.index(normalized(header)) for field_name, header in HEADERS.items()}
+    try:
+        sheet_name, raw, header_index, columns = find_sheet(path, list(HEADERS.values()), 'Detay',
+                                                            'Trendyol Cari Hesap Ekstresi')
+    except SheetError as error:
+        raise StatementError(str(error)) from None
+    position = {field_name: columns[header] for field_name, header in HEADERS.items()}
 
     rows, unknown = [], []
     for offset, values in enumerate(raw.iloc[header_index + 1:].itertuples(index=False), start=header_index + 2):
