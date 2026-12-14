@@ -1,19 +1,24 @@
-"""Kalite yargıcı: cevap "akıllı bir asistan" gibi mi? (python -m eval --judge)
+"""Kalite yargıcı: cevap altın cevap kalıbına uyuyor mu? (python -m eval --judge)
 
 Doğruluk (passed) rakamın doğru olup olmadığını ölçer; bu modül cevabın işe yarar olup olmadığını ölçer.
-Kullanıcıyla 11 Aralık 2026'da kabul edilen 5 ilke ve 12 Aralık'ta eklenen "açık" ölçütü, her biri 0 veya 1 puan
-(toplam 0-6):
-  soru      asıl soruyu cevaplıyor ("ne sattım" → ürünler; "nasıl" → yön ve büyüklük)
-  anlam     rakama bir ölçüte göre anlam veriyor (normal gün, önceki dönem, toplam içindeki yer)
-  one_cikan sorulmamış ama önemli bir şey söylüyor (ciroyu taşıyan, zarar, sıra dışı değer)
-  guncel    sonucu bugüne veya gidişe bağlıyor
-  sonraki   soruya özgü somut bir sonraki soru veya adım öneriyor
-  acik      ilk kez kullanan bir işletme sahibi tek okumada anlıyor (her % yanında tutar, kıyasta iki taraf)
-"Açık" ötekilerden bağımsızdır: kısa ve boş bir cevap açık olabilir, dolu bir cevap karışık olabilir.
 
-Yargıç yalnızca kullanıcının önce okuduğu kısmı görür: özet varsa "Ayrıntılar:" öncesi, yoksa şablonun tamamı.
-0/1 puan 1-10 ölçeğinden daha tutarlıdır; gerekçe puandan önce yazdırılır (kısa düşünme). Eval verisi
-sentetiktir, gerçek satıcı verisi yargıca gitmez.
+13 Aralık 2026'da ölçütler altın cevap kalıbına (eval/ALTIN_CEVAPLAR.md) göre yeniden yazıldı. Eski 6 ölçütün 4'ü
+bilgi eklemeyi ödüllendiriyordu ("öne çıkan bir şey söylüyor mu", "bugüne bağlıyor mu"); kısa ve seçici cevap düşük
+puan alıyordu. 5 ilke artık yuvalara dağılır ve yargıç her yuvanın işini yapıp yapmadığına bakar:
+  soru   cevap yuvası: ilk satır sorulanı tam cümleyle veriyor
+  anlam  kıyas yuvası: rakamın iyi mi kötü mü olduğu için bir ölçü gerekiyorsa var ve iki tarafı belli
+  not    not yuvası: en fazla bir not ve en önemlisi (rakamı yanlış gösteren eksik veri > zarar > nedeni)
+  dugme  düğmeler: 1–2 tane, bu cevabın doğal devamı; öneri metinde değil düğmede
+  acik   ilk kez kullanan biri tek okumada anlıyor (her % yanında tutar, "siz", tam cümle, teknik terim yok)
+  sade   gereksiz bir şey yok: tekrar, genel teklif, hesap yöntemi anlatımı, sorulmamış ikinci not
+"Güncel" ilkesi ayrıntıya gider; yargıç ölçmez. Satır sınırı ve yasak kalıplar kodla ölçülür (eval/golden.py,
+eval/wording.py); yargıç anlamı ölçer.
+
+Ayar (13 Aralık 2026): 5 altın vakanın yuvalı cevabı 6/6; aynı soruların eski yolla yazılan cevabı 2–5/6.
+
+Yargıç kullanıcının ilk gördüğü ekranı görür: metin, düğme yazıları ve grafik türü. Model özeti varsa "Ayrıntılar:"
+öncesi. 0/1 puan 1-10 ölçeğinden daha tutarlıdır; gerekçe puandan önce yazdırılır. Eval verisi sentetiktir, gerçek
+satıcı verisi yargıca gitmez.
 """
 import json
 import re
@@ -22,45 +27,54 @@ from src.llm_openrouter import build_payload
 from src.summary import DETAILS_HEADING
 
 CRITERIA = {
-    'soru': 'Asıl soruyu cevaplıyor',
-    'anlam': 'Rakama anlam veriyor',
-    'one_cikan': 'Öne çıkan bir şey söylüyor',
-    'guncel': 'Bugüne / gidişe bağlıyor',
-    'sonraki': 'Sonraki adımı öneriyor',
+    'soru': 'Sorulanı ilk satırda veriyor',
+    'anlam': 'Gereken ölçüyü veriyor',
+    'not': 'Tek ve en önemli not',
+    'dugme': 'Düğmeler doğal devam',
     'acik': 'Tek okumada anlaşılıyor',
+    'sade': 'Gereksiz bir şey yok',
 }
 MAX_SCORE = len(CRITERIA)
-JUDGE_PROMPT = """Bir satış analiz asistanının cevabını değerlendiriyorsun. Kullanıcı küçük bir e-ticaret satıcısı.
-Ölçtüğün şey rakamın doğruluğu değil (o ayrıca kontrol ediliyor); cevabın akıllı bir asistan gibi işe yarayıp
-yaramadığı. Her ilke için 1 (karşılıyor) veya 0 (karşılamıyor) ver. Emin değilsen 0 ver.
+CHART_WORDS = {'line': 'çizgi (aylık seri)', 'hbar': 'yatay çubuk (sıralama)', 'pair': 'iki dönem yan yana çubuk',
+               'bars': 'aylık çubuklar'}
+JUDGE_PROMPT = """Bir satış analiz asistanının ekranını değerlendiriyorsun. Kullanıcı küçük bir e-ticaret satıcısı.
+Ölçtüğün şey rakamın doğruluğu değil (o ayrıca kontrol ediliyor); ekranın işe yarar ve sade olup olmadığı.
 
-soru: Kullanıcının asıl sorduğunu cevaplıyor mu? "Ne sattım" diyene ürünler, "nasıl gidiyor" diyene yön ve
-  büyüklük, "hangisi" diyene isimler gerekir. Yalnızca bir toplam tutar vermek "ne sattım"ı cevaplamaz.
-anlam: Rakamı bir ölçüte göre yorumluyor mu? Normal bir güne/aya, önceki döneme veya toplam içindeki paya göre
-  iyi mi, kötü mü, olağan mı söylüyor. Yalnızca rakamı tekrar etmek 0.
-one_cikan: Sorulmamış ama satıcı için önemli bir şey söylüyor mu? Ciroyu taşıyan ürün, zarar eden ürün, sıra dışı
-  bir değer, bir risk. Veri eksikliği uyarısı (eksik ay, kısmi ay) tek başına 1 sayılmaz.
-guncel: Sonucu bugüne veya gidişe bağlıyor mu? "O günden beri", "son haftalarda", "artış sürüyor" gibi.
-sonraki: Bu soruya özgü somut bir sonraki soru veya adım öneriyor mu? "Başka sorunuz var mı" veya "tabloyu
-  göstereyim mi" gibi genel teklifler 0.
-acik: Bu aracı ilk kez kullanan bir işletme sahibi cevabı tek okumada, geri dönmeden anlıyor mu? Diğer ilkelerden
-  bağımsız puanla: kısa ve basit bir cevap açık olabilir, bilgi dolu bir cevap karışık olabilir. Şunlardan biri
-  varsa 0: tutarı verilmemiş bir yüzde ("%12 düştü" ama kaç TL'den kaç TL'ye belli değil); iki tarafı belli olmayan
-  bir kıyas (neyle kıyaslandığı veya eski değer yok); tek cümleye sıkıştırılmış birden fazla rakam ve fikir;
-  açıklanmamış teknik terim, İngilizce kelime veya kod/markdown kalıntısı; aynı şeye farklı rakamlar veya iki
-  farklı okunabilen cümle.
+Asistanın kalıbı: en fazla 3 satır metin (liste satırları sayılmaz): 1) sorunun cevabı, 2) gerekiyorsa bir kıyas,
+3) gerekiyorsa tek not. Altında 1–2 düğme (cevabın doğal devamı) ve gerekiyorsa bir grafik. Geri kalan her şey
+"ayrıntı"dadır ve kullanıcı isterse açar; bu yüzden cevapta olmayan bir bilgi kendi başına eksik sayılmaz.
 
-Örnek, soru "7 gün önce ne sattım?":
-- "7 gün önce, yani 1 Aralık'ta toplam 5.230 TL satış yapmışsınız." → yalnızca acik=1 (toplam=1): anlaşılır ama
-  boş.
-- "1 Aralık Salı 4 siparişte 5.230 TL sattınız. Kasım'da ortalama bir gün 2.700 TL idi; bu gün neredeyse 2 katı.
-  Cironun çoğu (3.100 TL) tek bir Avize satışından geldi. O gün 3 Çaydanlık sattınız ama 120 TL zarar ettiniz.
-  O günden beri satışlar sakin. Şunu da sorabilirsin: Çaydanlık neden zarar ediyor?" → hepsi 1 (toplam=6).
-- Aynı bilgiler "1 Aralık: 5.230 TL (Kasım ort. +%94, Avize %59, Çaydanlık -120), sonrası sakin; Çaydanlık neden
-  zarar ediyor?" diye sıkıştırılırsa → acik=0, diğerleri 1 (toplam=5).
+Her ölçüt için 1 (karşılıyor) veya 0 (karşılamıyor) ver. Emin değilsen 0 ver.
+
+soru: İlk satır kullanıcının sorduğunu tam bir cümleyle veriyor mu? "Kaç sipariş" diyene sayı, "hangisi" diyene
+  isimler, "trend" diyene aylar. Sorulan dönem dosyada yoksa bunu açıkça söylemek de cevaptır.
+anlam: Rakamın iyi mi kötü mü, olağan mı olduğunu anlamak için bir ölçü gerekiyorsa veriyor mu (normal gün,
+  önceki dönem, en yüksek / en düşük ay)? Kıyas varsa iki tarafı da belli mi (eski → yeni)? Ölçü gerekmiyorsa
+  (dosyada olmayan dönem, kendisi zaten bir sıralama olan liste) ve gereksiz bir kıyas da yoksa 1.
+not: En fazla bir not var mı ve o not en önemlisi mi? Öncelik: rakamı yanlış ya da eksik gösteren veri eksikliği
+  (kaydı olmayan ay, dosyanın başlamadığı dönem) > zarar eden ürün > büyük bir değişimin nedeni. Bunlardan biri
+  varken söylenmemişse 0; iki ayrı not varsa 0. Not gerekmiyorsa ve yoksa 1.
+dugme: 1 veya 2 düğme var mı ve bu cevabın doğal devamı mı (sıralamada "tüm ürünler", zarar varsa "zarar eden
+  ürünler", eksik veri varsa "dosya yükle")? Düğme yoksa, 2'den fazlaysa veya öneri metnin içine yazılmışsa
+  ("Şunu da sorabilirsin", "göstereyim mi?") 0.
+acik: Bu aracı ilk kez kullanan bir işletme sahibi tek okumada anlıyor mu? Şunlardan biri varsa 0: tutarı
+  verilmemiş bir yüzde; neyin arttığı belli olmayan "arttı"; "16.690 TL satış, 2.860 TL kâr." gibi tam cümle
+  olmayan not dili; teknik terim, İngilizce kelime, ISO tarih (2026-12-01) veya kod kalıntısı; "sen" ile "siz"
+  karışık hitap; iki farklı okunabilen cümle.
+sade: Gereksiz bir şey yok mu? Şunlardan biri varsa 0: aynı bilginin tekrarı; 3'ten fazla metin satırı (liste
+  satırları hariç); hesabın nasıl yapıldığını anlatan cümleler ("Dayanak:", "sütunundan topladım"); tablo
+  çizgisi; genel teklif; sorulmamış ve en önemlisi olmayan ikinci, üçüncü bilgi.
+
+Örnek, soru "Dün kaç sipariş aldım?":
+- Metin "Dün (7 Aralık Pazartesi) 4 sipariş aldınız, toplam 1.410 TL.\nNormalde günde 3–4 sipariş alıyorsunuz."
+  Düğmeler: Siparişleri göster. Grafik: yok → hepsi 1 (toplam=6).
+- Metin "7 Aralık 2026 Pazartesi: 4 sipariş, toplam 1.410 TL satış.\nSatılan ürünler: Vazo (3 adet, 780 TL), Kahve
+  Fincanı (4 adet, 480 TL).\nÖnceki 4 haftanın kayıtlı gün ortalaması 3,3 sipariş; %22 fazla.\nŞunu da
+  sorabilirsin: Vazo için aylık trend" Düğmeler: yok → soru=1, anlam=1, not=1; dugme=0 (öneri metinde), acik=0
+  (not dili, tutarsız yüzde), sade=0 (4 satır, sorulmamış ürün listesi) (toplam=3).
 
 Yalnızca şu biçimde tek bir JSON nesnesi yaz, başka hiçbir şey yazma:
-{"gerekce": "en fazla 2 kısa cümle", "soru": 0, "anlam": 0, "one_cikan": 0, "guncel": 0, "sonraki": 0, "acik": 0}
+{"gerekce": "en fazla 2 kısa cümle", "soru": 0, "anlam": 0, "not": 0, "dugme": 0, "acik": 0, "sade": 0}
 """
 JSON_OBJECT = re.compile(r'\{.*\}', re.S)
 
@@ -72,8 +86,16 @@ def judged_part(text, summary=None):
     return text.strip()
 
 
-def build_judge_payload(question, answer, model=None):
-    payload = build_payload(JUDGE_PROMPT, f'Soru: {question.strip()}\n\nAsistanın cevabı:\n{answer}', None, model)
+def screen(answer, buttons=None, chart=None):
+    """Yargıcın gördüğü ekran: metin, düğme yazıları, grafik türü. Düğmesi olmayan (eski yol) cevapta 'yok'."""
+    chart_word = CHART_WORDS.get((chart or {}).get('type'), 'yok') if chart else 'yok'
+    return (f'Metin:\n{answer}\n\nDüğmeler: {" · ".join(buttons) if buttons else "yok"}\n'
+            f'Grafik: {chart_word}')
+
+
+def build_judge_payload(question, answer, model=None, *, buttons=None, chart=None):
+    payload = build_payload(JUDGE_PROMPT, f'Soru: {question.strip()}\n\nAsistanın ekranı:\n'
+                            f'{screen(answer, buttons, chart)}', None, model)
     payload['reasoning'] = {'enabled': False}  # gerekçe alanı yeterli; düşünme token'ı 2048'i yiyebiliyor
     return payload
 
@@ -95,13 +117,14 @@ def parse_verdict(response):
             'note': str(data.get('gerekce', '')).strip()}
 
 
-def judge(question, text, summary=None, *, send, model=None):
-    """Bir cevabı 6 ölçüte göre puanla. send: OpenRouter gönderici (eval'de maliyeti kaydeden sarmalayıcı)."""
+def judge(question, text, summary=None, *, send, model=None, buttons=None, chart=None):
+    """Bir ekranı 6 ölçüte göre puanla. send: OpenRouter gönderici (eval'de maliyeti kaydeden sarmalayıcı).
+    buttons/chart: cevabın düğme yazıları ve grafiği (yuvalı cevapta; eski yolda yok)."""
     answer = judged_part(text, summary)
     if not answer:
         return {'status': 'error', 'note': 'boş cevap'}
     try:
-        response = send(build_judge_payload(question, answer, model))
+        response = send(build_judge_payload(question, answer, model, buttons=buttons, chart=chart))
     except (RuntimeError, ValueError, OSError):
         return {'status': 'error', 'note': 'yargıca ulaşılamadı'}
     return parse_verdict(response)

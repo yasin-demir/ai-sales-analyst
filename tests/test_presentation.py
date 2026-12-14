@@ -1,5 +1,8 @@
 """Kısa sunum (src/presentation.py): A = Python yedeği, B = modelin ana cümlesi ve madde seçimi.
 
+Bu sorular artık yuvalı cevapla gösteriliyor (tests/test_answer_writer.py); eski yol slots=False ile ölçülür,
+B yolu kaldırılana kadar.
+
 Veri: eval/data.py'nin sabit dosyası (2026-06-01 – 2026-12-08, Ağustos kayıtsız). Rakamlar o dosyadan; eval ile aynı.
 """
 import json
@@ -46,7 +49,8 @@ class _File(unittest.TestCase):
             return tool_reply(call) if len(sent) == 1 else replies[len(sent) - 2]
 
         result = answer_with_tools(question, self.path, self.config, data.TODAY, transport=transport,
-                                   returns_rule=data.RETURN_RULE, present=present, summarize=summarize)
+                                   returns_rule=data.RETURN_RULE, present=present, summarize=summarize,
+                                   slots=False)
         return result, sent
 
 
@@ -197,7 +201,7 @@ class ConversationTests(_File):
             return tool_reply(THREE_MONTHS)
 
         answer = tool_conversation(self.path, self.config, data.TODAY, transport=transport,
-                                   returns_rule=data.RETURN_RULE, present=True)
+                                   returns_rule=data.RETURN_RULE, present=True, slots=False)
         first = answer('Son 3 ayda kârım ne kadar?', {})
         shown = answer('göster', first)
         self.assertEqual(len(sent), 1)

@@ -5,6 +5,7 @@ Rakam yoksa, birimler uyuşmuyorsa veya dönem uzunlukları farklıysa bunu aç�
 """
 from datetime import date
 
+from .date_text import period_words
 from .sales_assistant import _amount, _number
 
 
@@ -25,7 +26,7 @@ COUNT_UNITS = {'adet', 'sipariş'}
 
 
 def _label(period):
-    return period['start'] if period['start'] == period['end'] else f"{period['start']} – {period['end']}"
+    return period_words(period['start'], period['end'])
 
 
 def _days(period):

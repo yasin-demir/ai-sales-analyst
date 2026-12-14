@@ -58,7 +58,7 @@ class OrderCountTests(unittest.TestCase):
         period = {'start': '2026-11-01', 'end': '2026-11-02'}
         cases = (
             ('date,order\n2026-11-01,\n', {}, 'kimliği boş'),
-            ('date,order\n2026-10-31,001\n', {}, 'aralığı için dosyada kayıt yok'),
+            ('date,order\n2026-10-31,001\n', {}, 'dönemi için dosyada kayıt yok'),
             ('date,order\ninvalid,001\n', {}, 'tarihi okunamadı'),
             ('date,Orders\n2026-11-01,1\n2026-11-01,2\n', {'count_column': 'Orders'}, 'birden fazla satır'),
             ('date,Orders\n2026-11-01,1.5\n', {'count_column': 'Orders'}, 'pozitif bir tam sayı'),

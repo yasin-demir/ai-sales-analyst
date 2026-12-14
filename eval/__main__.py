@@ -323,12 +323,15 @@ def check(case, result, frame):
 
 # --- Rapor ------------------------------------------------------------------------------------------------------
 
-def _previous_run(current_name):
-    runs = sorted(path for path in REPORTS.glob('*.json') if path.stem != current_name)
-    if not runs:
-        return None, {}
-    previous = json.loads(runs[-1].read_text(encoding='utf-8'))
-    return runs[-1].name, {row['id']: row['passed'] for row in previous['cases']}
+def _previous_run(current_name, reports=None):
+    """En son TAM çalıştırma. --only / --group ile yapılan kısmi çalıştırmalar ('partial') kıyas noktası olmaz."""
+    folder = REPORTS if reports is None else reports
+    for path in sorted((p for p in folder.glob('*.json') if p.stem != current_name), reverse=True):
+        previous = json.loads(path.read_text(encoding='utf-8'))
+        if previous.get('summary', {}).get('partial'):
+            continue
+        return path.name, {row['id']: row['passed'] for row in previous['cases']}
+    return None, {}
 
 
 SUMMARY_REASONS = {'scale_word': "'bin/milyon' kısaltması", 'too_long': 'çok uzun', 'incomplete': 'yarım kaldı',
@@ -505,7 +508,8 @@ def rejudge(report, model=None):
     for number, row in enumerate(rows, 1):
         question = row['question'].split(' → ')[-1]  # takip sorusunda yalnızca son soru puanlanır
         row['quality'] = (None if row.get('status') in UNJUDGED else
-                          judge(question, row['text'], row.get('summary'), send=judge_send, model=model))
+                          judge(question, row['text'], row.get('summary'), send=judge_send, model=model,
+                                buttons=row.get('buttons'), chart=row.get('chart')))
         print(f'\r{number}/{len(rows)} puanlandı', end='', flush=True)
     print('\r' + ' ' * 30 + '\r', end='')
     summary['quality'] = {**quality_stats(rows), 'cost': sum(costs), 'retries': len(retries)}
@@ -609,10 +613,13 @@ def main(argv=None):
                          'summary': result.get('summary'), **verdict,
                          'wording': wording_problems(result.get('text', ''), result.get('summary'),
                                                      result.get('results') or [], result.get('v2')),
-                         'v2': result.get('v2'), 'v2_error': result.get('v2_error')})
+                         'v2': result.get('v2'), 'v2_error': result.get('v2_error'),
+                         'buttons': result.get('buttons'), 'chart': result.get('chart'),
+                         'selection': result.get('selection'), 'selection_error': result.get('selection_error')})
             if args.judge and result.get('status') not in UNJUDGED:
                 rows[-1]['quality'] = judge(case.question, result.get('text', ''), result.get('summary'),
-                                            send=judge_send, model=args.model)
+                                            send=judge_send, model=args.model, buttons=result.get('buttons'),
+                                            chart=result.get('chart'))
             print(f"\r{number}/{len(cases)} soruldu", end='', flush=True)
     finally:
         tools.send, tools.build_payload = plain_send, original_build
@@ -635,7 +642,8 @@ def main(argv=None):
         commit = '?'
     model_name = openrouter_model(args.model) + (f" ({'/'.join(quant)})" if quant else '')
     summary = {'started': started.strftime('%Y-%m-%d %H:%M'), 'model': model_name,
-               'commit': commit, 'passed': sum(row['passed'] for row in rows), 'total': len(rows),
+               'commit': commit, 'partial': bool(args.only or args.group),
+               'passed': sum(row['passed'] for row in rows), 'total': len(rows),
                'groups': groups, 'requests': len(log), 'retries': len(retries), 'cost': sum(cost for _, cost in log),
                'providers': sorted({str(p) for p, _ in log if p}), 'seconds': time.time() - clock,
                'changes': {'previous': previous_name, 'broken': ', '.join(f'#{i}' for i in broken),

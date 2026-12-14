@@ -234,7 +234,7 @@ class OllamaTests(unittest.TestCase):
             data = json.loads(output.read_text(encoding='utf-8'))
             self.assertEqual(data['period'], {'start': '2026-02-01', 'end': '2026-02-28'})
             self.assertEqual(data['products'][0]['quantity'], None)
-            self.assertRegex(stdout.getvalue(), r'4 +2026-02-02 +B +-100 TL')
+            self.assertRegex(stdout.getvalue(), r'4 +02\.02\.2026 +B +-100 TL')
             self.assertEqual(data['source_rows'], [{
                 'record': 4, 'date': '2026-02-02', 'product': 'B', 'sales': -100.0, 'currency': 'TRY',
             }])
@@ -405,7 +405,7 @@ class OllamaTests(unittest.TestCase):
         self.assertEqual(records['ranking'], 'records')
         self.assertIn('En çok iade A ürününde (2 kayıt)', records['text'])
         self.assertEqual(details['date_basis'], 'received')
-        self.assertIn('2026-03-03', details['text'])
+        self.assertIn('03.03.2026', details['text'])
 
     def test_trendyol_matches_previous_period_to_only_unambiguous_sales(self):
         from openpyxl import Workbook
@@ -444,7 +444,7 @@ class OllamaTests(unittest.TestCase):
             self.assertEqual(status, 0)
             result = json.loads(output.read_text(encoding='utf-8'))
             self.assertIn('hangi satışlara ait olduğunu da göstereyim mi', stdout.getvalue())
-            self.assertRegex(stdout.getvalue(), r'00047 +00125 +— +2026-03-04 +2, 3 +3 +Birden fazla aday')
+            self.assertRegex(stdout.getvalue(), r'00047 +00125 +— +04\.03\.2026 +2, 3 +3 +Birden fazla aday')
             self.assertIn('Satış bulunamadı', stdout.getvalue())
             self.assertEqual(result['period'], {'start': '2026-03-01', 'end': '2026-03-31'})
             self.assertEqual(result['date_basis'], 'received')

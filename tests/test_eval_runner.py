@@ -1,7 +1,11 @@
 """eval/__main__.py: geçici bağlantı hatasında yeniden deneme ve birden çok doğru sort_by. Model çağrılmaz."""
 import unittest
 
-from eval.__main__ import _describe_spec, _sort_bys, with_retry
+import json
+import tempfile
+from pathlib import Path
+
+from eval.__main__ import _describe_spec, _previous_run, _sort_bys, with_retry
 from eval.cases import CASES
 
 TIMEOUT = RuntimeError('Cannot reach OpenRouter or the response is invalid; no tool was executed.')
@@ -66,6 +70,37 @@ class SortByChoiceTests(unittest.TestCase):
     def test_single_sort_by_stays_strict(self):
         spec = next(case for case in CASES if case.id == 75).expect[0]
         self.assertEqual(_sort_bys(spec), ('change',))
+
+
+
+
+class PreviousRunTests(unittest.TestCase):
+    def write(self, folder, name, partial, passed):
+        summary = {'partial': True} if partial else {}
+        (folder / f'{name}.json').write_text(json.dumps({'summary': summary, 'cases': [{'id': 1, 'passed': passed}]}),
+                                             encoding='utf-8')
+
+    def test_partial_runs_are_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.write(folder, '2026-01-01_10-00-00', partial=False, passed=True)
+            self.write(folder, '2026-01-01_11-00-00', partial=True, passed=False)
+            name, previous = _previous_run('2026-01-01_12-00-00', folder)
+        self.assertEqual(name, '2026-01-01_10-00-00.json')
+        self.assertEqual(previous, {1: True})
+
+    def test_current_run_and_empty_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.assertEqual(_previous_run('x', folder), (None, {}))
+            self.write(folder, 'x', partial=False, passed=True)
+            self.assertEqual(_previous_run('x', folder), (None, {}))
+
+    def test_only_partial_runs_means_no_previous(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.write(folder, 'a', partial=True, passed=True)
+            self.assertEqual(_previous_run('b', folder), (None, {}))
 
 
 if __name__ == '__main__':

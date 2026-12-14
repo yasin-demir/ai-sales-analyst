@@ -1,4 +1,4 @@
-"""eval/judge.py: kalite yargıcı (6 ölçüt, 0-6). Model çağrılmaz; sahte send kullanılır."""
+"""eval/judge.py: kalite yargıcı (altın cevap kalıbı, 6 ölçüt, 0-6). Model çağrılmaz; sahte send kullanılır."""
 import json
 import unittest
 
@@ -10,8 +10,8 @@ def reply(content, finish='stop'):
     return {'choices': [{'finish_reason': finish, 'message': {'content': content}}]}
 
 
-FULL = {'gerekce': 'Ürünleri, kıyası ve zararı söylüyor.', 'soru': 1, 'anlam': 1, 'one_cikan': 1, 'guncel': 0,
-        'sonraki': 1, 'acik': 1}
+FULL = {'gerekce': 'Sorulanı veriyor, zararı not ediyor; düğme yok.', 'soru': 1, 'anlam': 1, 'not': 1, 'dugme': 0,
+        'acik': 1, 'sade': 1}
 
 
 class JudgedPartTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class ParseVerdictTests(unittest.TestCase):
         verdict = parse_verdict(reply('```json\n' + json.dumps(FULL, ensure_ascii=False) + '\n```'))
         self.assertEqual(verdict['status'], 'ok')
         self.assertEqual(verdict['total'], 5)
-        self.assertEqual(verdict['scores']['guncel'], 0)
+        self.assertEqual(verdict['scores']['dugme'], 0)
         self.assertIn('zararı', verdict['note'])
 
     def test_booleans_count_as_scores(self):
@@ -38,7 +38,7 @@ class ParseVerdictTests(unittest.TestCase):
         self.assertEqual(parse_verdict(reply(json.dumps(data)))['scores']['anlam'], 0)
 
     def test_missing_or_out_of_range_scores_are_errors(self):
-        for bad in ({k: v for k, v in FULL.items() if k != 'sonraki'}, {**FULL, 'soru': 3}):
+        for bad in ({k: v for k, v in FULL.items() if k != 'sade'}, {**FULL, 'soru': 3}):
             self.assertEqual(parse_verdict(reply(json.dumps(bad)))['status'], 'error')
         self.assertEqual(parse_verdict(reply('puan veremem'))['status'], 'error')
         self.assertEqual(parse_verdict({'error': {'message': 'x'}})['status'], 'error')
@@ -61,11 +61,25 @@ class JudgeTests(unittest.TestCase):
             raise RuntimeError('Cannot reach OpenRouter')
         self.assertEqual(judge('soru', 'cevap', send=broken)['status'], 'error')
 
-    def test_clarity_is_the_sixth_criterion(self):
-        self.assertEqual(list(CRITERIA)[-1], 'acik')
+    def test_criteria_follow_the_golden_template(self):
+        self.assertEqual(list(CRITERIA), ['soru', 'anlam', 'not', 'dugme', 'acik', 'sade'])
         self.assertEqual(MAX_SCORE, 6)
-        old_style = {k: v for k, v in FULL.items() if k != 'acik'}  # 5 ölçütlü eski cevap
+        old_style = {'soru': 1, 'anlam': 1, 'one_cikan': 1, 'guncel': 1, 'sonraki': 1, 'acik': 1}  # eski ölçütler
         self.assertEqual(parse_verdict(reply(json.dumps(old_style)))['status'], 'error')
+
+    def test_judge_sees_buttons_and_chart(self):
+        sent = []
+        judge('Geçen ay en çok satan 5 ürün?', "Kasım'da en çok satan 5 ürününüz:\n1. Vazo 10 TL",
+              send=lambda payload: sent.append(payload) or reply(json.dumps(FULL)),
+              buttons=['Tüm ürünleri göster', 'Zarar eden ürünleri göster'], chart={'type': 'hbar', 'figures': []})
+        user = sent[0]['messages'][-1]['content']
+        self.assertIn('Düğmeler: Tüm ürünleri göster · Zarar eden ürünleri göster', user)
+        self.assertIn('Grafik: yatay çubuk', user)
+
+    def test_old_path_shows_no_buttons(self):
+        sent = []
+        judge('soru', 'cevap', send=lambda payload: sent.append(payload) or reply(json.dumps(FULL)))
+        self.assertIn('Düğmeler: yok\nGrafik: yok', sent[0]['messages'][-1]['content'])
 
     def test_prompt_lists_every_criterion(self):
         prompt = build_judge_payload('soru', 'cevap')['messages'][0]['content']
@@ -76,7 +90,7 @@ class JudgeTests(unittest.TestCase):
 class QualityReportTests(unittest.TestCase):
     rows = [
         {'id': 1, 'group': 'Dönem', 'quality': {'status': 'ok', 'total': 5, 'note': 'iyi',
-                                                'scores': {**{k: 1 for k in CRITERIA}, 'guncel': 0}}},
+                                                'scores': {**{k: 1 for k in CRITERIA}, 'dugme': 0}}},
         {'id': 2, 'group': 'Dönem', 'quality': {'status': 'ok', 'total': 0, 'note': 'yalnızca tutar',
                                                 'scores': {k: 0 for k in CRITERIA}}},
         {'id': 3, 'group': 'Davranış', 'quality': None},

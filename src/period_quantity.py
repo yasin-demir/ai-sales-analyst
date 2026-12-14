@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
+from .date_text import period_words, table_date
 from .importing import prepare, read_input
 from .questions import apply_filters
 from .returns import _returned_rows, _validate_rule
@@ -175,7 +176,7 @@ def period_quantity_answer(path, config, period, *, returns_rule=None, completed
     frame = quality['frame']
     period_rows = apply_filters(frame, period)
     if period_rows.empty:
-        return {**result, 'text': f'{start} – {end} aralığı için dosyada satış kaydı yok.'}
+        return {**result, 'text': f'{period_words(start, end)} dönemi için dosyada satış kaydı yok.'}
     through_end = apply_filters(frame, {'end': end})
     marked = through_end.iloc[0:0]
     cancelled = marked
@@ -298,14 +299,14 @@ def _quantity_table(rows, labels, *, net_known):
     measures = ('gross_quantity', 'returned_quantity', 'net_quantity') if net_known else ('gross_quantity',)
     return _aligned_table([
         (*labels.values(), *headers),
-        *(tuple(row[key] for key in labels) + tuple(_display_count(row[key]) for key in measures) for row in rows),
+        *(tuple(table_date(row[key]) if key == 'date' else row[key] for key in labels) + tuple(_display_count(row[key]) for key in measures) for row in rows),
     ])
 
 
 def quantity_breakdown_answer(previous, *, by_product):
     period = previous['period']
     net_known = previous['net_quantity'] is not None
-    lines = [f'{period["start"]} – {period["end"]} için {"ürünlere" if by_product else "günlere"} göre satış adedi.',
+    lines = [f'{period_words(period["start"], period["end"])} için {"ürünlere" if by_product else "günlere"} göre satış adedi.',
              '']
     if by_product:
         lines.extend(_quantity_table(previous['sales_units_by_product'], {'label': 'Ürün'}, net_known=net_known))

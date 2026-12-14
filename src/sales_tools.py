@@ -11,8 +11,10 @@ import json
 from .importing import order_options, parse_source_date, read_input
 from .answer_details import accepts_details, show_details
 from .answer_package import build_package, package_text
+from .answer_selection import load_frame, select as select_slots
 from .answer_v2 import build as build_v2
 from .answer_v2_text import coverage_notes, insufficient_text, no_records_text, outside_text
+from .answer_writer import write as write_slots
 from .contracts_v2 import parse_query_call
 from .insights import build_insights, insight_lines
 from .llm_openrouter import build_payload as _openrouter_payload, send
@@ -696,7 +698,7 @@ def _result_text(item, v2=None):
 
 
 def answer_with_tools(question, path, config, reference_date, *, model=None, transport=None, returns_rule=None,
-                      history=(), summarize=False, present=False):
+                      history=(), summarize=False, present=False, slots=True):
     """Seç → çalıştır → Python metinlerini birleştir. Araç yoksa modelin sorusunu/açıklamasını döndür.
 
     history: önceki cevabın 'conversation' alanı. Dönen sözlüğün 'conversation' alanı bir sonraki soruya verilir.
@@ -705,6 +707,9 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     present: True ise uygun cevaplar (tek dönem toplamı, tek gün) kısa sunumla gösterilir (presentation.py); şablonun
     tamamı 'details' alanına geçer ve sohbette "göster" ile açılır. summarize de açıksa ana cümleyi ve madde seçimini
     model yapar (B), değilse Python (A).
+    slots: present açıkken önce yuvalı cevap denenir (answer_selection + answer_writer; model metin yazmaz, düğme ve
+    grafik de döner). Kapsam dışındaki sorular yukarıdaki kısa sunuma düşer. False: eski kısa sunum; yalnızca eval'de
+    eskiyle yeniyi karşılaştırmak için, B yolu kaldırılana kadar.
     """
     try:
         choice = choose_tools(question, model=model, transport=transport, history=history)
@@ -734,6 +739,13 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
               'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN), 'v2': v2}
     if v2_error:
         result['v2_error'] = v2_error
+    if present and slots:
+        slotted, slot_error = _slot_answer(results, v2, path, config, reference_date, text)
+        if slot_error:
+            result['selection_error'] = slot_error
+        if slotted:
+            result.update(slotted)
+            return result
     if present and presentable(results, v2):
         result['text'], outcome = present_answer(question, results, v2, use_model=summarize,
                                                  send=transport or send, model=model)
@@ -750,6 +762,27 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
         if summary['status'] == 'ok':
             result['text'] = with_summary(summary['text'], text)
     return result
+
+
+def _slot_answer(results, v2, path, config, reference_date, details):
+    """Yuvalı cevap (answer_selection + answer_writer): model metin yazmaz. (alanlar, hata) — kapsam dışıysa alanlar None
+    ve çağıran kısa sunuma ya da şablona döner. Seçilmeyen notlar ayrıntının başına yazılır: kaybolmaz."""
+    if len(results) != 1 or not v2 or len(v2['results']) != 1:
+        return None, None
+    try:
+        selection = select_slots(results[0], v2['results'][0], load_frame(path, config))
+    except ValueError as exc:  # sözleşmeye uymayan seçim bir hatadır: cevap düşmez, eval sayar
+        return None, str(exc)
+    if selection is None:
+        return None, None
+    unit = 'TL' if (config.currency or 'TRY') == 'TRY' else config.currency
+    written = write_slots(selection, results[0], reference_date, unit)
+    if written['hidden']:
+        details = 'Diğer notlar:\n' + '\n'.join(f'- {line}' for line in written['hidden']) + '\n\n' + details
+    return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
+            'chart': selection.chart.model_dump(mode='json') if selection.chart else None,
+            'selection': selection.model_dump(mode='json'), 'next_analysis': 'answer_details',
+            'followup_details': {'text': details, 'phrases': list(DETAIL_PHRASES), 'kind': None}}, None
 
 
 def _with_v2(result, question, config, path, missing=None):
@@ -770,7 +803,7 @@ TOOL_EXAMPLES = ('Geçen ay ne kadar sattım?', "Kasım'da en çok satan 3 ürü
 
 
 def tool_conversation(path, config, reference_date, *, model=None, transport=None, returns_rule=None,
-                      summarize=False, present=False):
+                      summarize=False, present=False, slots=True):
     """conversation.run_conversation için answer(question, previous) fonksiyonu.
 
     Sohbet geçmişi burada tutulur ve her soruda güncellenir; 'hangi dönem?' gibi açıklama turları da geçmişe girer
@@ -784,7 +817,7 @@ def tool_conversation(path, config, reference_date, *, model=None, transport=Non
         try:
             result = answer_with_tools(question, path, config, reference_date, model=model, transport=transport,
                                        returns_rule=returns_rule, history=state['turns'], summarize=summarize,
-                                       present=present)
+                                       present=present, slots=slots)
         except ValueError as exc:
             return {'status': 'error', 'tool_calls': [], 'text': f'Bu soruyu işleyemedim: {exc}'}
         state['turns'] = result['conversation']

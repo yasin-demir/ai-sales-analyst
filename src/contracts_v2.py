@@ -246,13 +246,25 @@ class Figure(ContractModel):
 
 
 class Change(ContractModel):
-    """Eski → yeni. Fark ve yüzde buradan hesaplanır, ayrıca saklanmaz."""
+    """Eski → yeni. Fark ve yüzde buradan hesaplanır, ayrıca saklanmaz.
+
+    asked_period: sorulan kıyas dönemi, gün sayısı farklı olduğu için yalnızca aynı uzunluktaki başı alındıysa
+    ("bu ay geçen aya göre": 8 günlük Aralık, Kasım'ın 1–8 günleriyle). before_period o zaman bu baştır."""
     type: Literal['change']
     metric: QueryMetric
     before: Number
     after: Number
     before_period: Span
     after_period: Span
+    asked_period: Span | None = None
+
+    @model_validator(mode='after')
+    def aligned(self):
+        if self.asked_period is not None and not (
+                self.asked_period.start == self.before_period.start <= self.before_period.end
+                < self.asked_period.end):
+            raise ValueError('An aligned comparison uses the start of the asked period.')
+        return self
 
 
 class TypicalRange(ContractModel):
@@ -279,8 +291,17 @@ class Extremes(ContractModel):
 
 
 class MissingMonths(ContractModel):
+    """Rakamı eksik gösteren veri: dosyada kaydı olmayan aylar (months) ve sorulan dönemin dosya dışında kalan
+    ayları (outside_file, ör. "yılbaşından beri" sorusunda dosya Haziran'da başlıyorsa Ocak–Mayıs). Tek not."""
     type: Literal['missing_months']
-    months: Annotated[list[Month], Field(min_length=1)]
+    months: list[Month] = []
+    outside_file: list[Month] = []
+
+    @model_validator(mode='after')
+    def not_empty(self):
+        if not self.months and not self.outside_file:
+            raise ValueError('A missing data note names at least one month.')
+        return self
 
 
 class Loss(ContractModel):
@@ -306,7 +327,9 @@ Note = Annotated[MissingMonths | Loss | ChangeCause, Field(discriminator='type')
 
 
 def note_rank(note):
-    """Küçük olan önce seçilir: önce tür önceliği, aynı türde büyük tutar."""
+    """Küçük olan önce seçilir: önce tür önceliği, aynı türde büyük tutar. note: sözleşme nesnesi ya da sözlüğü."""
+    if isinstance(note, dict):
+        return NOTE_PRIORITY.index(note['type']), -abs(note.get('value', 0))
     return NOTE_PRIORITY.index(note.type), -abs(getattr(note, 'value', 0))
 
 

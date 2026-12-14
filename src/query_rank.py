@@ -8,6 +8,7 @@ Rakamlar dosyadan pandas ile hesaplanır. Kurallar:
 from dataclasses import replace
 from pathlib import Path
 
+from .date_text import period_words
 from .importing import prepare, read_input
 from .questions import apply_filters
 from .returns import returns_note
@@ -46,7 +47,7 @@ def keep_sign(values, only):
 
 
 def _period_label(period):
-    return period['start'] if period['start'] == period['end'] else f"{period['start']} – {period['end']}"
+    return period_words(period['start'], period['end'])
 
 
 def _count(value, unit):

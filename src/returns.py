@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from .answer_details import offer_details
+from .date_text import period_words, table_date
 from .importing import normalized, prepare, read_input
 from .questions import AnalysisFilters, apply_filters
 from .sales_assistant import _aligned_table, _amount, _number
@@ -110,7 +111,7 @@ def _source_evidence(selected, raw, config, excluded, product_key, rule, label):
         unit = 'TL' if currency == 'TRY' else currency
         record = {'record': int(position), 'date': row['date'].date().isoformat(),
                   'product': str(row[product_key]), 'sales': float(row['sales']), 'currency': currency}
-        display = [str(position), record['date'], record['product'], _amount(record['sales'], unit)]
+        display = [str(position), table_date(record['date']), record['product'], _amount(record['sales'], unit)]
         if 'quantity' in selected:
             record['quantity'] = int(row['quantity'])
             display.append(str(record['quantity']))
@@ -167,7 +168,7 @@ def product_returns_answer(path, config, period, rule, *, event='return'):
         return {**result, 'text': str(exc)}
 
     window = AnalysisFilters(**period)
-    bounds = f"{period['start']} – {period['end']}"
+    bounds = period_words(period['start'], period['end'])
     marker = {
         'negative_sales': f'Eksi satış tutarı olan satırlar {label} sayıldı.',
         'negative_quantity': f'Eksi adet yazan satırlar {label} sayıldı.',
@@ -178,11 +179,11 @@ def product_returns_answer(path, config, period, rule, *, event='return'):
     if quality['excluded_records']:
         notes.append(f"Veri kontrolünden geçemeyen {len(quality['excluded_records'])} dosya satırı hesaba katılmadı.")
     if apply_filters(frame, window).empty:
-        text = '\n'.join([f'{bounds} arasında dosyada işlem satırı bulunmuyor.', *notes])
+        text = '\n'.join([f'{bounds} döneminde dosyada işlem satırı bulunmuyor.', *notes])
         return {**result, 'status': 'insufficient_data', 'text': text}
     selected = apply_filters(returned, window)
     if selected.empty:
-        text = '\n'.join([f'{bounds} arasında dosyada {label} olarak işaretlenmiş satır bulunmuyor.', *notes])
+        text = '\n'.join([f'{bounds} döneminde dosyada {label} olarak işaretlenmiş satır bulunmuyor.', *notes])
         return {**result, 'status': 'ok', 'text': text}
 
     by_currency = (selected.groupby('currency', sort=True) if 'currency' in selected
@@ -243,7 +244,7 @@ def product_returns_answer(path, config, period, rule, *, event='return'):
               'source_rows': source_rows, 'text': text}
     if selected.date.dt.normalize().nunique() > 1:
         return offer_details(answer, f'{heading} kayıtlarının günlere dağılımını göstereyim mi?',
-                             '\n'.join([f'{bounds} arasında gün gün {label} kayıtları.', notes[0],
+                             '\n'.join([f'{bounds} döneminde gün gün {label} kayıtları.', notes[0],
                                         *_aligned_table([days[0], *sorted(days[1:])])]),
                              f'{heading} kayıtlarını gün gün göster', 'Gün gün göster', kind='event_days')
     return answer
