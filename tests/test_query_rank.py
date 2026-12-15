@@ -168,5 +168,59 @@ class QueryRoutingTests(_SalesFile):
         self.assertIn('henüz yapamıyorum', result['text'])
         self.assertNotIn('comparison', result['results'][0])
 
+
+# Kasım'a iki iade: Lamba (Ev, Ankara) ve Kalem (Kırtasiye, İzmir).
+RETURN_ROWS = [('2026-11-25', 'S2', 'Lamba', 'Ev', 'Ankara', -1, -500, -100),
+               ('2026-11-26', 'S5', 'Kalem', 'Kırtasiye', 'İzmir', -2, -50, -15)]
+
+
+class ReturnGroupingTests(_SalesFile):
+    """İadeler kategori ya da bölge bazında istenince ürün listesine sessizce düşmemeli."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = self.write('sales.csv', ROWS + RETURN_ROWS)
+        self.config = ImportConfig(**{**self.config.payload(), 'allow_returns': True})
+
+    def ask(self, config=None, **arguments):
+        return answer_with_tools('Kasım iadeleri', self.path, config or self.config, date(2026, 12, 8),
+                                 returns_rule={'method': 'negative_sales'},
+                                 transport=lambda payload: model_reply(**arguments))
+
+    def test_returns_by_category_are_grouped_by_category(self):
+        result = self.ask(metric='returns', period={'type': 'month', 'month': 11}, group_by='category',
+                          order='desc', limit=5)
+        self.assertEqual(result['status'], 'ok', result['text'])
+        self.assertIn('Kategori', result['text'])
+        grouped = result['text'].split('İadeye dayanak')[0]   # dayanak tablosu ürünleri gösterir, doğru
+        self.assertIn('Kırtasiye kategorisinde (2 adet)', grouped)
+        self.assertNotIn('Lamba', grouped)
+
+    def test_returns_by_region_are_grouped_by_region(self):
+        result = self.ask(metric='returns', period={'type': 'month', 'month': 11}, group_by='region',
+                          order='desc', limit=5)
+        self.assertEqual(result['status'], 'ok', result['text'])
+        self.assertIn('Bölge', result['text'])
+        grouped = result['text'].split('İadeye dayanak')[0]
+        self.assertIn('Ankara', grouped)
+        self.assertNotIn('Kalem', grouped)
+
+    def test_returns_by_a_missing_field_say_so_instead_of_listing_products(self):
+        config = ImportConfig(**{**self.config.payload(), 'mapping': {
+            k: v for k, v in self.config.mapping.items() if k != 'region'}})
+        result = self.ask(config, metric='returns', period={'type': 'month', 'month': 11}, group_by='region',
+                          order='desc', limit=5)
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertIn('bölge bilgisi yok', result['text'])
+        self.assertNotIn('Lamba', result['text'])
+
+    def test_returns_by_product_are_unchanged(self):
+        result = self.ask(metric='returns', period={'type': 'month', 'month': 11}, group_by='product',
+                          order='desc', limit=5)
+        self.assertEqual(result['status'], 'ok', result['text'])
+        self.assertIn('Lamba', result['text'])
+        self.assertIn('Kalem', result['text'])
+
+
 if __name__ == '__main__':
     unittest.main()

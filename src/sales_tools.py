@@ -470,6 +470,9 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
                 return ratio_ranked_answer(path, config, bounds, call['metric'], call['group_by'],
                                            order=call['order'], limit=call['limit'], returns_rule=returns_rule,
                                            whole_file=period['rule'] == 'whole_file', only=call.get('only'))
+        if call['metric'] == 'returns' and call.get('group_by') in ('category', 'region'):
+            # İade listesi ürün bazındadır; kategori/bölge istenince o alana göre toplanır (yoksa açıkça söylenir).
+            return product_returns_answer(path, config, bounds, returns_rule, group=call['group_by'])
         if call.get('group_by') == 'month':
             return trend_answer(path, config, bounds, call['metric'], returns_rule=returns_rule,
                                 whole_file=period['rule'] == 'whole_file')

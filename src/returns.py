@@ -133,11 +133,19 @@ def _source_evidence(selected, raw, config, excluded, product_key, rule, label):
     return records, '\n'.join(lines)
 
 
-def product_returns_answer(path, config, period, rule, *, event='return'):
-    """İade veya iptal satırlarını ürün ve para birimine göre topla."""
+GROUP_WORDS = {  # group → (tablo başlığı, "X ürünü için", "X ürününde", "N ürün eşit", eksik alan adı)
+    'product': ('Ürün', 'ürünü', 'ürününde', 'ürün', 'ürün adı veya barkod'),
+    'category': ('Kategori', 'kategorisi', 'kategorisinde', 'kategori', 'kategori'),
+    'region': ('Bölge', 'bölgesi', 'bölgesinde', 'bölge', 'bölge'),
+}
+
+
+def product_returns_answer(path, config, period, rule, *, event='return', group='product'):
+    """İade veya iptal satırlarını ürün (ya da kategori, bölge) ve para birimine göre topla."""
     result = {'status': 'unavailable', 'period': period, 'products': []}
     label = 'iptal' if event == 'cancellation' else 'iade'
     heading = 'İ' + label[1:]
+    title, subject_word, place_word, plural_word, field_word = GROUP_WORDS[group]
     if rule is None:
         return {**result, 'text': (
             f'Bu dosyada {label} kayıtlarını tanımak için bir dosya kuralı gerekli. '
@@ -162,6 +170,12 @@ def product_returns_answer(path, config, period, rule, *, event='return'):
     product_key = 'product_id' if 'product_id' in frame else 'product'
     if 'date' not in frame or product_key not in frame:
         return {**result, 'text': f'{heading} kayıtlarını ürün bazında göstermek için tarih ve ürün adı veya barkod gerekli.'}
+    group_key = product_key if group == 'product' else group
+    if group_key not in frame:
+        # Ürün listesine sessizce düşmek yanlış cevap olur: kullanıcı onu kategori/bölge listesi sanar.
+        return {**result, 'unsupported': 'missing_field', 'text': (
+            f'Dosyada {field_word} bilgisi yok; {label} kayıtlarını {field_word} bazında gösteremiyorum. '
+            f'Ürün bazında {label}leri sorabilirsin; örneğin "Kasım\'da hangi ürünler {label} edildi?".')}
     try:
         returned = _returned_rows(raw, frame, quality, rule)
     except ValueError as exc:
@@ -197,9 +211,9 @@ def product_returns_answer(path, config, period, rule, *, event='return'):
         if knows_quantity:
             amounts = amounts.assign(return_quantity=part.quantity.abs())
         groups = []
-        for key, rows in amounts.groupby(product_key, sort=False):
+        for key, rows in amounts.groupby(group_key, sort=False):
             name = str(key)
-            if product_key == 'product_id' and 'product' in rows and rows['product'].nunique() == 1:
+            if group_key == 'product_id' and 'product' in rows and rows['product'].nunique() == 1:
                 name = f"{rows['product'].iloc[0]} ({name})"
             groups.append({
                 'product': str(key), 'label': name, 'currency': currency,
@@ -209,7 +223,7 @@ def product_returns_answer(path, config, period, rule, *, event='return'):
         groups.sort(key=lambda row: (-(row['quantity'] if knows_quantity else row['return_rows']),
                                      -row['amount'], row['product']))
         products.extend(groups)
-        subject = f"{groups[0]['label']} ürünü için" if len(groups) == 1 else 'Bu dönemde'
+        subject = f"{groups[0]['label']} {subject_word} için" if len(groups) == 1 else 'Bu dönemde'
         if knows_quantity:
             quantity = sum(row['quantity'] for row in groups)
             if event == 'cancellation':
@@ -226,10 +240,11 @@ def product_returns_answer(path, config, period, rule, *, event='return'):
         if len(groups) > 1:
             measure = 'adet' if knows_quantity else 'kayıt'
             if len(leaders) == 1:
-                summary += f" En yüksek {label} sayısı {groups[0]['label']} ürününde ({groups[0][key]} {measure})."
+                summary += f" En yüksek {label} sayısı {groups[0]['label']} {place_word} ({groups[0][key]} {measure})."
             else:
-                summary += f' En yüksek {label} sayısında {len(leaders)} ürün eşit ({groups[0][key]} {measure}).'
-        table = [('Ürün', count_label, f'{heading} tutarı')]
+                summary += (f' En yüksek {label} sayısında {len(leaders)} {plural_word} eşit '
+                            f'({groups[0][key]} {measure}).')
+        table = [(title, count_label, f'{heading} tutarı')]
         table.extend((row['label'], str(row['quantity'] if knows_quantity else row['return_rows']),
                       _amount(row['amount'], unit)) for row in groups)
         sections.append('\n'.join([summary, '', *_aligned_table(table)]))
@@ -240,6 +255,8 @@ def product_returns_answer(path, config, period, rule, *, event='return'):
         selected, raw, config, set(quality['excluded_records']), product_key, rule, label
     )
     text = '\n\n'.join([bounds, *sections, evidence, *notes])
+    if group != 'product':
+        result['group_by'] = group   # 'products' satırları bu durumda kategori/bölge taşır
     answer = {**result, 'status': 'ok', 'method': rule['method'], 'products': products,
               'source_rows': source_rows, 'text': text}
     if selected.date.dt.normalize().nunique() > 1:
