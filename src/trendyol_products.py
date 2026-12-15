@@ -119,3 +119,26 @@ def attach_products(movements, products):
     total = sales['amount'].sum()
     share = float(sales.loc[sales['model_code'].notna(), 'amount'].sum() / total) if total else 1.0
     return ProductMatch(movements=joined, unmatched=unmatched, matched_sales_share=share)
+
+
+# Varyantı ayıran özellikler. Boyut/Ebat (ölçü, kapasite, paket adedi) maliyeti değiştirir; beden ve renk çoğunlukla
+# değiştirmez (karar 14 Aralık, D11).
+VARIANT_COLUMNS = ('color', 'size', 'dimension')
+COST_CHANGING = ('dimension',)
+
+
+def cost_question_defaults(products):
+    """Model başına maliyet sorusunun varsayılanı: "Bütün çeşitleri aynı fiyata alıyorum" seçili mi?
+
+    Satır = Model Kodu; sütunlar: variants (barkod sayısı), varies (çeşitleri ayıran özellikler, ör.
+    ('size', 'dimension')), same_price (varsayılan seçim). Satıcı ekranda değiştirebilir. Boş hücre de bir değer
+    sayılır: bir çeşitte Boyut/Ebat dolu, ötekinde boşsa çeşitler boyutla ayrılıyor demektir.
+    """
+    filled = products[['model_code', *VARIANT_COLUMNS]].fillna('')
+    grouped = filled.groupby('model_code', sort=False)
+    distinct = grouped[list(VARIANT_COLUMNS)].nunique()
+    table = pd.DataFrame({'variants': grouped.size()})
+    table['varies'] = [tuple(column for column in VARIANT_COLUMNS if counts[column] > 1)
+                       for _, counts in distinct.iterrows()]
+    table['same_price'] = [not any(column in varies for column in COST_CHANGING) for varies in table['varies']]
+    return table
