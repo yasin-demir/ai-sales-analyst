@@ -213,6 +213,25 @@ CASES = [
     Q(83, 'Takip', 'Tüm bölgelerde?', (S('sales', NOV, group_by='product', limit=None),),
       before=("Ankara'da geçen ay en çok satan ürünler hangileri?",)),
 
+    # --- Para ölçüleri: pazaryeri ekstresinin para tablosundan (eval/data.py write_money) -------------------------
+    Q(85, 'Para', 'Kasımda hesabıma ne kadar para geçti?', (S('payout', NOV),)),
+    Q(86, 'Para', 'Geçen ay Trendyol ne kadar komisyon kesti?', (S('commission', NOV),)),
+    Q(87, 'Para', 'Bu ay kargoya ne kadar ödedim?', (S('shipping', DEC),)),
+    Q(88, 'Para', "Ekim'de ne kadar indirim yaptım?", (S('discounts', OCT),)),
+    Q(89, 'Para', 'Bu yıl ne kadar stopaj kesildi?', (S('tax', YTD),)),
+    Q(90, 'Para', 'Geçen ay platform hizmet bedeli ve reklam için ne kadar kesinti oldu?', (S('store_fees', NOV),)),
+    Q(91, 'Para', 'Komisyonum geçen aya göre nasıl?', (S('commission', DEC, compare=NOV),)),
+    Q(92, 'Para', 'Aylık kargo giderimi göster', (S('shipping', WHOLE, group_by='month'),)),
+    Q(93, 'Para', 'Son 3 ayda en çok komisyon ödediğim 5 ürün hangisi?',
+      (S('commission', LAST3, group_by='product', limit=5),)),
+    Q(94, 'Para', 'Masa Lambası için geçen ay ne kadar komisyon ödedim?',
+      (S('commission', NOV, filters={'product': ['Masa Lambası']}),)),
+    # Kâr soruları para ölçüsüne kaymamalı ("ne kadar kazandım" maliyet ister, ekstre değil).
+    Q(95, 'Para', 'Geçen ay ne kadar kazandım?', (S('profit', NOV),)),
+    Q(96, 'Para', 'Geçen ay bana ne kaldı?', (S('profit', NOV),)),
+    Q(97, 'Para', 'Bölgelere göre komisyon', (S('commission', WHOLE, group_by='region', limit=None, unsupported=True),)),
+    Q(98, 'Para', 'Stopajı ürünlere göre göster', (S('tax', WHOLE, group_by='product', limit=None, unsupported=True),)),
+
     # --- Davranış: hesap yerine soru/açıklama ---------------------------------------------------------------------
     Q(58, 'Davranış', 'Ne kadar sattım?', Clarify(contains='dönem')),
     Q(59, 'Davranış', "Trabzon'da geçen ay ne kadar sattım?", Clarify(contains='Trabzon')),

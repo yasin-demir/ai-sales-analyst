@@ -560,7 +560,7 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None, mo
                 group_by=call.get('group_by'), breakdown=call.get('breakdown'), order=call.get('order', 'desc'),
                 limit=call.get('limit', 10), only=call.get('only'),
                 previous=previous and {'start': previous['start'], 'end': previous['end']},
-                row_filters=getattr(scoped, 'row_filters', None), whole_file=period['rule'] == 'whole_file'))
+                filters=_applied_labels(applied), whole_file=period['rule'] == 'whole_file'))
             if previous is not None:
                 item['compare_to'] = previous
             results.append(item)
@@ -674,6 +674,15 @@ def _file_dates(path, config):
         except (ValueError, TypeError):
             continue  # okunamayan tarihleri tool'un kendi kalite kontrolü bildirir
     return dates
+
+
+def _applied_labels(applied):
+    """query_filters'ın uygulanan filtreleri → {'product': ['Masa Lambası'], ...} (dosya başlığından bağımsız)."""
+    labels = {}
+    for entry in applied or []:
+        labels.setdefault(entry['field'], [])
+        labels[entry['field']] += [label for label in entry['labels'] if label not in labels[entry['field']]]
+    return labels
 
 
 def _money_dates(money_path):

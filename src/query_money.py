@@ -59,8 +59,8 @@ ITEM_LABELS = {'sales': 'Satış', 'returns': 'İade', 'discounts': 'Kupon ve in
                'shipping': 'Kargo', 'return_shipping': 'İade kargosu (tahmini)',
                'service': 'Platform hizmet bedeli', 'advertising': 'Reklam', 'penalty': 'Ceza',
                'international': 'Uluslararası hizmet', 'other': 'Diğer kalemler', 'tax': 'Stopaj'}
-# Satış tablosunun filtre sütunu (query_filters'ın row_filters anahtarı) → para tablosunun iç adı.
-FILTER_COLUMNS = {'Ürün': 'product', 'Barkod': 'product_id', 'Kategori': 'category'}
+# Filtre alanı (query_filters) → para tablosunda eşleşebileceği sütunlar.
+FILTER_COLUMNS = {'product': ('product', 'product_id'), 'category': ('category',)}
 BASIS = ('Dayanak: Trendyol ekstresi, işlem tarihine göre (ekstre ve banka ödemeleriyle aynı ay). Satış soruları '
          'sipariş tarihine göre sayıldığı için aynı ayın satış rakamı bundan farklı görünebilir.')
 NO_STATEMENT = ('Komisyon, kargo, indirim, stopaj ve elinize geçen para Trendyol ekstresinden hesaplanıyor. Bu '
@@ -81,12 +81,17 @@ def _signed(value, spec):
     return -value if spec.cost else value
 
 
-def _rows(frame, spec, by_product, row_filters=None):
-    """Ölçünün satırları: ürün kapsamında ürün satırları (filtreli), değilse mağaza satırları."""
+def _rows(frame, spec, by_product, filters=None):
+    """Ölçünün satırları: ürün kapsamında ürün satırları (filtreli), değilse mağaza satırları.
+    filters: {'product': [etiketler], 'category': [...]} — query_filters'ın eşleştirdiği etiketler."""
     if by_product:
         rows = frame[(frame['level'] == PRODUCT) & frame['item'].isin(spec.product)]
-        for column, labels in (row_filters or {}).items():
-            rows = rows[rows[FILTER_COLUMNS[column]].astype(str).isin([str(label) for label in labels])]
+        for field, labels in (filters or {}).items():
+            wanted = {str(label) for label in labels}
+            match = pd.Series(False, index=rows.index)
+            for column in FILTER_COLUMNS[field]:
+                match |= rows[column].astype(str).isin(wanted)
+            rows = rows[match]
         return rows
     return frame[(frame['level'] == STORE) & frame['item'].isin(spec.store)]
 
@@ -111,16 +116,16 @@ def _unavailable(text, reason):
 
 
 def money_result(path, metric, period, *, group_by=None, breakdown=None, order='desc', limit=10, only=None,
-                 previous=None, row_filters=None, whole_file=False):
+                 previous=None, filters=None, whole_file=False):
     """run_tool_calls'un bir para ölçüsü için ürettiği alanlar: answer ve gerekirse previous_answer, comparison,
     unsupported. `period` ve `previous` {'start', 'end'} sözlükleridir."""
     spec = SPECS[metric]
     if path is None:
         return _unavailable(NO_STATEMENT, 'missing_field')
-    if group_by == 'region' or breakdown == 'region':
+    if group_by == 'region' or breakdown == 'region' or 'region' in (filters or {}):
         return _unavailable('Ekstrede bölge (şehir) bilgisi yok; para ölçülerini bölgeye göre ayıramıyorum. Dönem '
                             'toplamını, aylık seyrini ya da ürün bazında dökümünü sorabilirsiniz.', 'missing_field')
-    by_product = group_by in ('product', 'category') or bool(row_filters) or breakdown is not None
+    by_product = group_by in ('product', 'category') or bool(filters) or breakdown is not None
     if by_product and spec.product is None:
         return _unavailable(f'{spec.title} mağazanın geneline kesiliyor; bir ürüne ya da kategoriye bağlı değil. '
                             f'Dönem toplamını ya da aylık seyrini sorabilirsiniz.', 'missing_field')
@@ -133,7 +138,7 @@ def money_result(path, metric, period, *, group_by=None, breakdown=None, order='
                             'not_implemented')
 
     frame = read_money_table(path)
-    rows = _rows(frame, spec, by_product, row_filters)
+    rows = _rows(frame, spec, by_product, filters)
     if group_by == 'month':
         return {'answer': _trend(frame, rows, spec, period, whole_file)}
     if group_by in ('product', 'category'):
@@ -184,7 +189,22 @@ def _compare(spec, current, previous):
         share = f' ({_percent(difference / abs(old) * 100)})' if old else ''
         change = f'{_tl(abs(difference))}{share} {verb}'
     text = f'{spec.title}: {old_words} {_tl(old)} → {new_words} {_tl(new)}; {change}.'
+    new_days, old_days = _days(current['period']), _days(previous['period'])
+    if new_days != old_days and not (_whole_month(current['period']) and _whole_month(previous['period'])):
+        # 8 günlük ay 30 günlük ayla kıyaslanınca gider "düşmüş" görünür (satış kıyasıyla aynı uyarı).
+        text += (f'\nNot: Dönemlerin gün sayısı farklı ({new_days} gün / {old_days} gün); fark bu yüzden yanıltıcı '
+                 f'olabilir. İsterseniz eşit uzunlukta dönemleri karşılaştırayım (örneğin bu ayın bugüne kadarki '
+                 f'günlerini geçen ayın aynı günleriyle).')
     return {'status': 'ok', 'text': text, 'current': new, 'previous': old, 'difference': difference}
+
+
+def _days(period):
+    return (pd.Timestamp(period['end']) - pd.Timestamp(period['start'])).days + 1
+
+
+def _whole_month(period):
+    start, end = pd.Timestamp(period['start']), pd.Timestamp(period['end'])
+    return start.day == 1 and end == start + pd.offsets.MonthEnd(0)
 
 
 def _trend(frame, rows, spec, period, whole_file):
@@ -211,7 +231,11 @@ def _trend(frame, rows, spec, period, whole_file):
         lines += ['', f'En yüksek ay {name(high)} ({_tl(values[high])}), en düşük ay {name(low)} '
                       f'({_tl(values[low])}). Toplam: {_tl(sum(values.values()))}.']
     lines += ['', BASIS]
-    return {'status': 'ok', 'period': dict(period), 'money': {'months': values}, 'text': '\n'.join(lines)}
+    # 'series' satış motorunun aylık seyriyle aynı biçimde: eval ve ileride grafik aynı alanı okur.
+    series = [{'metric': spec.title, 'unit': 'TL', 'total': round(sum(values.values()), 2),
+               'rows': [{'month': month, 'label': name(month), 'value': value} for month, value in values.items()]}]
+    return {'status': 'ok', 'period': dict(period), 'money': {'months': values}, 'series': series,
+            'text': '\n'.join(lines)}
 
 
 def _ranking(rows, store, spec, metric, period, group_by, order, limit, only):
@@ -254,4 +278,5 @@ def _ranking(rows, store, spec, metric, period, group_by, order, limit, only):
                      f'Aradaki {_tl(store_total - product_total)}: {spec.gap_reason}.')
     lines += ['', BASIS]
     rows_out = [{'label': str(label), 'value': float(value)} for label, value in shown.items()]
-    return {'status': 'ok', 'period': dict(period), 'money': {'rows': rows_out}, 'text': '\n'.join(lines)}
+    return {'status': 'ok', 'period': dict(period), 'money': {'rows': rows_out}, 'rankings': [{'rows': rows_out}],
+            'text': '\n'.join(lines)}

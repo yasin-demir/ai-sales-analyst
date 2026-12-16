@@ -105,6 +105,14 @@ class EngineTests(unittest.TestCase):
                           compare_to=JANUARY)
         self.assertEqual(answer['status'], 'ok', answer.get('text'))
         self.assertIn('Ocak 2026 300 TL → Şubat 2026 60 TL; 240 TL (%80,0) azaldı', answer['text'])
+        self.assertNotIn('gün sayısı farklı', answer['text'])   # iki tam ay: 31 / 28 gün uyarısız
+
+    def test_unequal_periods_are_flagged(self):
+        answer = self.ask('Şubat başı komisyon Ocak a göre', metric='commission',
+                          period={'type': 'range', 'start': {'month': 2, 'day': 1}, 'end': {'month': 2, 'day': 10},
+                                  'year': 2026}, compare_to=JANUARY)
+        self.assertEqual(answer['status'], 'ok', answer.get('text'))
+        self.assertIn('gün sayısı farklı (10 gün / 31 gün)', answer['text'])
 
     def test_commission_ranked_by_product(self):
         answer = self.ask('Ocak 2026 ürünlere göre komisyon', metric='commission', period=JANUARY,
