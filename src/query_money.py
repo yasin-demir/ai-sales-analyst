@@ -1,0 +1,257 @@
+"""query aracının para ölçüleri: eline geçen para, komisyon, kargo, indirim, stopaj, mağaza geneli kesintiler.
+
+Bu ölçüler satış dosyasından değil Trendyol ekstresinin para tablosundan (trendyol_money_table) hesaplanır. Tarih
+esası İşlem Tarihi'dir (ekstre ve banka ödemeleriyle aynı ay); satış soruları sipariş gününe göre sayılır, bu yüzden
+her cevap tarih esasını söyler.
+
+Desteklenen biçimler: dönem toplamı, iki dönemin toplam kıyası, aylık seyir (group_by=month), ürün ve kategori
+sıralaması (yalnızca ürüne bağlanabilen ölçüler). Desteklenmeyenler hesap yapmadan nedenini söyler: bölge (ekstrede
+yok), aylık seyrin ürün kırılımı ve ürün bazında iki dönem kıyası (henüz yok).
+
+Gider ölçüleri (komisyon, kargo, indirim, stopaj, mağaza kesintileri) artı yazılır: "kesilen komisyon 1.200 TL".
+Eline geçen para işaretiyle yazılır.
+"""
+from dataclasses import dataclass
+
+import pandas as pd
+
+from .answer_v2 import months_between
+from .date_text import MONTH_NAMES, period_words
+from .sales_assistant import _aligned_table, _amount
+from .trendyol_money import PRODUCT_ITEMS, STORE_ITEMS, STORE_ONLY_FEES
+from .trendyol_money_table import PRODUCT, STORE, read_money_table
+
+
+@dataclass(frozen=True)
+class Spec:
+    title: str            # tablo başlığı ve kıyas cümlesinin öznesi
+    sentence: str         # "Kasım 2026 döneminde {sentence}: 1.200 TL."
+    store: tuple          # mağaza satırlarının kalemleri
+    product: tuple | None  # ürün satırlarının kalemleri; None = ürüne bağlanamaz
+    cost: bool            # True: gider, artı yazılır
+    gap_reason: str = ''  # mağaza toplamı ile ürün toplamı farkının nedeni
+    estimate: str = ''    # ürün satırlarının tahmini kısmı neden tahmini
+
+
+_COMMISSION_ESTIMATE = 'sipariş dosyası olmayan aylarda ayın komisyonu ürünlere net satış payıyla bölündü'
+_SHIPPING_ESTIMATE = ('sipariş dosyası olmayan ya da kargosu henüz faturalanmamış satırlarda kargo satış payıyla '
+                      'bölündü; iade kargosu, paketin gidiş kargosu kadar sayıldı')
+SPECS = {
+    'payout': Spec('Elinize geçen para', 'elinize geçen para (ekstredeki hareketlerin net toplamı)',
+                   (*STORE_ITEMS, 'tax'), PRODUCT_ITEMS, False,
+                   'mağaza geneli kesintiler (platform hizmet, reklam, ceza, uluslararası), stopaj, diğer kalemler ve '
+                   'siparişlere bağlanamayan kargo faturaları ürünlere dağıtılmadı',
+                   f'komisyonda {_COMMISSION_ESTIMATE}; kargoda {_SHIPPING_ESTIMATE}'),
+    'commission': Spec('Komisyon', "Trendyol'un kestiği komisyon", ('commission',), ('commission',), True,
+                       'son siparişlerin komisyonu ekstreye henüz faturalanmamış ya da bir sonraki aya düşmüş olabilir',
+                       _COMMISSION_ESTIMATE),
+    'shipping': Spec('Kargo gideri', 'kargo gideriniz', ('shipping',), ('shipping', 'return_shipping'), True,
+                     'bu kargo faturaları siparişlere bağlanamadı', _SHIPPING_ESTIMATE),
+    'discounts': Spec('Kupon ve indirimler', 'kupon ve indirimleriniz', ('discounts',), ('discounts',), True,
+                      'bu indirim satırlarında barkod yok'),
+    'tax': Spec('Stopaj', 'kesilen e-ticaret stopajı', ('tax',), None, True),
+    'store_fees': Spec('Mağaza geneli kesintiler',
+                       'mağaza geneli kesintiler (platform hizmet bedeli, reklam, ceza, uluslararası hizmet)',
+                       STORE_ONLY_FEES, None, True),
+}
+MONEY_METRICS = tuple(SPECS)
+ITEM_LABELS = {'sales': 'Satış', 'returns': 'İade', 'discounts': 'Kupon ve indirim', 'commission': 'Komisyon',
+               'shipping': 'Kargo', 'return_shipping': 'İade kargosu (tahmini)',
+               'service': 'Platform hizmet bedeli', 'advertising': 'Reklam', 'penalty': 'Ceza',
+               'international': 'Uluslararası hizmet', 'other': 'Diğer kalemler', 'tax': 'Stopaj'}
+# Satış tablosunun filtre sütunu (query_filters'ın row_filters anahtarı) → para tablosunun iç adı.
+FILTER_COLUMNS = {'Ürün': 'product', 'Barkod': 'product_id', 'Kategori': 'category'}
+BASIS = ('Dayanak: Trendyol ekstresi, işlem tarihine göre (ekstre ve banka ödemeleriyle aynı ay). Satış soruları '
+         'sipariş tarihine göre sayıldığı için aynı ayın satış rakamı bundan farklı görünebilir.')
+NO_STATEMENT = ('Komisyon, kargo, indirim, stopaj ve elinize geçen para Trendyol ekstresinden hesaplanıyor. Bu '
+                'dosyada ekstre yok; bu soruyu cevaplamak için ekstreyi yükleyin.')
+NOT_DISTRIBUTED = ('Ürün bazında hesap: mağaza geneli kesintiler (platform hizmet, reklam, ceza, uluslararası) ve '
+                   'stopaj ürünlere dağıtılmadı.')
+
+
+def _tl(value):
+    return _amount(round(float(value), 2) + 0.0, 'TL')
+
+
+def _percent(value):
+    return f'%{abs(value):.1f}'.replace('.', ',')
+
+
+def _signed(value, spec):
+    return -value if spec.cost else value
+
+
+def _rows(frame, spec, by_product, row_filters=None):
+    """Ölçünün satırları: ürün kapsamında ürün satırları (filtreli), değilse mağaza satırları."""
+    if by_product:
+        rows = frame[(frame['level'] == PRODUCT) & frame['item'].isin(spec.product)]
+        for column, labels in (row_filters or {}).items():
+            rows = rows[rows[FILTER_COLUMNS[column]].astype(str).isin([str(label) for label in labels])]
+        return rows
+    return frame[(frame['level'] == STORE) & frame['item'].isin(spec.store)]
+
+
+def _in(rows, start, end):
+    return rows[(rows['date'] >= pd.Timestamp(start)) & (rows['date'] <= pd.Timestamp(end))]
+
+
+def _value(rows, spec):
+    return round(_signed(float(rows['amount'].sum()), spec), 2)
+
+
+def _estimated_note(rows, spec):
+    estimated = _value(rows[rows['estimated']], spec)
+    if abs(estimated) < 0.5:
+        return []
+    return [f'Bunun {_tl(estimated)} kadarı tahmini: {spec.estimate}.']
+
+
+def _unavailable(text, reason):
+    return {'answer': {'status': 'unavailable', 'text': text}, 'unsupported': reason}
+
+
+def money_result(path, metric, period, *, group_by=None, breakdown=None, order='desc', limit=10, only=None,
+                 previous=None, row_filters=None, whole_file=False):
+    """run_tool_calls'un bir para ölçüsü için ürettiği alanlar: answer ve gerekirse previous_answer, comparison,
+    unsupported. `period` ve `previous` {'start', 'end'} sözlükleridir."""
+    spec = SPECS[metric]
+    if path is None:
+        return _unavailable(NO_STATEMENT, 'missing_field')
+    if group_by == 'region' or breakdown == 'region':
+        return _unavailable('Ekstrede bölge (şehir) bilgisi yok; para ölçülerini bölgeye göre ayıramıyorum. Dönem '
+                            'toplamını, aylık seyrini ya da ürün bazında dökümünü sorabilirsiniz.', 'missing_field')
+    by_product = group_by in ('product', 'category') or bool(row_filters) or breakdown is not None
+    if by_product and spec.product is None:
+        return _unavailable(f'{spec.title} mağazanın geneline kesiliyor; bir ürüne ya da kategoriye bağlı değil. '
+                            f'Dönem toplamını ya da aylık seyrini sorabilirsiniz.', 'missing_field')
+    if breakdown is not None:
+        return _unavailable(f'{spec.title} için ürün ya da kategori bazında aylık seyri henüz hesaplayamıyorum. '
+                            f'Aylık toplam seyri ya da bir dönemin ürün dökümünü sorabilirsiniz.', 'not_implemented')
+    if previous is not None and group_by in ('product', 'category'):
+        return _unavailable(f'{spec.title} için ürün bazında iki dönem karşılaştırmasını henüz yapamıyorum. İki dönemin '
+                            f'toplamını karşılaştırabilir ya da her dönemin ürün dökümünü ayrı sorabilirsiniz.',
+                            'not_implemented')
+
+    frame = read_money_table(path)
+    rows = _rows(frame, spec, by_product, row_filters)
+    if group_by == 'month':
+        return {'answer': _trend(frame, rows, spec, period, whole_file)}
+    if group_by in ('product', 'category'):
+        store = _rows(frame, spec, False)
+        return {'answer': _ranking(rows, store, spec, metric, period, group_by, order, limit, only)}
+    result = {'answer': _total(rows, spec, metric, period, by_product)}
+    if previous is not None:
+        result['previous_answer'] = _total(rows, spec, metric, previous, by_product)
+        result['comparison'] = _compare(spec, result['answer'], result['previous_answer'])
+    return result
+
+
+def _total(rows, spec, metric, period, by_product):
+    selected = _in(rows, period['start'], period['end'])
+    value = _value(selected, spec)
+    words = period_words(period['start'], period['end'])
+    if selected.empty:
+        lines = [f'{words} döneminde ekstrede {spec.title.lower()} hareketi yok (0 TL).']
+    else:
+        lines = [f'{words} döneminde {spec.sentence}: {_tl(value)}.']
+    if not selected.empty and (metric in ('payout', 'store_fees') or (metric == 'shipping' and by_product)):
+        items = selected.groupby('item')['amount'].sum()
+        order = [item for item in ITEM_LABELS if item in items.index and round(items[item], 2) != 0]
+        table = [('Kalem', 'Tutar')] + [(ITEM_LABELS[item], _tl(_signed(items[item], spec))) for item in order]
+        if len(order) > 1:
+            table.append(('Toplam', _tl(value)))
+            lines += ['', *_aligned_table(table)]
+    if by_product:
+        lines += ['', *_estimated_note(selected, spec), NOT_DISTRIBUTED]
+    if metric == 'payout' and not by_product:
+        lines += ['', 'Trendyol\'un hesabınıza yaptığı ödemeler bu toplama girmez; ödeme günü dönemden farklı '
+                      'olabilir.']
+    if metric == 'tax':
+        lines += ['', 'Stopaj yıl sonunda vergiden düşülür; kârınızdan gider olarak düşülmez.']
+    lines += ['', BASIS]
+    return {'status': 'ok', 'period': dict(period), 'money': {'value': value}, 'text': '\n'.join(lines).strip()}
+
+
+def _compare(spec, current, previous):
+    new, old = current['money']['value'], previous['money']['value']
+    new_words = period_words(current['period']['start'], current['period']['end'])
+    old_words = period_words(previous['period']['start'], previous['period']['end'])
+    difference = round(new - old, 2)
+    if difference == 0:
+        change = 'değişmedi'
+    else:
+        verb = 'arttı' if difference > 0 else 'azaldı'
+        share = f' ({_percent(difference / abs(old) * 100)})' if old else ''
+        change = f'{_tl(abs(difference))}{share} {verb}'
+    text = f'{spec.title}: {old_words} {_tl(old)} → {new_words} {_tl(new)}; {change}.'
+    return {'status': 'ok', 'text': text, 'current': new, 'previous': old, 'difference': difference}
+
+
+def _trend(frame, rows, spec, period, whole_file):
+    start, end = pd.Timestamp(period['start']), pd.Timestamp(period['end'])
+    first, last = frame['date'].min(), frame['date'].max()
+    words = period_words(period['start'], period['end'])
+    if pd.isna(first) or start > last or end < first:
+        return {'status': 'ok', 'period': dict(period), 'money': {'months': []},
+                'text': f'{words} dönemi için ekstrede hareket yok.'}
+    months = months_between(max(start, first).date(), min(end, last).date())
+    selected = _in(rows, period['start'], period['end'])
+    by_month = selected.groupby(selected['date'].dt.strftime('%Y-%m'))['amount'].sum()
+    values = {month: round(_signed(float(by_month.get(month, 0.0)), spec), 2) for month in months}
+
+    def name(month):
+        return f'{MONTH_NAMES[int(month[5:]) - 1]} {month[:4]}'
+
+    heading = 'Ekstredeki bütün aylar' if whole_file else words
+    lines = [f'{heading}: {spec.title.lower()}, ay ay.', '',
+             *_aligned_table([('Ay', spec.title)] + [(name(m), _tl(v)) for m, v in values.items()])]
+    if len(values) > 1:
+        high = max(values, key=values.get)
+        low = min(values, key=values.get)
+        lines += ['', f'En yüksek ay {name(high)} ({_tl(values[high])}), en düşük ay {name(low)} '
+                      f'({_tl(values[low])}). Toplam: {_tl(sum(values.values()))}.']
+    lines += ['', BASIS]
+    return {'status': 'ok', 'period': dict(period), 'money': {'months': values}, 'text': '\n'.join(lines)}
+
+
+def _ranking(rows, store, spec, metric, period, group_by, order, limit, only):
+    selected = _in(rows, period['start'], period['end'])
+    column = 'product' if group_by == 'product' else 'category'
+    values = selected.groupby(column)['amount'].sum().map(lambda amount: _signed(amount, spec)).round(2)
+    estimated = (selected[selected['estimated']].groupby(column)['amount'].sum()
+                 .map(lambda amount: _signed(amount, spec)).reindex(values.index, fill_value=0.0))
+    if only == 'negative':
+        values = values[values < 0]
+    elif only == 'positive':
+        values = values[values > 0]
+    values = values.sort_values(ascending=order == 'asc', kind='stable')
+    shown = values.head(limit)
+    words = period_words(period['start'], period['end'])
+    noun = 'ürün' if group_by == 'product' else 'kategori'
+    if shown.empty:
+        return {'status': 'ok', 'period': dict(period), 'money': {'rows': []},
+                'text': f'{words} döneminde {noun} bazında {spec.title.lower()} hareketi yok.\n\n{BASIS}'}
+
+    extreme = 'en yüksek' if order == 'desc' else 'en düşük'
+    lines = [f'{words} döneminde {noun} bazında {spec.title.lower()} ({extreme} {len(shown)}):', '']
+    with_estimate = bool((estimated[shown.index].abs() >= 0.5).any())
+    header = (noun.capitalize(), spec.title) + (('Tahmini kısmı',) if with_estimate else ())
+    table = [header]
+    for rank, (label, value) in enumerate(shown.items(), 1):
+        row = (f'{rank}. {label}', _tl(value))
+        table.append(row + ((_tl(estimated[label]),) if with_estimate else ()))
+    lines += _aligned_table(table)
+    if len(values) > len(shown):
+        lines += ['', f'Toplam {len(values)} {noun} var; ilk {len(shown)} gösterildi.']
+
+    product_total = _value(selected, spec)
+    store_total = _value(_in(store, period['start'], period['end']), spec)
+    lines.append('')
+    if with_estimate:
+        lines.append(f'Tahmini kısım: {spec.estimate}.')
+    if abs(store_total - product_total) >= 1:
+        lines.append(f'Mağaza toplamı (ekstre) {_tl(store_total)}, ürünlere dağıtılan {_tl(product_total)}. '
+                     f'Aradaki {_tl(store_total - product_total)}: {spec.gap_reason}.')
+    lines += ['', BASIS]
+    rows_out = [{'label': str(label), 'value': float(value)} for label, value in shown.items()]
+    return {'status': 'ok', 'period': dict(period), 'money': {'rows': rows_out}, 'text': '\n'.join(lines)}
