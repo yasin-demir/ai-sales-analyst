@@ -226,9 +226,12 @@ CASES = [
       (S('commission', LAST3, group_by='product', limit=5),)),
     Q(94, 'Para', 'Masa Lambası için geçen ay ne kadar komisyon ödedim?',
       (S('commission', NOV, filters={'product': ['Masa Lambası']}),)),
-    # Kâr soruları para ölçüsüne kaymamalı ("ne kadar kazandım" maliyet ister, ekstre değil).
+    # Kâr kelimesi geçen soru kârdır; "bana ne kaldı", "elime ne geçti" hakediştir ve cevap kâr olmadığını söyler
+    # (karar 16 Aralık).
     Q(95, 'Para', 'Geçen ay ne kadar kazandım?', (S('profit', NOV),)),
-    Q(96, 'Para', 'Geçen ay bana ne kaldı?', (S('profit', NOV),)),
+    Q(96, 'Para', 'Geçen ay bana ne kaldı?', (S('payout', NOV),)),
+    Q(99, 'Para', 'Kasımda elime ne geçti?', (S('payout', NOV),)),
+    Q(100, 'Para', 'Geçen ay kâr ettim mi?', (S('profit', NOV),)),
     Q(97, 'Para', 'Bölgelere göre komisyon', (S('commission', WHOLE, group_by='region', limit=None, unsupported=True),)),
     Q(98, 'Para', 'Stopajı ürünlere göre göster', (S('tax', WHOLE, group_by='product', limit=None, unsupported=True),)),
 

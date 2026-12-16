@@ -87,7 +87,8 @@ class EngineTests(unittest.TestCase):
     def test_payout_of_january_with_its_items(self):
         answer = self.ask('Ocak 2026 elime ne geçti', metric='payout', period=JANUARY)
         self.assertEqual(answer['status'], 'ok', answer.get('text'))
-        self.assertIn('elinize geçen para', answer['text'])
+        self.assertIn("Trendyol'dan alacağınız (hakediş", answer['text'])
+        self.assertIn('kâr değildir', answer['text'])           # kârla karışmasın
         self.assertIn('1.470 TL', answer['text'])
         self.assertIn('Stopaj', answer['text'])
         self.assertIn('işlem tarihine göre', answer['text'])
@@ -128,6 +129,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(answer['status'], 'ok', answer.get('text'))
         self.assertIn('987,50 TL', answer['text'])        # 1.300 − 20 − 195 − 97,50
         self.assertIn('Mağaza toplamı (ekstre) 1.470 TL', answer['text'])
+        self.assertIn('kâr değildir', answer['text'])
 
     def test_product_filter_uses_the_product_rows(self):
         answer = self.ask("Ocak 2026 Lamba'nın komisyonu", metric='commission', period=JANUARY,
@@ -161,6 +163,11 @@ class EngineTests(unittest.TestCase):
         answer = self.ask('Ocak 2026 komisyon', money=False, metric='commission', period=JANUARY)
         self.assertEqual(answer['status'], 'unavailable')
         self.assertIn('ekstre', answer['text'])
+
+    def test_payout_without_a_statement_points_to_profit(self):
+        answer = self.ask('Ocak 2026 bana ne kaldı', money=False, metric='payout', period=JANUARY)
+        self.assertEqual(answer['status'], 'unavailable')
+        self.assertIn('ne kadar kazandım', answer['text'])
 
     def test_sales_answers_are_unchanged(self):
         answer = self.ask('Ocak 2026 satış', metric='sales', period=JANUARY)

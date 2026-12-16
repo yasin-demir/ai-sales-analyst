@@ -119,14 +119,14 @@ MAX_LIMIT = 50
 METRIC_DESCRIPTION = (
     "Hangi ölçü. sales = satış TUTARI, ciro ('ne kadar sattım', 'kaç liralık', 'en çok satan'). "
     "units = satılan ürün ADEDİ ('kaç tane', 'kaç ürün/parça sattım'). "
-    "profit = kâr veya zarar ('ne kadar kazandım', 'bana ne kaldı', 'zarar ettiren', 'kâr getiren'). "
+    "profit = kâr veya zarar ('ne kadar kazandım', 'kârım ne', 'zarar ettiren', 'kâr getiren'). "
     "returns = iade edilen ürünler, iade adedi ve tutarı (oran için return_rate). "
     "orders = SİPARİŞ sayısı ('kaç sipariş'). "
     "margin = kâr MARJI yüzdesi ('kâr marjım', 'yüzde kaç kâr ediyorum', 'en kârlı oranlı ürün'). "
     "avg_order_value = sipariş başına ORTALAMA tutar ('ortalama sepet', 'sipariş başına ne kadar'). "
     "return_rate = iade ORANI yüzdesi ('iade oranım', 'yüzde kaçı iade geliyor'). "
     "payout = pazaryerinden ELİNE/HESABINA GEÇEN para, hakediş ('hesabıma ne yatacak', 'elime ne geçti', "
-    "'Trendyol'dan ne alacağım'). commission = kesilen KOMİSYON. shipping = KARGO gideri. discounts = kupon ve "
+    "'bana ne kaldı', 'Trendyol'dan ne alacağım'). commission = kesilen KOMİSYON. shipping = KARGO gideri. discounts = kupon ve "
     "indirimler ('ne kadar indirim yaptım'). tax = STOPAJ, e-ticaret stopajı. store_fees = mağaza geneli kesintiler "
     "(platform hizmet bedeli, reklam, ceza, uluslararası hizmet bedeli)."
 )
@@ -220,7 +220,9 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
   iade oranı → return_rate. 'Kâr' tutarı soruluyorsa profit, yüzdesi soruluyorsa margin.
 - Pazaryerinin kestiği ve ödediği paralar için para ölçülerini seç: hesaba yatan / elde kalan para → payout,
   komisyon → commission, kargo → shipping, kupon ve indirim → discounts, stopaj → tax, platform hizmet bedeli,
-  reklam, ceza → store_fees. 'Ne kadar kazandım' kâr sorusudur (profit), payout değil.
+  reklam, ceza → store_fees. Kazanç ve kâr açıkça soruluyorsa ('ne kadar kazandım', 'kârım', 'kâr ettim mi')
+  profit seç. 'Elime ne geçti', 'bana ne kaldı' gibi kâr kelimesi geçmeyen sorular payout'tur; cevap bunun kâr
+  olmadığını kendisi söyler.
 - Tahmin, iptal oranı, dönüşüm oranı gibi aracın kapsamadığı isteklerde araç çağırma; bunun desteklenmediğini
   kısaca söyle.
 """
