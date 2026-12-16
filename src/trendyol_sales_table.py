@@ -13,9 +13,9 @@ Bir satır = ekstrenin bir Satış ya da İade hareketi:
   Ürün           ürün listesindeki ad; listede yoksa barkod (uydurma ad yazılmaz)
   Kategori       ürün listesindeki kategori; listede yoksa NOT_LISTED
   Satış          TL; iade eksi (iade kuralı: negative_sales)
-  Adet           sipariş dosyasının Adet'i; iade satırında eksi. Yalnızca BÜTÜN satırların adedi biliniyorsa yazılır:
-                 ekstrede adet yok ve satır ≠ adet (bir satırda 2 adet görüldü). Eksik adet uydurulmaz.
-  İade Tarihi    iade satırında İşlem Tarihi (motor kullanmaz; ileride "bu ay gelen iadeler" için)
+  Adet           sipariş dosyasında karşılığı varsa onun Adet'i, yoksa 1 (ekstre her adede bir satır yazar); iade eksi
+  İade Tarihi    iade satırında İşlem Tarihi: "bu ay gelen iadeler" ve aylık iade seyri bu güne göre sayılır
+                 (iade kuralının date_column'u)
 
 Bu tabloda olmayanlar (parça 2'nin işi): komisyon, kargo, indirim, eline geçen para, kâr. Kupon ve indirim satırları
 satış tutarından düşülmez; ciro ekstredeki Satış tutarıdır.
@@ -32,7 +32,8 @@ NOT_LISTED = 'Ürün listesinde yok'
 HEADERS = {'date': 'Tarih', 'order_id': 'Sipariş No', 'product_id': 'Barkod', 'product': 'Ürün',
            'category': 'Kategori', 'sales': 'Satış', 'quantity': 'Adet'}
 RETURN_DATE = 'İade Tarihi'
-RETURNS_RULE = {'method': 'negative_sales'}
+# İade satırı eksi tutarlı; "bu ay gelen iadeler" iade gününe (İade Tarihi), iade oranı satırın sipariş gününe göre.
+RETURNS_RULE = {'method': 'negative_sales', 'date_column': RETURN_DATE}
 
 
 @dataclass

@@ -12,8 +12,12 @@ from pathlib import Path
 
 from .date_text import MONTH_NAMES, joined, month_runs  # noqa: F401 (yeniden dışa aktarım)
 from .query_rank import RANK_METRICS, _formatter, _period_label, load_period_frame
-from .returns import returns_note
-from .sales_assistant import _number
+import pandas as pd
+
+from .importing import prepare, read_input
+from .questions import apply_filters
+from .returns import _on_return_day, _validate_rule, return_day_note, returns_note
+from .sales_assistant import _amount, _number
 
 
 def calendar_months(period):
@@ -41,9 +45,10 @@ def _signed_percent(value):
 def trend_answer(path, config, period, metric, *, returns_rule=None, whole_file=False):
     """{'status', 'period', 'series': [...], 'text'} döndür. Hesaplanamazsa status 'unavailable' ve nedeni."""
     result = {'status': 'unavailable', 'period': period, 'series': []}
+    if metric == 'returns':
+        return returns_trend_answer(path, config, period, returns_rule, whole_file=whole_file)
     if metric not in RANK_METRICS:
-        return {**result, 'text': 'İadeler için aylık trend henüz yok. İadeleri dönem dönem sorabilirsin; '
-                                  'örneğin "Kasım\'da hangi ürünler iade edildi?".'}
+        return {**result, 'text': 'Bu ölçünün aylık trendi henüz yok.'}
     field, metric_label, monetary = RANK_METRICS[metric]
     frame, error = load_period_frame(path, config, period, metric, purpose=f'aylık {metric_label.lower()} trendi')
     if error:
@@ -120,6 +125,74 @@ def trend_answer(path, config, period, metric, *, returns_rule=None, whole_file=
     source = (f'Dayanak: {Path(path).name} dosyasındaki “{config.mapping[field]}” sütununu aylara göre {verb}; '
               f'{sum(s["records"] for s in series)} kayıt.')
     return {**result, 'status': 'ok', 'series': series, 'text': '\n\n'.join(blocks + [source] + notes)}
+
+
+def returns_trend_answer(path, config, period, rule, *, whole_file=False):
+    """İadelerin aylık seyri: her ay kaç adet (adet yoksa kaç kayıt) ve kaç TL iade.
+
+    Kuralda iade günü sütunu (date_column) varsa iade geldiği aya yazılır; yoksa satırın kendi tarihine.
+    """
+    result = {'status': 'unavailable', 'period': period, 'series': []}
+    if rule is None:
+        return {**result, 'text': 'Bu dosyada iade kayıtlarını tanımak için bir dosya kuralı gerekli; aylık iade '
+                                  'seyrini çıkaramıyorum.'}
+    try:
+        rule = _validate_rule(rule)
+        if rule.get('event', 'return') != 'return':
+            return {**result, 'text': 'Bu dosyanın kuralı iptal kayıtlarını tanımlıyor; iadelerin aylık seyrini '
+                                      'çıkaramıyorum.'}
+        raw = read_input(path, config)
+        quality = prepare(raw, config)
+        if quality['status'] != 'ready':
+            return {**result, 'text': 'Dosyada okunamayan satırlar var. Bunlar düzeltilince aylık iade seyrini '
+                                      'çıkarabilirim.'}
+        frame = quality['frame']
+        if 'date' not in frame:
+            return {**result, 'text': 'Aylık iade seyri için dosyada tarih gerekli.'}
+        returned = apply_filters(_on_return_day(raw, frame, quality, rule),
+                                 {'start': period['start'], 'end': period['end']})
+    except ValueError as exc:
+        return {**result, 'text': str(exc)}
+    if 'currency' in returned and returned['currency'].nunique() > 1:
+        return {**result, 'text': 'İadeler birden çok para biriminde; aylık iade seyrini tek tabloda toplayamıyorum. '
+                                  'İadeleri dönem dönem sorabilirsin.'}
+
+    unit = 'TL' if (config.currency or 'TRY') == 'TRY' else config.currency
+    counts_units = 'quantity' in returned
+    amount = returned['sales'].abs() if 'sales' in returned else None
+    count = returned['quantity'].abs() if counts_units else pd.Series(1, index=returned.index)
+    key = returned['date'].dt.year * 100 + returned['date'].dt.month
+    by_count = count.groupby(key).sum().to_dict()
+    by_amount = amount.groupby(key).sum().to_dict() if amount is not None else {}
+
+    noun = 'adet' if counts_units else 'kayıt'
+    rows, body = [], []
+    for year, month, first_day, last_day, partial in calendar_months(period):
+        code = year * 100 + month
+        value, money = int(by_count.get(code, 0)), float(by_amount.get(code, 0.0))
+        label = _month_label(year, month, first_day, last_day, partial)
+        rows.append({'month': f'{year}-{month:02d}', 'label': label, 'value': value, 'amount': money,
+                     'partial': partial, 'no_records': code not in by_count})
+        body.append([label, f'{value} {noun}'] + ([_amount(money, unit)] if amount is not None else []))
+    total, total_amount = int(count.sum()), float(amount.sum()) if amount is not None else None
+
+    span = (f'Dosyadaki tüm dönem ({_period_label(period)}; soruda dönem belirtilmediği için)'
+            if whole_file else _period_label(period))
+    header = ['Ay', f'İade {noun}'] + (['İade tutarı'] if amount is not None else [])
+    lines = [f'{span} · Aylık iade seyri ({len(rows)} ay).', '', *_month_table(header, body)]
+    candidates = [row for row in rows if not row['partial']] or rows
+    if total and len(candidates) > 1:
+        high = max(candidates, key=lambda row: row['value'])
+        lines.append(f'En çok iade gelen ay: {high["label"]} ({high["value"]} {noun}).')
+    summary = f'Dönem toplamı: {total} {noun} iade'
+    lines.append(summary + (f', {_amount(total_amount, unit)}.' if total_amount is not None else '.'))
+
+    notes = [note for note in [return_day_note(rule)] if note]
+    partial = [row['label'].replace(', kısmi', '') for row in rows if row['partial']]
+    if partial:
+        notes.append(f'{joined(partial)} tam bir ay değil (kısmi); diğer aylarla doğrudan kıyaslama.')
+    series = [{'metric': 'returns', 'unit': noun, 'total': total, 'records': len(returned), 'rows': rows}]
+    return {**result, 'status': 'ok', 'series': series, 'text': '\n\n'.join(['\n'.join(lines), *notes])}
 
 
 def _month_table(header, rows):

@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+import pandas as pd
+
 from .answer_details import offer_details
 from .date_text import period_words, table_date
 from .importing import normalized, prepare, read_input
@@ -15,10 +17,18 @@ def load_return_rule(path):
 
 
 def _validate_rule(rule):
-    """Yönteme göre gerekli ayarları doğrula."""
+    """Yönteme göre gerekli ayarları doğrula.
+
+    İsteğe bağlı 'date_column': iade satırının iadenin geldiği günü taşıyan sütun (ör. Trendyol 'İade Tarihi').
+    Verilirse "bu ay gelen iadeler" ve aylık iade seyri bu güne göre sayılır; satış toplamları ve iade oranı yine
+    satırın kendi tarihine (sipariş günü) göre kalır.
+    """
     if isinstance(rule, dict):
         method = rule.get('method')
-        fields = set(rule) - {'event'}
+        date_column = rule.get('date_column')
+        if 'date_column' in rule and not (isinstance(date_column, str) and date_column.strip()):
+            raise ValueError('İşlem kuralındaki iade tarihi sütunu boş olamaz.')
+        fields = set(rule) - {'event', 'date_column'}
         if rule.get('event', 'return') in ('return', 'cancellation'):
             if method in ('negative_sales', 'negative_quantity', 'all_rows') and fields == {'method'}:
                 return rule
@@ -52,6 +62,33 @@ def _returned_rows(raw, frame, quality, rule):
     if excluded:
         flags = flags.drop([row_number - 1 for row_number in excluded]).reset_index(drop=True)
     return frame.loc[flags]
+
+
+def _on_return_day(raw, frame, quality, rule):
+    """İade satırları; kuralda 'date_column' varsa 'date' alanı iadenin geldiği gündür.
+
+    Sütun okunamayan satır kendi tarihinde kalır (iade günü bilinmiyorsa satış günü). Dizin hizası _returned_rows'taki
+    durum sütunuyla aynı: dışlanan satırlar düşülür, sıra korunur.
+    """
+    returned = _returned_rows(raw, frame, quality, rule)
+    column = rule.get('date_column')
+    if not column:
+        return returned
+    if column not in raw:
+        raise ValueError(f'İşlem kuralında belirtilen iade tarihi sütunu dosyada yok: {column}')
+    days = pd.to_datetime(raw.reset_index(drop=True)[column], errors='coerce', format='mixed')
+    excluded = quality['excluded_records']
+    if excluded:
+        days = days.drop([row_number - 1 for row_number in excluded]).reset_index(drop=True)
+    return returned.assign(date=days.loc[returned.index].fillna(returned['date']))
+
+
+def return_day_note(rule):
+    """Cevabın hangi tarihe göre sayıldığı (yalnızca iade günü biliniyorsa)."""
+    if rule.get('date_column') and rule.get('event', 'return') == 'return':
+        return ('İadeler size geldikleri güne göre sayıldı. Bu dönemde satılıp sonradan iade edilenleri görmek için '
+                'iade oranını sorabilirsiniz.')
+    return None
 
 
 def returns_note(path, config, period, rule, fields):
@@ -177,7 +214,7 @@ def product_returns_answer(path, config, period, rule, *, event='return', group=
             f'Dosyada {field_word} bilgisi yok; {label} kayıtlarını {field_word} bazında gösteremiyorum. '
             f'Ürün bazında {label}leri sorabilirsin; örneğin "Kasım\'da hangi ürünler {label} edildi?".')}
     try:
-        returned = _returned_rows(raw, frame, quality, rule)
+        returned = _on_return_day(raw, frame, quality, rule)
     except ValueError as exc:
         return {**result, 'text': str(exc)}
 
@@ -190,12 +227,15 @@ def product_returns_answer(path, config, period, rule, *, event='return', group=
         'status': f"{rule.get('column')} sütunundaki {', '.join(rule.get('values', []))} değerleri {label} sayıldı.",
     }
     notes = [marker[rule['method']]]
+    if return_day_note(rule):
+        notes.append(return_day_note(rule))
     if quality['excluded_records']:
         notes.append(f"Veri kontrolünden geçemeyen {len(quality['excluded_records'])} dosya satırı hesaba katılmadı.")
-    if apply_filters(frame, window).empty:
+    selected = apply_filters(returned, window)
+    # İade günü ayrı tutuluyorsa dönemde satış olmasa da iade gelmiş olabilir: "işlem yok" yalnızca ikisi de yoksa.
+    if selected.empty and apply_filters(frame, window).empty:
         text = '\n'.join([f'{bounds} döneminde dosyada işlem satırı bulunmuyor.', *notes])
         return {**result, 'status': 'insufficient_data', 'text': text}
-    selected = apply_filters(returned, window)
     if selected.empty:
         text = '\n'.join([f'{bounds} döneminde dosyada {label} olarak işaretlenmiş satır bulunmuyor.', *notes])
         return {**result, 'status': 'ok', 'text': text}

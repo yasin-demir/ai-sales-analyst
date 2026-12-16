@@ -150,6 +150,34 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(answer['status'], 'ok', answer.get('text'))
         self.assertIn('3 adet', answer['text'])     # 4 satış satırı − 1 iade satırı
 
+    def test_returns_are_counted_in_the_month_they_came_back(self):
+        # Vazo 6 Ocak'ta satıldı, 3 Şubat'ta iade geldi: "Şubat'ta gelen iadeler" onu gösterir, Ocak göstermez.
+        february = self.ask('şubatta hangi ürünler iade edildi', metric='returns', period={'type': 'month', 'month': 2})
+        self.assertEqual(february['status'], 'ok', february.get('text'))
+        self.assertIn('Vazo', february['text'])
+        self.assertIn('1 adet iade', february['text'])
+        self.assertIn('geldikleri güne göre', february['text'])
+        self.assertIn('03.02.2026', february['text'])            # dayanak tablosunda iadenin günü
+        january = self.ask('ocakta hangi ürünler iade edildi', metric='returns', period={'type': 'month', 'month': 1})
+        self.assertEqual(january['status'], 'ok', january.get('text'))
+        self.assertNotIn('Vazo', january['text'])
+        self.assertIn('iade olarak işaretlenmiş satır bulunmuyor', january['text'])
+
+    def test_return_rate_still_uses_the_sale_month(self):
+        february = self.ask(metric='return_rate', period={'type': 'month', 'month': 2})
+        self.assertEqual(february['status'], 'ok', february.get('text'))
+        self.assertNotIn('1 adet iade', february['text'])       # Şubat'ta satılan A iade edilmedi
+
+    def test_monthly_returns_follow_the_return_day(self):
+        answer = self.ask('2026 aylık iadeler', metric='returns', period={'type': 'year', 'year': 2026},
+                          group_by='month')
+        self.assertEqual(answer['status'], 'ok', answer.get('text'))
+        rows = answer['results'][0]['answer']['series'][0]['rows']
+        self.assertEqual([(row['month'], row['value']) for row in rows[:3]],
+                         [('2026-01', 0), ('2026-02', 1), ('2026-03', 0)])
+        self.assertEqual(rows[1]['amount'], 500.0)
+        self.assertIn('Dönem toplamı: 1 adet iade, 500 TL.', answer['text'])
+
     def test_monthly_trend_runs(self):
         answer = self.ask('2026 aylık satış', metric='sales', period={'type': 'year', 'year': 2026}, group_by='month')
         self.assertEqual(answer['status'], 'ok', answer.get('text'))
