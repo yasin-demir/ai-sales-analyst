@@ -40,14 +40,19 @@ class SalesTable:
     frame: pd.DataFrame
     config: ImportConfig
     returns_rule: dict
-    # Kullanıcıya söylenecek eksikler: ('no_quantity', eksik satır sayısı), ('not_listed', barkod sayısı).
+    # Kullanıcıya söylenecek eksikler: ('not_listed', barkod sayısı).
     notes: list = field(default_factory=list)
 
 
 def _quantities(rows, order_lines):
-    """Her satırın adedi (iade eksi) ya da sipariş dosyasında karşılığı yoksa NaN."""
+    """Her satırın adedi; iade eksi.
+
+    Sipariş dosyasında karşılığı olan satır adedini oradan alır. Olmayan satır 1 adet sayılır: ekstre her satılan
+    adede bir Satış, her iade edilen adede bir İade satırı yazar (panelle Ocak–Eylül 2026 her ay karşılaştırıldı).
+    """
+    one_each = pd.Series(1.0, index=rows.index).where(rows['kind'] == 'sale', -1.0)
     if order_lines is None or order_lines.empty:
-        return pd.Series(float('nan'), index=rows.index)
+        return one_each
     key = ['order_id', 'product_code']
     per_key = order_lines.groupby(key)[['quantity', 'billed_amount']].sum(min_count=1)
     joined = rows.join(per_key.add_suffix('_order'), on=key)
@@ -59,7 +64,7 @@ def _quantities(rows, order_lines):
     quantity = (joined['quantity_order'] * share).round()
     # Kısmi iade 0'a yuvarlanmasın: tutarı olan satırın en az 1 adedi vardır.
     quantity = quantity.where(~(quantity == 0) | (rows['amount'] == 0), 1.0)
-    return quantity.where(sale, -quantity)
+    return quantity.where(sale, -quantity).fillna(one_each)
 
 
 def build_sales_table(movements, products=None, order_lines=None):
@@ -92,13 +97,8 @@ def build_sales_table(movements, products=None, order_lines=None):
         HEADERS['category']: categories.fillna(NOT_LISTED),
         HEADERS['sales']: rows['amount'].round(2),
     })
-    quantity = _quantities(rows, order_lines)
-    mapping = {name: header for name, header in HEADERS.items() if name != 'quantity'}
-    if quantity.notna().all():
-        frame[HEADERS['quantity']] = quantity.astype(int)
-        mapping['quantity'] = HEADERS['quantity']
-    else:
-        notes.append(('no_quantity', int(quantity.isna().sum())))
+    frame[HEADERS['quantity']] = _quantities(rows, order_lines).astype(int)
+    mapping = dict(HEADERS)
     frame[RETURN_DATE] = rows['date'].dt.strftime('%Y-%m-%d').where(rows['kind'] == 'return')
     frame = frame.sort_values([HEADERS['date'], HEADERS['order_id']], kind='stable').reset_index(drop=True)
 

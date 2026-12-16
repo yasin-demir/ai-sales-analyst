@@ -79,11 +79,14 @@ class TableTests(unittest.TestCase):
         frame = build_sales_table(MOVES, PRODUCTS, ORDER_LINES).frame
         self.assertEqual(frame[HEADERS['quantity']].tolist(), [2, 1, -1, 1, 1, 3])
 
-    def test_without_complete_order_files_there_is_no_quantity_column(self):
-        table = build_sales_table(MOVES, PRODUCTS, ORDER_LINES[ORDER_LINES['order_id'] != '4'])
-        self.assertNotIn(HEADERS['quantity'], table.frame.columns)
-        self.assertNotIn('quantity', table.config.mapping)
-        self.assertIn(('no_quantity', 1), table.notes)
+    def test_without_order_files_each_statement_row_is_one_unit(self):
+        table = build_sales_table(MOVES, PRODUCTS)
+        self.assertEqual(table.frame[HEADERS['quantity']].tolist(), [1, 1, -1, 1, 1, 1])
+        self.assertEqual(table.config.mapping['quantity'], HEADERS['quantity'])
+
+    def test_rows_missing_from_the_order_file_fall_back_to_one_unit(self):
+        frame = build_sales_table(MOVES, PRODUCTS, ORDER_LINES[ORDER_LINES['order_id'] != '4']).frame
+        self.assertEqual(frame[HEADERS['quantity']].tolist(), [2, 1, -1, 1, 1, 1])
 
     def test_split_sale_rows_share_the_line_quantity(self):
         moves = pd.DataFrame([move('2026-01-06', 'Satış', 300, '9', 'A', '2026-01-05'),
@@ -135,6 +138,17 @@ class EngineTests(unittest.TestCase):
         answer = self.ask(metric='return_rate', period={'type': 'month', 'month': 1})
         self.assertEqual(answer['status'], 'ok', answer.get('text'))
         self.assertIn('1 adet iade', answer['text'])
+
+    def test_units_are_answered_from_the_statement_alone(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        table = build_sales_table(MOVES, PRODUCTS)
+        path = write_sales_table(table, Path(directory.name) / 'trendyol.csv')
+        answer = answer_with_tools('ocakta kaç adet sattım', path, table.config, TODAY, returns_rule=table.returns_rule,
+                                   transport=lambda payload: model_reply(metric='units',
+                                                                         period={'type': 'month', 'month': 1}))
+        self.assertEqual(answer['status'], 'ok', answer.get('text'))
+        self.assertIn('3 adet', answer['text'])     # 4 satış satırı − 1 iade satırı
 
     def test_monthly_trend_runs(self):
         answer = self.ask('2026 aylık satış', metric='sales', period={'type': 'year', 'year': 2026}, group_by='month')
