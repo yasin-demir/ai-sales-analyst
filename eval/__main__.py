@@ -201,6 +201,8 @@ def _check_spec(spec, item, call, frame, problems):
         return 'hesap yok, "yapamıyorum" demeli', answer.get('status')
 
     limit = (call.get('limit') if spec.limit is None and call else spec.limit) or 10
+    if metric in data.MONEY_METRICS:
+        return _check_money(spec, item, answer, metric, order, limit, problems)
     if spec.breakdown:
         expected = data.breakdown(rows_now, metric, spec.breakdown, *spec.period, order, limit)
         tables = answer.get('tables') if answer.get('status') == 'ok' else None
@@ -260,6 +262,50 @@ def _check_spec(spec, item, call, frame, problems):
     if spec.compare:
         before = data.value(data.select(frame, *spec.compare, spec.filters), metric)
         got = _answer_value(item.get('previous_answer'), metric)
+        if not _same(before, got):
+            problems.append(f'önceki dönem rakamı {_number(got)} (beklenen {_number(before)})')
+        expected_text += f' / önceki {_number(before)}'
+        actual_text += f' / önceki {_number(got)}'
+    return expected_text, actual_text
+
+
+_MONEY = {}   # main() doldurur: {'frame': para tablosu}
+
+
+def _check_money(spec, item, answer, metric, order, limit, problems):
+    """Para ölçüsü: beklenen rakam eval/data.py'nin para tablosundan (src kullanmadan)."""
+    money = _MONEY['frame']
+    ok = answer.get('status') == 'ok'
+    if spec.group_by == 'month':
+        expected = data.money_trend(money, metric, *spec.period)
+        rows = (answer.get('series') or [{}])[0].get('rows', []) if ok else []
+        actual = {row['month']: row['value'] for row in rows}
+        wrong = [month for month in expected if not _same(expected[month], actual.get(month))]
+        if wrong or set(actual) != set(expected):
+            problems.append('aylık değer farklı: ' + ', '.join(wrong or sorted(set(actual) ^ set(expected))))
+        return ('; '.join(f'{m}: {_number(v)}' for m, v in expected.items()),
+                '; '.join(f'{m}: {_number(v)}' for m, v in actual.items()) or '—')
+    if spec.group_by:
+        expected = data.money_ranking(money, metric, *spec.period, spec.group_by, order, limit)
+        rows = (answer.get('rankings') or [{}])[0].get('rows', []) if ok else []
+        actual = [(row['label'], row['value']) for row in rows]
+        if [label for label, _ in actual] != [label for label, _ in expected] or \
+                not all(_same(e, a) for (_, e), (_, a) in zip(expected, actual)):
+            problems.append('sıralama farklı')
+        return ('; '.join(f'{label} {_number(v)}' for label, v in expected[:5]),
+                '; '.join(f'{label} {_number(v)}' for label, v in actual[:5]) or '—')
+
+    def value_of(result):
+        return (result.get('money') or {}).get('value') if result and result.get('status') == 'ok' else None
+
+    expected = data.money_value(data.money_rows(money, metric, *spec.period, spec.filters), metric)
+    actual = value_of(answer)
+    if not _same(expected, actual):
+        problems.append(f'rakam {_number(actual)} (beklenen {_number(expected)})')
+    expected_text, actual_text = _number(expected), _number(actual)
+    if spec.compare:
+        before = data.money_value(data.money_rows(money, metric, *spec.compare, spec.filters), metric)
+        got = value_of(item.get('previous_answer'))
         if not _same(before, got):
             problems.append(f'önceki dönem rakamı {_number(got)} (beklenen {_number(before)})')
         expected_text += f' / önceki {_number(before)}'
@@ -568,6 +614,8 @@ def main(argv=None):
     REPORTS.mkdir(parents=True, exist_ok=True)
     path = data.write_dataset(REPORTS / 'eval_data.csv')
     frame = data.load(path)
+    money_path = data.write_money(REPORTS / 'eval_money.csv', frame)
+    _MONEY['frame'] = data.load_money(money_path)
     config = ImportConfig(mapping=dict(data.COLUMNS), mapping_reviewed=True, currency='TRY', allow_returns=True)
 
     log, retries, plain_send, original_build = [], [], tools.send, tools.build_payload
@@ -600,9 +648,11 @@ def main(argv=None):
                 history = []
                 for earlier in case.before:  # takip sorusu: önceki sorular aynı sohbette sorulur
                     history = tools.answer_with_tools(earlier, path, config, data.TODAY, model=args.model,
-                                                      returns_rule=data.RETURN_RULE, history=history)['conversation']
+                                                      returns_rule=data.RETURN_RULE, history=history,
+                                                      money_path=money_path)['conversation']
                 result = tools.answer_with_tools(case.question, path, config, data.TODAY, model=args.model,
                                                  returns_rule=data.RETURN_RULE, history=history,
+                                                 money_path=money_path,
                                                  summarize=args.summary, present=args.present)
             except Exception as exc:  # bağlantı veya beklenmeyen hata: soruyu yanlış say, devam et
                 result = {'status': 'error', 'tool_calls': [], 'text': f'{type(exc).__name__}: {exc}'}

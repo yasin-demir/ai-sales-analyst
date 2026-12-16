@@ -159,3 +159,98 @@ def grouped_compare(rows_now, rows_before, metric, group_by, order, limit, sort_
     table.sort(key=lambda item: (basis(item) is None,
                                  0 if basis(item) is None else (-basis(item) if order == 'desc' else basis(item))))
     return [item for item in table if _sign_ok(basis(item), only)][:limit]
+
+
+# --- Para ölçüleri ------------------------------------------------------------------------------------------------
+# Satış dosyasından türetilen sabit bir para tablosu (src/trendyol_money_table biçiminde). Kurallar düz ve elle
+# doğrulanabilir; beklenen değerler src/ kullanmadan bu tablodan pandas ile toplanır.
+#   - Her satış satırı: komisyon %15, kargo 40 TL (iade satırı: komisyon geri, iade kargosu 40 TL).
+#   - Kırlent satışlarında %10 kupon.
+#   - Mağaza satırları: satış, iade ve kupon aynen; komisyon ve kargo ay sonunda tek fatura; her ay 15'inde 300 TL
+#     platform hizmet, 20'sinde 200 TL reklam; ay sonunda brüt satışın %1'i stopaj. Kaydı olmayan ayda (Ağustos) hiç
+#     para hareketi yok. Ay sonu bugünden sonraysa bugüne yazılır.
+MONEY_HEADERS = ('Tarih', 'Kalem', 'Tutar', 'Düzey', 'Barkod', 'Ürün', 'Kategori', 'Tahmini')
+MONEY_METRICS = ('payout', 'commission', 'shipping', 'discounts', 'tax', 'store_fees')
+_COSTS = {'commission', 'shipping', 'discounts', 'tax', 'store_fees'}
+_STORE_ITEMS = {'payout': None, 'commission': ('commission',), 'shipping': ('shipping',),
+                'discounts': ('discounts',), 'tax': ('tax',), 'store_fees': ('service', 'advertising')}
+_PRODUCT_ITEMS = {'payout': ('sales', 'returns', 'discounts', 'commission', 'shipping', 'return_shipping'),
+                  'commission': ('commission',), 'shipping': ('shipping', 'return_shipping'),
+                  'discounts': ('discounts',)}
+
+
+def write_money(path, frame):
+    """Para tablosunu `frame`in (load) satırlarından yaz ve yolunu döndür."""
+    rows = []
+
+    def add(day, item, amount, level, line=None):
+        product = line.product if line is not None else ''
+        category = line.category if line is not None else ''
+        rows.append((day, item, round(float(amount), 2), level, product, product, category, False))
+
+    for line in frame.itertuples():
+        day = line.date.date().isoformat()
+        sale = line.sales > 0
+        parts = [('sales' if sale else 'returns', line.sales), ('commission', -0.15 * line.sales),
+                 ('shipping' if sale else 'return_shipping', -40.0)]
+        if sale and line.product == 'Kırlent':
+            parts.append(('discounts', -0.10 * line.sales))
+        for item, amount in parts:
+            add(day, item, amount, 'ürün', line)
+            if item in ('sales', 'returns', 'discounts'):
+                add(day, item, amount, 'mağaza', line)
+    for month, part in frame.groupby(frame.date.dt.to_period('M')):
+        end = min(month.end_time.date(), TODAY).isoformat()
+        add(end, 'commission', -0.15 * part.sales.sum(), 'mağaza')
+        add(end, 'shipping', -40.0 * len(part), 'mağaza')
+        add(end, 'tax', -0.01 * part.sales[part.sales > 0].sum(), 'mağaza')
+        for day_of_month, item, amount in ((15, 'service', -300.0), (20, 'advertising', -200.0)):
+            day = date(month.year, month.month, day_of_month)
+            if day <= TODAY:
+                add(day.isoformat(), item, amount, 'mağaza')
+    table = pd.DataFrame(rows, columns=MONEY_HEADERS).sort_values(['Tarih', 'Düzey'], kind='stable')
+    path = Path(path)
+    table.to_csv(path, index=False, encoding='utf-8-sig')
+    return path
+
+
+def load_money(path):
+    money = pd.read_csv(path, encoding='utf-8-sig', keep_default_na=False, na_values=[''])
+    money.columns = ['date', 'item', 'amount', 'level', 'product_id', 'product', 'category', 'estimated']
+    money['date'] = pd.to_datetime(money['date'])
+    return money
+
+
+def money_rows(money, metric, start, end, filters=None, by_product=False):
+    """Ölçünün dönemdeki satırları: ürün kapsamında (filtre ya da sıralama) ürün satırları, değilse mağaza satırları."""
+    rows = money[(money.date >= pd.Timestamp(start)) & (money.date <= pd.Timestamp(end))]
+    if by_product or filters:
+        rows = rows[(rows.level == 'ürün') & rows['item'].isin(_PRODUCT_ITEMS[metric])]
+        for field, labels in (filters or {}).items():
+            rows = rows[rows[field].isin(labels)]
+        return rows
+    rows = rows[rows.level == 'mağaza']
+    items = _STORE_ITEMS[metric]
+    return rows if items is None else rows[rows['item'].isin(items)]
+
+
+def money_value(rows, metric):
+    """Gider ölçüleri artı (kesilen tutar), eline geçen para işaretiyle."""
+    total = float(rows.amount.sum())
+    return round(-total if metric in _COSTS else total, 2)
+
+
+def money_trend(money, metric, start, end):
+    """{'2026-09': değer}: para tablosunun ilk ve son hareketi arasında kalan aylar (hareketsiz ay 0)."""
+    first, last = max(pd.Timestamp(start), money.date.min()), min(pd.Timestamp(end), money.date.max())
+    rows = money_rows(money, metric, start, end)
+    keyed = rows.assign(month=rows.date.dt.strftime('%Y-%m'))
+    return {month: money_value(keyed[keyed.month == month], metric) for month in months(first, last)}
+
+
+def money_ranking(money, metric, start, end, group_by, order, limit):
+    rows = money_rows(money, metric, start, end, by_product=True)
+    values = [(str(label), money_value(part, metric)) for label, part in rows.groupby(group_by)]
+    values.sort(key=lambda item: item[0])
+    values.sort(key=lambda item: item[1], reverse=order == 'desc')
+    return values[:limit]

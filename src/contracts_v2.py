@@ -19,7 +19,8 @@ from .contracts import ContractModel, ISODate, Month, Number, Text
 
 # sales_tools'taki listelerle aynı olmalı (test_contracts_v2 bunu denetler). Buradan içe aktarılmıyor: sales_tools
 # bu dosyayı kullanıyor, döngü olmasın.
-QueryMetric = Literal['sales', 'units', 'profit', 'returns', 'orders', 'margin', 'avg_order_value', 'return_rate']
+QueryMetric = Literal['sales', 'units', 'profit', 'returns', 'orders', 'margin', 'avg_order_value', 'return_rate',
+                      'payout', 'commission', 'shipping', 'discounts', 'tax', 'store_fees']
 PeriodType = Literal['relative_month', 'relative_day', 'date', 'month', 'year', 'year_to_date', 'range', 'last_n',
                      'same_days_last_month', 'unspecified']
 GroupBy = Literal['product', 'category', 'region', 'month']

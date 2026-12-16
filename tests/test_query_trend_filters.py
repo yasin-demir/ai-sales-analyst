@@ -55,10 +55,10 @@ class TrendTests(_SalesFile):
         rows = self.trend('orders', '2026-10-01', '2026-11-30')['series'][0]['rows']
         self.assertEqual([r['value'] for r in rows], [1.0, 5.0])  # S1 iki satır, bir sipariş
 
-    def test_returns_trend_is_declined_honestly(self):
+    def test_returns_trend_without_a_return_rule_is_declined_honestly(self):
         answer = self.trend('returns', '2026-10-01', '2026-11-30')
         self.assertEqual(answer['status'], 'unavailable')
-        self.assertIn('İadeler için aylık trend henüz yok', answer['text'])
+        self.assertIn('dosya kuralı gerekli', answer['text'])
 
     def test_undated_trend_question_uses_the_whole_file(self):
         reply = model_reply(metric='sales', period={'type': 'unspecified'}, group_by='month')

@@ -26,6 +26,8 @@ from .period_resolver import (PERIOD_TYPES, UNITS, PeriodError, align_period_yea
                               ensure_question_years_used, is_complete_month, resolve_period_spec)
 from .period_sales import period_sales_answer
 from .presentation import DETAIL_PHRASES, present as present_answer, presentable
+from .query_money import MONEY_METRICS, money_result
+from .trendyol_money_table import read_money_table
 from .query_breakdown import BREAKDOWN_LIMIT, MAX_BREAKDOWN, breakdown_trend_answer, grouped_compare_answer
 from .query_filters import FILTER_FIELDS, FilterError, filter_note, resolve_filters
 from .query_rank import SIGNS, ranked_answer
@@ -104,6 +106,10 @@ METRICS = {
 for _ratio in RATIOS:
     METRICS[_ratio] = (None, lambda ctx, period, metric=_ratio: ratio_answer(
         ctx['path'], ctx['config'], period, metric, returns_rule=ctx.get('returns_rule')))
+# Para ölçüleri (query_money) satış dosyasından değil ekstrenin para tablosundan hesaplanır; run_tool_calls onları
+# ayrı daldan çalıştırır.
+for _money in MONEY_METRICS:
+    METRICS[_money] = (None, None)
 GROUP_BY = ('product', 'category', 'region', 'month')
 BREAKDOWNS = ('product', 'category', 'region')
 ORDERS = ('desc', 'asc')
@@ -113,12 +119,16 @@ MAX_LIMIT = 50
 METRIC_DESCRIPTION = (
     "Hangi ölçü. sales = satış TUTARI, ciro ('ne kadar sattım', 'kaç liralık', 'en çok satan'). "
     "units = satılan ürün ADEDİ ('kaç tane', 'kaç ürün/parça sattım'). "
-    "profit = kâr veya zarar ('ne kadar kazandım', 'bana ne kaldı', 'zarar ettiren', 'kâr getiren'). "
+    "profit = kâr veya zarar ('ne kadar kazandım', 'kârım ne', 'zarar ettiren', 'kâr getiren'). "
     "returns = iade edilen ürünler, iade adedi ve tutarı (oran için return_rate). "
     "orders = SİPARİŞ sayısı ('kaç sipariş'). "
     "margin = kâr MARJI yüzdesi ('kâr marjım', 'yüzde kaç kâr ediyorum', 'en kârlı oranlı ürün'). "
     "avg_order_value = sipariş başına ORTALAMA tutar ('ortalama sepet', 'sipariş başına ne kadar'). "
-    "return_rate = iade ORANI yüzdesi ('iade oranım', 'yüzde kaçı iade geliyor')."
+    "return_rate = iade ORANI yüzdesi ('iade oranım', 'yüzde kaçı iade geliyor'). "
+    "payout = pazaryerinden ELİNE/HESABINA GEÇEN para, hakediş ('hesabıma ne yatacak', 'elime ne geçti', "
+    "'bana ne kaldı', 'Trendyol'dan ne alacağım'). commission = kesilen KOMİSYON. shipping = KARGO gideri. discounts = kupon ve "
+    "indirimler ('ne kadar indirim yaptım'). tax = STOPAJ, e-ticaret stopajı. store_fees = mağaza geneli kesintiler "
+    "(platform hizmet bedeli, reklam, ceza, uluslararası hizmet bedeli)."
 )
 GROUP_BY_DESCRIPTION = (
     "Yalnızca kullanıcı ürün, kategori, bölge veya ay BAZINDA döküm/sıralama isterse yaz: "
@@ -182,7 +192,8 @@ QUERY_PARAMETERS = {
 }
 QUERY_DESCRIPTION = (
     "Kullanıcının satış dosyasından bir ölçüyü (satış, adet, kâr, iade, sipariş) veya oranı (kâr marjı, "
-    "ortalama sipariş tutarı, iade oranı) seçilen dönem için hesaplar. "
+    "ortalama sipariş tutarı, iade oranı) ya da pazaryeri parasını (elde kalan para, komisyon, kargo, indirim, "
+    "stopaj, mağaza kesintileri) seçilen dönem için hesaplar. "
     "İsteğe bağlı olarak iki dönemi karşılaştırır (compare_to), ürün/kategori/bölge bazında sıralar veya aylık "
     "trend çıkarır (group_by), aylık trendi ürün/kategori/bölge bazında ayırır (breakdown), belirli bir "
     "ürün/kategori/bölgeyle sınırlar (filters), sıralamayı yalnızca zararda/kârda olanlarla süzer (only) ve iki "
@@ -207,6 +218,11 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
   dosyadaki karşılığını araç bulur.
 - Oran sorularında oran ölçüsünü seç: kâr marjı → margin, ortalama sipariş/sepet tutarı → avg_order_value,
   iade oranı → return_rate. 'Kâr' tutarı soruluyorsa profit, yüzdesi soruluyorsa margin.
+- Pazaryerinin kestiği ve ödediği paralar için para ölçülerini seç: hesaba yatan / elde kalan para → payout,
+  komisyon → commission, kargo → shipping, kupon ve indirim → discounts, stopaj → tax, platform hizmet bedeli,
+  reklam, ceza → store_fees. Kazanç ve kâr açıkça soruluyorsa ('ne kadar kazandım', 'kârım', 'kâr ettim mi')
+  profit seç. 'Elime ne geçti', 'bana ne kaldı' gibi kâr kelimesi geçmeyen sorular payout'tur; cevap bunun kâr
+  olmadığını kendisi söyler.
 - Tahmin, iptal oranı, dönüşüm oranı gibi aracın kapsamadığı isteklerde araç çağırma; bunun desteklenmediğini
   kısaca söyle.
 """
@@ -443,15 +459,23 @@ def _ordered_pair(call, reference_date):
     return period, previous
 
 
-def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
+def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None, money_path=None):
     """Seçilen araçları sırayla çalıştır. Her sonuç Python'un hesapladığı metni taşır.
 
     Bütün dönemler hesaptan önce çözülür; biri geçersizse hiçbir araç çalışmaz (PeriodError).
     Dönemsiz bir SIRALAMA sorusu ('Hangi ürünler zarar ettiriyor?') dosyanın tamamını kullanır; toplam
     sorularında dönem yoksa yine kullanıcıya sorulur.
+    money_path: Trendyol ekstresinin para tablosu (trendyol_money_table). Para ölçüleri yalnızca ondan hesaplanır;
+    yoksa bu ölçüler "ekstre gerekli" der.
     """
     file_dates = _file_dates(path, config)
-    periods = [(_whole_file_period(file_dates, reference_date), None) if _is_undated_ranking(call)
+    # Para ölçülerinin kayıt tarihleri para tablosundan (işlem tarihi): dosya kapsamı ve "kayıt yok" ona göre.
+    money_dates = _money_dates(money_path) if any(call['metric'] in MONEY_METRICS for call in calls) else None
+
+    def dates_for(call):
+        return money_dates if call['metric'] in MONEY_METRICS and money_dates is not None else file_dates
+
+    periods = [(_whole_file_period(dates_for(call), reference_date), None) if _is_undated_ranking(call)
                else _ordered_pair(call, reference_date) for call in calls]
     # Filtreler de hesaptan önce çözülür: dosyada olmayan bir ad FilterError ile kullanıcıya sorulur.
     scopes = [resolve_filters(path, config, call.get('filters')) for call in calls]
@@ -470,6 +494,9 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
                 return ratio_ranked_answer(path, config, bounds, call['metric'], call['group_by'],
                                            order=call['order'], limit=call['limit'], returns_rule=returns_rule,
                                            whole_file=period['rule'] == 'whole_file', only=call.get('only'))
+        if call['metric'] == 'returns' and call.get('group_by') in ('category', 'region'):
+            # İade listesi ürün bazındadır; kategori/bölge istenince o alana göre toplanır (yoksa açıkça söylenir).
+            return product_returns_answer(path, config, bounds, returns_rule, group=call['group_by'])
         if call.get('group_by') == 'month':
             return trend_answer(path, config, bounds, call['metric'], returns_rule=returns_rule,
                                 whole_file=period['rule'] == 'whole_file')
@@ -494,7 +521,8 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
         seen.add(key)
         item = {'metric': call['metric'], 'period': period, 'request': call}
         # v2 durumu için: filtre uygulanmış dönemde kaç kayıt var (0 ise "kayıt yok", dosya dışı değilse)
-        dates = file_dates if not applied else _file_dates(path, scoped)
+        dates = (dates_for(call) if call['metric'] in MONEY_METRICS else
+                 file_dates if not applied else _file_dates(path, scoped))
         if dates is not None:
             start, end = date.fromisoformat(period['start']), date.fromisoformat(period['end'])
             item['records_in_period'] = sum(start <= day <= end for day in dates)
@@ -524,6 +552,19 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None):
                 'örneğin "bu yıl aylık satış" ve "geçen yıl aylık satış". Ürün bazında iki ayı karşılaştırmak '
                 'için "Kasım\'da ürünlerin satışı Ekim\'e göre" diye sorabilirsin.')}
             item.update(unsupported='not_implemented', compare_to=previous)
+            results.append(item)
+            continue
+        if call['metric'] in MONEY_METRICS:
+            # Para ölçüleri ekstrenin para tablosundan: içgörü ve cevap paketi satış dosyasına göre kurulduğu için
+            # bu ölçülerde yok; cevap metni kendi notlarını (tarih esası, tahmini kısım) taşır.
+            item.update(money_result(
+                money_path, call['metric'], {'start': period['start'], 'end': period['end']},
+                group_by=call.get('group_by'), breakdown=call.get('breakdown'), order=call.get('order', 'desc'),
+                limit=call.get('limit', 10), only=call.get('only'),
+                previous=previous and {'start': previous['start'], 'end': previous['end']},
+                filters=_applied_labels(applied), whole_file=period['rule'] == 'whole_file'))
+            if previous is not None:
+                item['compare_to'] = previous
             results.append(item)
             continue
         if previous is not None and _is_ranking(call):
@@ -637,6 +678,25 @@ def _file_dates(path, config):
     return dates
 
 
+def _applied_labels(applied):
+    """query_filters'ın uygulanan filtreleri → {'product': ['Masa Lambası'], ...} (dosya başlığından bağımsız)."""
+    labels = {}
+    for entry in applied or []:
+        labels.setdefault(entry['field'], [])
+        labels[entry['field']] += [label for label in entry['labels'] if label not in labels[entry['field']]]
+    return labels
+
+
+def _money_dates(money_path):
+    """Para tablosundaki işlem tarihleri. Tablo yoksa ya da okunamazsa None."""
+    if money_path is None:
+        return None
+    try:
+        return [day.date() for day in read_money_table(money_path)['date'].dropna()]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def _missing_months(period, record_months):
     """Dönemin içindeki kaydı olmayan aylar ('2026-08'). Yalnızca dönemin bir kısmı kayıtlıysa döner;
     hiç kaydı olmayan dönemi tool zaten 'kayıt yok' diye bildirir."""
@@ -698,7 +758,7 @@ def _result_text(item, v2=None):
 
 
 def answer_with_tools(question, path, config, reference_date, *, model=None, transport=None, returns_rule=None,
-                      history=(), summarize=False, present=False, slots=True):
+                      history=(), summarize=False, present=False, slots=True, money_path=None):
     """Seç → çalıştır → Python metinlerini birleştir. Araç yoksa modelin sorusunu/açıklamasını döndür.
 
     history: önceki cevabın 'conversation' alanı. Dönen sözlüğün 'conversation' alanı bir sonraki soruya verilir.
@@ -722,7 +782,8 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
         return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
                          'conversation': _turn(history, question, [], text)}, question, config, path, 'other')
     try:
-        results = run_tool_calls(choice['calls'], path, config, reference_date, returns_rule=returns_rule)
+        results = run_tool_calls(choice['calls'], path, config, reference_date, returns_rule=returns_rule,
+                                 money_path=money_path)
     except (PeriodError, FilterError) as exc:
         # Dönem yok, geçersiz veya gelecekte: başka bir dönemin rakamını göstermek yerine kullanıcıya sor.
         # Filtre mesajı dosyadaki adları içerebilir; modele yalnızca 'açıklama istendi' gider.
@@ -732,7 +793,10 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     statuses = {item['answer'].get('status') for item in results}
     status = 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable'
     # v2 zarfı metinden ÖNCE: cümleler sonucun durumuna göre yazılır (dosya dışı, kayıt yok, eksik ayla kıyas).
-    v2, v2_error = build_v2(question, {'results': results}, config, _file_dates(path, config))
+    # Yalnızca para ölçüleri sorulduysa dosya kapsamı para tablosunun tarihlerinden (işlem tarihi).
+    money_only = bool(results) and money_path is not None and all(item['metric'] in MONEY_METRICS for item in results)
+    v2, v2_error = build_v2(question, {'results': results}, config,
+                            _money_dates(money_path) if money_only else _file_dates(path, config))
     v2_results = v2['results'] if v2 else [None] * len(results)
     text = '\n\n'.join(text for text in map(_result_text, results, v2_results) if text)
     result = {'status': status, 'tool_calls': choice['calls'], 'results': results, 'text': text,
@@ -803,7 +867,7 @@ TOOL_EXAMPLES = ('Geçen ay ne kadar sattım?', "Kasım'da en çok satan 3 ürü
 
 
 def tool_conversation(path, config, reference_date, *, model=None, transport=None, returns_rule=None,
-                      summarize=False, present=False, slots=True):
+                      summarize=False, present=False, slots=True, money_path=None):
     """conversation.run_conversation için answer(question, previous) fonksiyonu.
 
     Sohbet geçmişi burada tutulur ve her soruda güncellenir; 'hangi dönem?' gibi açıklama turları da geçmişe girer
@@ -817,7 +881,7 @@ def tool_conversation(path, config, reference_date, *, model=None, transport=Non
         try:
             result = answer_with_tools(question, path, config, reference_date, model=model, transport=transport,
                                        returns_rule=returns_rule, history=state['turns'], summarize=summarize,
-                                       present=present, slots=slots)
+                                       present=present, slots=slots, money_path=money_path)
         except ValueError as exc:
             return {'status': 'error', 'tool_calls': [], 'text': f'Bu soruyu işleyemedim: {exc}'}
         state['turns'] = result['conversation']
