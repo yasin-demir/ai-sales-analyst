@@ -184,6 +184,9 @@ class EvalWordingCheckTests(unittest.TestCase):
         # Yuvalı cevap kıyası Kasım'ın aynı günleriyle yaptığını söyler: uyarı gerekmez.
         aligned = "Kasım'ın aynı günlerine (1–8 Kasım) göre satışınız 3.580 TL (%18) düştü."
         self.assertEqual(wording_problems(aligned, None, [item]), [])
+        # 17 Aralık kalıbı aynı hizalamayı "ilk 8 günde" diye söyler.
+        new = 'Bu ay geçen aydan geridesiniz: ilk 8 günde 5.790 TL az sattınız.'
+        self.assertEqual(wording_problems(new, None, [item]), [])
 
 
 if __name__ == '__main__':
