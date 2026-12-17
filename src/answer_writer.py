@@ -688,6 +688,85 @@ def _trend_lines(sel, today, unit):
     return lines + month_table_lines(sel.table, unit)
 
 
+# --- aylık kırılım (17 Aralık kalıbı) ---------------------------------------------------------------------------
+
+# Grup adı: yalın, 2. çoğul iyelik
+BREAKDOWN_NOUN = {'product': ('ürün', 'ürününüz'), 'category': ('kategori', 'kategoriniz'), 'region': ('şehir', 'şehriniz')}
+
+
+def is_breakdown(sel):
+    return sel.state == 'ok' and sel.kind == 'breakdown'
+
+
+def _breakdown_value(metric, value, unit):
+    if metric == 'units':
+        return f'{_count(value)} adet'
+    if metric == 'orders':
+        return f'{_count(value)} sipariş'
+    return _amount(metric, value, unit)
+
+
+def breakdown_table_lines(table, today, unit):
+    """'Avize · Haziran 11.000 · Temmuz 17.600 · Ağustos kayıt yok · … · Kasım 6.600 TL'."""
+    tail = {'units': ' adet', 'orders': ' sipariş'}.get(table.metric, f' {unit}')
+    def cell(month, value):
+        return f'{month_name(month, today)} {"kayıt yok" if value is None else _count(value)}'
+    return [f'{row.label} · ' + ' · '.join(cell(m, v) for m, v in zip(table.months, row.values)) + tail
+            for row in table.rows]
+
+
+def _breakdown_lines(sel, today, unit):
+    """Son tam ayın ilki · ilk ve son kayıtlı ay arasında en çok artan · en çok düşen · eksik ve bitmemiş ay."""
+    table, metric = sel.table, sel.table.metric
+    word, mine = BREAKDOWN_NOUN[table.group]
+    known = [m for i, m in enumerate(table.months) if any(row.values[i] is not None for row in table.rows)]
+    first, last = known[0], known[-1]
+    name = lambda month, case: suffix(month_name(month, today), case)  # noqa: E731
+    lead, leader = name(last, 'loc'), sel.answer[0]
+    if metric == 'orders':
+        top = f'en çok sipariş gelen {word}'
+    elif metric == 'profit':
+        top = f'en çok kâr eden {mine}'
+    else:
+        top = f'en çok satan {mine}'
+    amount = _breakdown_value(metric, leader.value, unit)
+    if len(sel.answer) > 1:  # satışta adet de: '15 adet, 19.500 TL'
+        amount = f'{_count(sel.answer[1].value)} adet, {amount}'
+    if table.picked:
+        head = f'Bu {_count(table.picked)} {word} içinde {lead} {top.replace(mine, word)} {leader.label}: {amount}.'
+    else:
+        head = f'{_scoped(lead[:1].upper() + lead[1:], sel)} {top} {leader.label}: {amount}.'
+    lines = [head]
+    verb = {'sales': ' sattınız', 'units': ' sattınız', 'profit': ' kâr ettiniz'}.get(metric, '')
+    span = f'{name(first, "abl")} {name(last, "dat")} '
+    for move, up in ((table.rise, True), (table.fall, False)):
+        if move is None:
+            continue
+        lines.append(f'{span if up or table.rise is None else ""}{_mover(metric, up, word)} {move.label}: '
+                     f'{name(first, "loc")} {_breakdown_value(metric, move.before, unit)}, '
+                     f'{name(last, "loc")} {_breakdown_value(metric, move.after, unit)}{verb}.')
+        lines[-1] = _cap(lines[-1])
+    tail = []
+    note = sel.note if sel.note is not None and sel.note.type == 'missing_months' else None
+    before = [m for m in note.outside_file if m < sel.file.start[:7]] if note else []
+    if before and note.months:
+        tail.append(f'Dosyanız {suffix(day_words(sel.file.start), "loc")} başlıyor ve '
+                    f'{months_text(note.months, today)} için kayıt yok')
+    elif before:
+        tail.append(f'Dosyanız {suffix(day_words(sel.file.start), "loc")} başlıyor')
+    elif note and note.months:
+        tail.append(f'{months_text(note.months, today)} için dosyada kayıt yok')
+    elif len(known) < len(table.months):  # süzgeçte kaydı olmayan ay
+        gaps = [m for m in table.months if m not in known]
+        tail.append(f'{months_text(gaps, today)} için {scope_words(sel)} kayıt yok')
+    if sel.unfinished_month is not None:
+        days = date.fromisoformat(sel.file.end).day
+        tail.append(f'{month_name(sel.unfinished_month, today)} henüz {days} günlük, listede yok')
+    if tail:
+        lines.append('; '.join(tail) + '.')
+    return lines + breakdown_table_lines(table, today, unit)
+
+
 # --- kâr (17 Aralık kalıbı) ------------------------------------------------------------------------------------
 
 # Kâr bugün dosyanın kâr sütunundan geliyor: neyin düşüldüğünü bilmiyoruz. 12 Aralık kararı: bu not cevapta değil,
@@ -1233,6 +1312,8 @@ def write(sel, item, today, unit='TL'):
         lines = _rate_lines(sel, today, unit)
     elif is_new_trend(sel):
         lines = _trend_lines(sel, today, unit)
+    elif is_breakdown(sel):
+        lines = _breakdown_lines(sel, today, unit)
     elif is_new_ranking(sel):
         lines = _ranking_lines(sel, item['request'], today, unit)
     elif is_new_comparison(sel):

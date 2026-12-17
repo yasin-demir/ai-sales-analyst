@@ -226,12 +226,12 @@ class AnswerResponse(ContractModel):
 # (ResultState); her tür her durumda yer alabilir, durum yuvaları boşaltır. unsupported bir seçim üretmez
 # (netleştirme yolu). Testler metne değil bu yuvalara bakar.
 
-AnswerKind = Literal['count', 'total', 'ratio', 'comparison', 'ranking', 'distribution', 'trend']
+AnswerKind = Literal['count', 'total', 'ratio', 'comparison', 'ranking', 'distribution', 'trend', 'breakdown']
 SelectionState = Literal['ok', 'no_records', 'outside_file', 'insufficient_data']
 SINGLE_KINDS = frozenset({'count', 'total', 'ratio', 'comparison'})   # cevap yuvası 1–2 etiketsiz rakam
-LIST_KINDS = frozenset({'ranking', 'distribution', 'trend'})         # cevap yuvası etiketli rakam listesi
-ChartType = Literal['line', 'hbar', 'pair', 'bars']
-CHART_FOR = {'trend': 'line', 'ranking': 'hbar', 'distribution': 'hbar', 'comparison': 'pair'}
+LIST_KINDS = frozenset({'ranking', 'distribution', 'trend', 'breakdown'})         # cevap yuvası etiketli rakam listesi
+ChartType = Literal['line', 'lines', 'hbar', 'pair', 'bars']
+CHART_FOR = {'trend': 'line', 'ranking': 'hbar', 'distribution': 'hbar', 'comparison': 'pair', 'breakdown': 'lines'}
 NOTE_PRIORITY = ('missing_months', 'loss', 'change_cause')  # 1. rakamı yanlış gösteren eksik veri, 2. zarar, 3. neden
 LOSS_THRESHOLD = 100  # TL; bundan küçük zarar not olmaz
 # Dönem toplamında önceki döneme göre değişim: en az %10 ve (tutarda) en az 500 TL değilse "hemen hemen aynı" yazılır
@@ -258,6 +258,7 @@ class Figure(ContractModel):
     metric: QueryMetric
     value: Number | None
     label: Text | None = None  # ürün adı ya da '2026-09' biçiminde ay; tek rakamda yok
+    series: Text | None = None  # çok çizgili grafikte çizginin adı (ürün, kategori, şehir); label o zaman ay
 
 
 class Change(ContractModel):
@@ -419,6 +420,41 @@ class MonthTable(ContractModel):
     rows: Annotated[list[MonthRow], Field(min_length=1)]
 
 
+class BreakdownRow(ContractModel):
+    """Aylık kırılımda bir grup: tablonun aylarıyla aynı sırada değerler; dosyada kaydı olmayan ay boş."""
+    label: Text
+    values: list[Number | None]
+
+
+class BreakdownMove(ContractModel):
+    """İlk ve son kayıtlı ay arasında en çok artan ya da düşen grup."""
+    label: Text
+    before: Number
+    after: Number
+
+
+class BreakdownTable(ContractModel):
+    """Aylık kırılım (17 Aralık 2026): grup başına tam aylar. Satış, adet, sipariş iadeler düşülmeden; kâr düşülmüş.
+    picked: soru belli sayıda grup istediyse (en çok satan 3 ürün) o sayı; en çok artan/düşen bu gruplar içinden."""
+    type: Literal['breakdown']
+    metric: QueryMetric
+    group: Literal['product', 'category', 'region']
+    months: Annotated[list[Month], Field(min_length=2)]
+    rows: Annotated[list[BreakdownRow], Field(min_length=1)]
+    rise: BreakdownMove | None = None
+    fall: BreakdownMove | None = None
+    picked: Annotated[int, Field(ge=1)] | None = None
+
+    @model_validator(mode='after')
+    def consistent(self):
+        if self.months != sorted(set(self.months)) or any(len(row.values) != len(self.months) for row in self.rows):
+            raise ValueError('Breakdown rows follow the table months.')
+        if (self.rise is not None and self.rise.after <= self.rise.before) or (
+                self.fall is not None and self.fall.after >= self.fall.before):
+            raise ValueError('The riser rose and the faller fell.')
+        return self
+
+
 class ReturnRow(ContractModel):
     """İade tablosunda bir ürün: dönemde satılan adet (iadeler düşülmeden), iade adedi ve iade tutarı."""
     label: Text
@@ -569,7 +605,7 @@ class Selection(ContractModel):
     hidden_notes: list[Note] = []
     chart: Chart | None = None
     table: (ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | ProfitTable | MoneyTable | MarginTable
-            | None) = None
+            | BreakdownTable | None) = None
     commission_rate: RatePair | None = None
     returned: Returned | None = None
     standing: Literal['best', 'worst'] | None = None
@@ -598,11 +634,13 @@ class Selection(ContractModel):
             raise ValueError('Returns belong to a count, total or return rate answer.')
         table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
                       'returns': ('ratio',), 'margins': ('ratio',), 'profits': ('total',), 'receipt': ('total',),
-                      'money_products': ('total',)}.get(
+                      'money_products': ('total',), 'breakdown': ('breakdown',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None
         if self.table is not None and not (state == 'ok' and kind in table_kind):
             raise ValueError('A product table belongs to a count or total answer, a change table to a comparison, '
                              'a rank table to a ranking.')
+        if self.kind == 'breakdown' and state == 'ok' and (self.table is None or self.table.type != 'breakdown'):
+            raise ValueError('An answered breakdown carries its month table.')
         if (self.direction is None) != (self.group is None) or (
                 self.others is not None and self.direction is None):
             raise ValueError('A grouped comparison names its group and direction.')
@@ -615,7 +653,7 @@ class Selection(ContractModel):
             raise ValueError('A ratio basis belongs to an answered margin or average order value.')
         if (self.before_basis is None) != (kind != 'comparison') and self.basis is not None:
             raise ValueError('A ratio comparison carries both bases; a single ratio only its own.')
-        if self.scope and not (state == 'ok' and kind in ('count', 'total', 'comparison', 'ratio')):
+        if self.scope and not (state == 'ok' and kind in ('count', 'total', 'comparison', 'ratio', 'breakdown')):
             raise ValueError('A filter scope belongs to an answered count, total or comparison.')
         if self.other_leader is not None and not (state == 'ok' and kind == 'ranking' and self.other_leader.label
                                                   and self.other_leader.label != answer[0].label):

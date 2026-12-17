@@ -29,6 +29,10 @@ Kâr marjı ve ortalama sipariş tutarı (17 Aralık 2026): tek dönem ve kıyas
 kalan satış (kâr iadeler düşülmüş olduğu için aynı taban); ortalama sipariş tutarı iadeler düşülmeden (satış ÷ sipariş),
 iadelerden sonrası ayrı cümlede. Sıralama, trend ve eksik veriyle kıyas eski yolda.
 
+Aylık kırılım (17 Aralık 2026): grup (ürün, kategori, şehir) başına tam aylar; satış, adet, sipariş (iadeler
+düşülmeden) ve kâr. İlk satır son tam ayın ilki; ilk ve son kayıtlı ay arasında en çok artan ve düşen grup. Soru belli
+sayıda grup istediyse (en çok satan 3 ürün) hepsi o gruplar içinden. Marj kırılımı eski yolda.
+
 Kapsam: ayrıştırmasız, sales/orders/units/profit; sıralamalı kıyas, oranlar, "yalnızca zarardakiler"
 (only) sıralamaları, boş sıralamalar ve sipariş biçimi ayarlı dosyalar henüz yok. Kapsam dışında None döner: çağıran eski yolu kullanır.
 """
@@ -359,7 +363,19 @@ def _is_changes(request):
             and (metric in ('sales', 'units') or (metric == 'orders' and group != 'product')))
 
 
+BREAKDOWN_METRICS = ('sales', 'units', 'orders', 'profit')
+BREAKDOWN_SHOWN = 5  # tablo ve grafikte en fazla bu kadar grup
+
+
+def _is_breakdown(request):
+    """Aylık kırılım (17 Aralık): grup başına ay ay satış, adet, sipariş ya da kâr."""
+    return (request.get('group_by') == 'month' and request.get('breakdown') in GROUPS and 'compare_to' not in request
+            and request['metric'] in BREAKDOWN_METRICS and not request.get('only'))
+
+
 def _kind(request):
+    if _is_breakdown(request):
+        return 'breakdown'
     if 'compare_to' in request:
         return 'comparison' if not request.get('group_by') or _is_changes(request) else None
     if request.get('group_by') == 'month':
@@ -372,7 +388,9 @@ def _kind(request):
 
 
 def _filtered_ok(kind, item, frame, state):
-    """Süzgeçli soru yeni kalıpta mı: cevaplanmış tek dönem toplamı (birden uzun dönem) ya da kıyas."""
+    """Süzgeçli soru yeni kalıpta mı: cevaplanmış tek dönem toplamı (birden uzun dönem), kıyas ya da kırılım."""
+    if kind == 'breakdown':
+        return state == 'ok'
     if item['metric'] in RATIO_METRICS:
         return True  # _select_ratio kendi denetler
     if state != 'ok' or item['period']['start'] == item['period']['end']:
@@ -396,6 +414,10 @@ def _one_product(frame):
 
 
 def _supported(request, frame):
+    if _is_breakdown(request):
+        needed = {'date', request['breakdown'], 'order_id' if request['metric'] == 'orders'
+                  else COLUMN[request['metric']]}
+        return frame is not None and needed <= set(frame.columns)
     if request.get('breakdown') or request['metric'] not in METRICS:
         return False
     if request.get('filters') and (request.get('group_by') or _kind(request) not in ('count', 'total', 'comparison')
@@ -628,6 +650,75 @@ def _select_changes(item, v2_result, frame, state, file):
         'direction': ('drop' if only == 'negative' else 'rise') if only else ('rise' if up else 'drop'),
         'movers': movers, 'others': others, 'scope': _scope(item),
         'buttons': [{'action': 'show_products' if item['request']['group_by'] == 'product' else 'show_changed_products'}]})
+
+
+# --- aylık kırılım (17 Aralık kalıbı) ------------------------------------------------------------------------------
+
+def _month_values(frame, period, group, metric, months):
+    """{grup: {ay: değer}}: satış, adet, sipariş iadeler düşülmeden; kâr düşülmüş. Kaydı olmayan ay sonra boşalır."""
+    rows = _in(frame, period['start'], period['end'])
+    rows = rows if metric == 'profit' else _sold(rows)
+    rows = rows.assign(_month=rows.date.dt.strftime('%Y-%m'))
+    values = {}
+    for (label, month), part in rows.groupby([group, '_month']):
+        values.setdefault(str(label), {})[month] = _value(part, metric)
+    return {label: {m: by_month.get(m, 0) for m in months} for label, by_month in values.items()}
+
+
+def _select_breakdown(item, v2_result, frame, state, file):
+    """'Ürün bazında aylık satışlarım', 'her bölgenin aylık sipariş sayısı': son tam ayın ilki, ilk ve son kayıtlı ay
+    arasında en çok artan ve düşen grup; tablo grup başına ay ay, grafik grup başına bir çizgi."""
+    if state != 'ok':
+        return None
+    request, metric = item['request'], item['metric']
+    period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
+    full = _full_months(period['start'], period['end'])
+    if len(full) < 2:
+        return None
+    period = _span(f'{full[0]}-01', _month_end(full[-1]).isoformat())
+    if item.get('filters'):  # süzgeçte kaydı olmayan ay: tabloda boş, ama "dosyada kayıt yok" notu değil
+        rows = _in(frame, period['start'], period['end'])
+        empty = set(full) - set(rows.date.dt.strftime('%Y-%m'))
+    else:
+        empty = set(v2_result['coverage']['months_without_records'])
+    known = [m for m in full if m not in empty]
+    if len(known) < 2:
+        return None
+    values = _month_values(frame, period, request['breakdown'], metric, full)
+    if not values:
+        return None
+    totals = sorted(values, key=lambda label: (-sum(values[label][m] for m in known), label))
+    limit = request.get('limit')
+    picked = limit if limit and limit < min(BREAKDOWN_SHOWN, len(totals)) else None
+    pool = totals[:picked] if picked else totals
+    first, last = known[0], known[-1]
+    diff = {label: values[label][last] - values[label][first] for label in pool}
+    riser = max(pool, key=lambda label: (diff[label], label)) if any(d > 0 for d in diff.values()) else None
+    faller = min(pool, key=lambda label: (diff[label], label)) if any(d < 0 for d in diff.values()) else None
+    size = min(BREAKDOWN_SHOWN, limit or BREAKDOWN_SHOWN, len(pool))
+    must = [label for label in dict.fromkeys((riser, faller)) if label is not None]  # tabloda görünsünler
+    shown = sorted(must + [label for label in pool if label not in must][:size - len(must)], key=totals.index)
+    leader = max(pool, key=lambda label: (values[label][last], label))
+    answer = [{'metric': metric, 'value': _number(values[leader][last]), 'label': leader}]
+    if metric == 'sales' and 'quantity' in frame:
+        units = _month_values(frame, period, request['breakdown'], 'units', [last])
+        answer.append({'metric': 'units', 'value': _number(units.get(leader, {}).get(last, 0)), 'label': leader})
+    cell = lambda label, month: None if month in empty else _number(values[label][month])  # noqa: E731
+    move = lambda label: label and {'label': label, 'before': _number(values[label][first]),  # noqa: E731
+                                    'after': _number(values[label][last])}
+    outside = sorted(set(v2_result['coverage']['months_outside_file']) - set(_months(period['start'], period['end'])))
+    missing = [] if item.get('filters') else sorted(set(full) & empty)
+    note = {'type': 'missing_months', 'months': missing, 'outside_file': outside} if missing or outside else None
+    return Selection.model_validate({
+        'kind': 'breakdown', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
+        'answer': answer, 'note': note,
+        'table': {'type': 'breakdown', 'metric': metric, 'group': request['breakdown'], 'months': full,
+                  'rows': [{'label': label, 'values': [cell(label, m) for m in full]} for label in shown],
+                  'rise': move(riser), 'fall': move(faller), 'picked': picked},
+        'chart': {'type': 'lines', 'figures': [{'metric': metric, 'value': cell(label, m), 'label': m, 'series': label}
+                                               for label in shown for m in full]},
+        'unfinished_month': _unfinished_month(item, period, file), 'scope': _scope(item),
+        'buttons': [{'action': 'pick_month'}]})
 
 
 # --- kâr marjı ve ortalama sipariş tutarı (17 Aralık kalıbı) -------------------------------------------------------
@@ -917,6 +1008,8 @@ def select(item, v2_result, frame):
     file = v2_result['coverage']['file']
     if _is_changes(request):
         return _select_changes(item, v2_result, frame, state, file)
+    if kind == 'breakdown':
+        return _select_breakdown(item, v2_result, frame, state, file)
     if item['metric'] in RATIO_METRICS:
         return _select_ratio(item, v2_result, frame, state, file)
     if state in ('outside_file', 'no_records'):
