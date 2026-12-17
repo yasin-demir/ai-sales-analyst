@@ -515,6 +515,12 @@ class Returned(ContractModel):
     label: Text | None = None
 
 
+class ScopeFilter(ContractModel):
+    """Cevabın süzgeci: alan ve dosyadaki etiketler ('region', ['İstanbul', 'Ankara'])."""
+    field: FilterField
+    labels: Annotated[list[Text], Field(min_length=1)]
+
+
 class Selection(ContractModel):
     """Bir sonucun yuvaları. period: cevabın kapsadığı dönem (dosya dışıysa istenen dönem); file: dosyanın aralığı.
 
@@ -538,6 +544,8 @@ class Selection(ContractModel):
     # "Düşen / artan ürünler" kıyası: yön ve bu yönde değişen ürün sayısı (tablo en fazla 5'ini gösterir).
     direction: Literal['drop', 'rise'] | None = None
     movers: Annotated[int, Field(ge=0)] | None = None
+    # Süzgeçli soru (17 Aralık): bölge, kategori, ürün; cevabın ilk satırı süzgeci söyler.
+    scope: list[ScopeFilter] = []
     buttons: Annotated[list[Button], Field(min_length=1, max_length=MAX_BUTTONS)]
 
     @model_validator(mode='after')
@@ -557,6 +565,8 @@ class Selection(ContractModel):
         if (self.direction is None) != (self.movers is None) or (
                 self.direction is not None and not (state == 'ok' and kind == 'comparison')):
             raise ValueError('Direction and movers come together, in a comparison.')
+        if self.scope and not (state == 'ok' and kind in ('count', 'total', 'comparison')):
+            raise ValueError('A filter scope belongs to an answered count, total or comparison.')
         if self.other_leader is not None and not (state == 'ok' and kind == 'ranking' and self.other_leader.label
                                                   and self.other_leader.label != answer[0].label):
             raise ValueError('The other leader belongs to a ranking and differs from the first row.')

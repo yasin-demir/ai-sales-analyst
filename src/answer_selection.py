@@ -20,7 +20,12 @@ Yuvaların kuralları (13 Aralık 2026, eval/ALTIN_CEVAPLAR.md "Kalıp"):
              en çok değişen ürün notu; tam ay dosyanın en iyi / en zayıf tam ayıysa standing. Zarar notları yalnızca
              ayrıntıya gider (soru satış). Kâr iadeler düşülmüş kalır.
 
-Kapsam: süzgeçsiz, ayrıştırmasız, sales/orders/units/profit; sıralamalı kıyas, oranlar, "yalnızca zarardakiler"
+Süzgeç (17 Aralık 2026): bölge/kategori/ürün süzgeçli tek dönem toplamı (satış, sipariş, adet, kâr) ve kıyas. frame
+süzülmüş gelir (çağıran süzülmüş config'le load_frame); file dosyanın tamamının aralığıdır. Süzgeçte kaydı olmayan ay
+"dosyada kayıt yok" değildir: eksik ay notu yazılmaz; en iyi / en zayıf ay da söylenmez. Tek gün, boş ya da dosya dışı
+sonuç ve diğer türler eski yolda.
+
+Kapsam: ayrıştırmasız, sales/orders/units/profit; sıralamalı kıyas, oranlar, "yalnızca zarardakiler"
 (only) sıralamaları, boş sıralamalar ve sipariş biçimi ayarlı dosyalar henüz yok. Kapsam dışında None döner: çağıran eski yolu kullanır.
 """
 from calendar import monthrange
@@ -303,7 +308,7 @@ def _period_change(item, frame, period, file):
 def _period_cause(change, frame):
     """Değişimle aynı yönde en çok değişen ürün (iadeler düşülmeden). Sipariş sayısında ürün nedeni yok."""
     metric = change['metric']
-    if ('product' not in frame or metric not in ('sales', 'units')
+    if ('product' not in frame or metric not in ('sales', 'units') or _one_product(frame)
             or not significant(metric, change['before'], change['after'])):
         return []
     column = COLUMN[metric]
@@ -319,7 +324,7 @@ def _period_cause(change, frame):
 
 def _standing(item, frame, period, file):
     """Tam ay, dosyanın kayıtlı tam ayları (en az 3) arasında en iyiyse 'best', en zayıfsa 'worst'."""
-    if not _complete_month(period):
+    if not _complete_month(period) or item.get('filters'):
         return None
     sold = _sold(frame)
     values = {}
@@ -353,8 +358,32 @@ def _kind(request):
     return 'count' if request['metric'] in ('orders', 'units') else 'total'
 
 
+def _filtered_ok(kind, item, frame, state):
+    """Süzgeçli soru yeni kalıpta mı: cevaplanmış tek dönem toplamı (birden uzun dönem) ya da kıyas."""
+    if state != 'ok' or item['period']['start'] == item['period']['end']:
+        return False
+    if kind == 'total' and item['metric'] == 'profit':
+        return _is_new_profit(kind, item, frame)
+    return _is_new_total(kind, item) or (_is_new_comparison(kind, item) and not _is_changes(item['request']))
+
+
+def _scope(item):
+    """query_filters'ın uyguladığı süzgeçler → [{'field', 'labels'}] (alan başına bir kez, sıra korunur)."""
+    scope = {}
+    for applied in item.get('filters') or []:
+        labels = scope.setdefault(applied['field'], [])
+        labels += [label for label in applied['labels'] if label not in labels]
+    return [{'field': field, 'labels': labels} for field, labels in scope.items()]
+
+
+def _one_product(frame):
+    return 'product' in frame and frame['product'].nunique() < 2
+
+
 def _supported(request, frame):
-    if request.get('filters') or request.get('breakdown') or request['metric'] not in METRICS:
+    if request.get('breakdown') or request['metric'] not in METRICS:
+        return False
+    if request.get('filters') and (request.get('group_by') or _kind(request) not in ('count', 'total', 'comparison')):
         return False
     if _is_changes(request):
         return frame is not None and {'date', 'product', 'quantity', 'sales'} <= set(frame.columns)
@@ -613,6 +642,8 @@ def _notes(kind, state, item, v2_result, frame, period, figures, comparison=None
     missing = set(v2_result['coverage']['months_without_records'])
     if v2_result.get('compare_coverage'):
         missing |= set(v2_result['compare_coverage']['months_without_records'])
+    if item.get('filters'):  # süzgeçte kaydı olmayan ay dosyanın eksiği değil
+        missing = set()
     if kind == 'trend':
         missing &= set(_full_months(period['start'], period['end']))
     outside = sorted(set(v2_result['coverage']['months_outside_file']) - set(_months(period['start'], period['end'])))
@@ -688,8 +719,10 @@ def _alternative_compare(item, v2_result):
     return {'action': 'compare', 'period': pick(now_months), 'compare_to': pick(before_months)}
 
 
-def _buttons(kind, state, item, v2_result, note, hidden, figures):
+def _buttons(kind, state, item, v2_result, note, hidden, figures, frame=None):
     file = v2_result['coverage']['file']
+    if item.get('filters') and frame is not None and _one_product(frame) and kind in ('count', 'total', 'comparison'):
+        return [{'action': 'show_orders'}]  # tek ürüne süzülmüş cevapta "ürünlere göre" boş bir liste olur
     if state in ('outside_file', 'no_records'):
         latest = _last_full_month(file)
         return [{'action': 'upload_file'}] + ([{'action': 'show_period', 'period': latest}] if latest else [])
@@ -720,6 +753,8 @@ def select(item, v2_result, frame):
     request, state = item['request'], v2_result['state']
     kind = _kind(request)
     if kind is None or not _supported(request, frame):
+        return None
+    if request.get('filters') and not _filtered_ok(kind, item, frame, state):
         return None
     file = v2_result['coverage']['file']
     if _is_changes(request):
@@ -762,5 +797,6 @@ def select(item, v2_result, frame):
            if state == 'ok' and _is_new_trend(kind, item, frame) else {}),
         **({'table': _change_table(frame, comparison)}
            if state == 'ok' and _is_new_comparison(kind, item) else {}),
-        'buttons': _buttons(kind, state, item, v2_result, note, hidden, figures),
+        'scope': _scope(item),
+        'buttons': _buttons(kind, state, item, v2_result, note, hidden, figures, frame),
     })

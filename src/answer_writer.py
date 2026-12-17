@@ -255,20 +255,65 @@ def _day_lines(sel, today, unit):
     return lines + (table_lines(sel.table, unit, sel.returned) if sel.table else [])
 
 
+# --- süzgeç (17 Aralık kalıbı) ----------------------------------------------------------------------------------
+
+SCOPE_ORDER = ('region', 'category', 'product')
+# Son süzgecin eki fiile göre: satış "Ankara'da … sattınız", "Masa Lambası ürününden … sattınız"; sipariş
+# "Ankara'dan … aldınız", "Masa Lambası ürünü için … aldınız"; kıyas ve kâr hep bulunma eki. Ürün adına ek yok.
+SCOPE_CASES = {'sell': {'region': 'loc', 'category': 'loc', 'product': 'abl'},
+               'orders': {'region': 'abl', 'category': 'loc', 'product': 'for'},
+               'loc': {'region': 'loc', 'category': 'loc', 'product': 'loc'}}
+SCOPE_NOUNS = {'category': ({'loc': 'kategorisinde', 'abl': 'kategorisinden', 'for': 'kategorisi için'},
+                            {'loc': 'kategorilerinde', 'abl': 'kategorilerinden', 'for': 'kategorileri için'}),
+               'product': ({'loc': 'ürününde', 'abl': 'ürününden', 'for': 'ürünü için'},
+                           {'loc': 'ürünlerinde', 'abl': 'ürünlerinden', 'for': 'ürünleri için'})}
+
+
+def _joined(labels):
+    return labels[0] if len(labels) == 1 else ', '.join(labels[:-1]) + ' ve ' + labels[-1]
+
+
+def scope_words(sel, verb='loc'):
+    """"Ankara'da", "İstanbul ve Ankara'dan", "Mutfak kategorisinde", "Avize ve Vazo ürünlerinden"; süzgeç yoksa ''.
+    Birden çok alan: bölge, kategori, ürün sırasıyla; yalnızca sonuncusu fiile göre ek alır."""
+    filters = sorted(sel.scope, key=lambda item: SCOPE_ORDER.index(item.field))
+    words = []
+    for i, item in enumerate(filters):
+        case = SCOPE_CASES[verb][item.field] if i == len(filters) - 1 else 'loc'
+        names = _joined(item.labels)
+        if item.field == 'region':
+            words.append(suffix(names, 'abl' if case == 'abl' else 'loc'))
+        else:
+            words.append(f'{names} {SCOPE_NOUNS[item.field][len(item.labels) > 1][case]}')
+    return ' '.join(words)
+
+
+def _scoped(head, sel, verb='loc'):
+    scope = scope_words(sel, verb)
+    return f'{head} {scope}' if scope else head
+
+
+def _thing(sel):
+    """Satılan şeyin adı: ürüne süzülmüş cevapta 'adet' ("Masa Lambası ürününden 8 adet"), yoksa 'ürün'."""
+    return 'adet' if any(item.field == 'product' for item in sel.scope) else 'ürün'
+
+
 def _first_line(head, sel, unit, *, day=False):
-    """'… 4 sipariş aldınız: 9 ürün, 1.530 TL.' · '… 188 ürün sattınız: 84.570 TL.' Nokta çağırana kalır."""
+    """'… 4 sipariş aldınız: 9 ürün, 1.530 TL.' · '… 188 ürün sattınız: 84.570 TL.' Nokta çağırana kalır.
+    Süzgeç dönemden sonra: "Kasım'da Ankara'da 30 ürün sattınız: 12.600 TL"."""
     main = sel.answer[0]
+    head, thing = _scoped(head, sel, 'orders' if main.metric == 'orders' else 'sell'), _thing(sel)
     sales, orders = _figure(sel, 'sales'), _figure(sel, 'orders')
     units = sum(row.units for row in sel.table.rows) if sel.table else None
     money = _amount('sales', sales, unit) if sales is not None else None
     if main.metric == 'orders':
-        rest = ', '.join(part for part in (units is not None and f'{_count(units)} ürün', money) if part)
+        rest = ', '.join(part for part in (units is not None and f'{_count(units)} {thing}', money) if part)
         return f'{head} {_count(orders)} sipariş aldınız' + (f': {rest}' if rest else '')
     if main.metric == 'units':
-        return f'{head} {_count(main.value)} ürün sattınız' + (f': {money}' if money else '')
+        return f'{head} {_count(main.value)} {thing} sattınız' + (f': {money}' if money else '')
     if units is not None:
         where = f'{_count(orders)} siparişte ' if day and orders is not None else ''
-        return f'{head} {where}{_count(units)} ürün sattınız: {money}'
+        return f'{head} {where}{_count(units)} {thing} sattınız: {money}'
     return f'{head} {money} sattınız'
 
 
@@ -276,7 +321,9 @@ STANDING = {'best': 'dosyanızdaki en iyi ay', 'worst': 'dosyanızdaki en zayıf
 CHANGE_UNIT = {'orders': 'sipariş', 'units': 'ürün'}
 
 
-def _change_amount(metric, value, unit):
+def _change_amount(metric, value, unit, thing='ürün'):
+    if metric == 'units':
+        return f'{_count(value)} {thing}'
     return f'{_count(value)} {CHANGE_UNIT[metric]}' if metric in CHANGE_UNIT else _amount(metric, value, unit)
 
 
@@ -289,7 +336,7 @@ def _period_change_line(sel, today, unit):
     if not significant(comp.metric, comp.before, comp.after):
         return f'{suffix(before, "ins")} hemen hemen aynı.'
     up = comp.after > comp.before
-    line = f'{suffix(before, "abl")} {_change_amount(comp.metric, abs(comp.after - comp.before), unit)} '
+    line = f'{suffix(before, "abl")} {_change_amount(comp.metric, abs(comp.after - comp.before), unit, _thing(sel))} '
     line += 'fazla' if up else 'az'
     if sel.note is not None and sel.note.type == 'change_cause':
         word = 'artan' if up else 'düşen'
@@ -333,15 +380,15 @@ def _named(span, today, case):
     return word + {'loc': '', 'abl': 'dan', 'ins': 'la', 'dat': 'a'}[case]
 
 
-def _did_count(metric, value, unit, more):
+def _did_count(metric, value, unit, more, thing='ürün'):
     """'5.790 TL az sattınız', '7 sipariş az aldınız', '12 ürün fazla sattınız'."""
     word = 'fazla' if more else 'az'
     if metric == 'orders':
         return f'{_count(value)} sipariş {word} aldınız'
-    return f'{_change_amount(metric, value, unit)} {word} sattınız'
+    return f'{_change_amount(metric, value, unit, thing)} {word} sattınız'
 
 
-def _side_line(head, comp, total, side, unit):
+def _side_line(head, comp, total, side, unit, thing='ürün'):
     """'1–8 Aralık'ta 48 ürün sattınız: 16.930 TL.' · geçmiş dönem: '… satmıştınız', '… almıştınız'."""
     past = side == 'before'
     value = comp.before if past else comp.after
@@ -349,11 +396,11 @@ def _side_line(head, comp, total, side, unit):
     if total is None:
         if comp.metric == 'orders':
             return f'{head} {_count(value)} sipariş {take}.'
-        return f'{head} {_change_amount(comp.metric, value, unit)} {sell}.'
+        return f'{head} {_change_amount(comp.metric, value, unit, thing)} {sell}.'
     units, sales = getattr(total, f'{side}_units'), _amount('sales', getattr(total, f'{side}_sales'), unit)
     if comp.metric == 'orders':
-        return f'{head} {_count(value)} sipariş {take}: {_count(units)} ürün, {sales}.'
-    return f'{head} {_count(units)} ürün {sell}: {sales}.'
+        return f'{head} {_count(value)} sipariş {take}: {_count(units)} {thing}, {sales}.'
+    return f'{head} {_count(units)} {thing} {sell}: {sales}.'
 
 
 def _comparison_lines(sel, today, unit):
@@ -363,7 +410,8 @@ def _comparison_lines(sel, today, unit):
     relative = _relative(comp.after_period, today) and _relative(asked, today)
     named = lambda span, case: _named(span, today, case) if relative else suffix(period_name(span, today), case)  # noqa: E731
     after_loc = named(comp.after_period, 'loc')
-    lead = after_loc[:1].upper() + after_loc[1:]
+    lead = _scoped(after_loc[:1].upper() + after_loc[1:], sel)  # "Bu ay İzmir'de geçen aydan …"
+    thing = _thing(sel)
     days = _days(comp.after_period)
     within = ('' if comp.asked_period is None else 'ilk günde ' if days == 1 else f'ilk {days} günde ')
     if not significant(comp.metric, comp.before, comp.after):
@@ -373,11 +421,11 @@ def _comparison_lines(sel, today, unit):
         more = comp.after > comp.before
         place = 'öndesiniz' if more else 'geridesiniz'
         first = (f'{lead} {named(asked, "abl")} {place}: '
-                 f'{within}{_did_count(comp.metric, abs(comp.after - comp.before), unit, more)}.')
+                 f'{within}{_did_count(comp.metric, abs(comp.after - comp.before), unit, more, thing)}.')
     total = table.total if table is not None else None
     lines = [first,
-             _side_line(suffix(period_name(comp.after_period, today), 'loc'), comp, total, 'after', unit),
-             _side_line(suffix(period_name(comp.before_period, today), 'loc'), comp, total, 'before', unit)]
+             _side_line(suffix(period_name(comp.after_period, today), 'loc'), comp, total, 'after', unit, thing),
+             _side_line(suffix(period_name(comp.before_period, today), 'loc'), comp, total, 'before', unit, thing)]
     if sel.note is not None and sel.note.type == 'change_cause':
         row = next((r for r in table.rows if r.label == sel.note.label), None) if table else None
         more = sel.note.value > 0
@@ -610,7 +658,7 @@ def _profit_lines(sel, today, unit):
     value = sel.answer[0].value
     day = sel.period.start == sel.period.end
     head = _day_head(sel.period, today) if day else _when(sel.period, today)
-    first = f'{head} {_profit_amount(value, unit)} ettiniz'
+    first = f'{_scoped(head, sel)} {_profit_amount(value, unit)} ettiniz'
     comp = sel.comparison
     if comp is not None and comp.type == 'change':
         first += (f'; {suffix(period_name(comp.before_period, today), "loc")} '

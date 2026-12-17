@@ -845,7 +845,10 @@ def _slot_answer(results, v2, path, config, reference_date, details, money_path=
             money = read_money_table(money_path) if money_path is not None else None
             selection = select_money(results[0], v2['results'][0], money)
         else:
-            selection = select_slots(results[0], v2['results'][0], load_frame(path, config))
+            # Süzgeçli soruda seçici süzülmüş satırlarla çalışır (aynı eşleştirme: run_tool_calls'ta çözüldü).
+            scoped = (resolve_filters(path, config, results[0]['request']['filters'])[0]
+                      if results[0].get('filters') else config)
+            selection = select_slots(results[0], v2['results'][0], load_frame(path, scoped))
     except ValueError as exc:  # sözleşmeye uymayan seçim bir hatadır: cevap düşmez, eval sayar
         return None, str(exc)
     if selection is None:

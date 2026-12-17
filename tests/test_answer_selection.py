@@ -11,6 +11,7 @@ from eval.golden import CALLS, _month, _transport
 from eval.golden_slots import EXPECTED, expected_selection
 from src.answer_selection import _alternative_compare, load_frame, select
 from src.importing import ImportConfig
+from src.query_filters import resolve_filters
 from src.sales_tools import answer_with_tools
 
 NOVEMBER = {'start': '2026-11-01', 'end': '2026-11-30'}
@@ -143,7 +144,11 @@ class SelectorTests(unittest.TestCase):
 
     def test_shapes_outside_scope_return_none(self):
         for call in ({'metric': 'margin', 'period': _month(1)},
-                     {'metric': 'sales', 'period': _month(1), 'filters': {'region': ['Ankara']}},
+                     # süzgeçli sıralama ve süzgeçli tek gün henüz eski yolda
+                     {'metric': 'sales', 'period': _month(1), 'group_by': 'product', 'order': 'desc', 'limit': 3,
+                      'filters': {'region': ['İstanbul']}},
+                     {'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 1},
+                      'filters': {'category': ['Mutfak']}},
                      {'metric': 'sales', 'period': _month(1), 'compare_to': _month(2), 'group_by': 'product',
                       'order': 'desc', 'limit': 5},
                      # Eval #73: zararda kategori yok (boş sıralama) ve "yalnızca zarardakiler" başlığı yok
@@ -151,6 +156,55 @@ class SelectorTests(unittest.TestCase):
                       'only': 'negative'}):
             with self.subTest(call=call):
                 self.assertIsNone(self.selection(call))
+
+
+class FilteredSelectorTests(unittest.TestCase):
+    """Süzgeçli sorular (17 Aralık kalıbı): seçici süzülmüş satırlarla çalışır, scope süzgeci taşır."""
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.path = data.write_dataset(Path(cls.folder.name) / 'eval_data.csv')
+        cls.config = ImportConfig(mapping=dict(data.COLUMNS), mapping_reviewed=True, currency='TRY',
+                                  allow_returns=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def selection(self, call):
+        result = answer_with_tools('q', self.path, self.config, data.TODAY, transport=_transport([call]),
+                                   returns_rule=data.RETURN_RULE)
+        scoped = resolve_filters(self.path, self.config, call.get('filters'))[0]
+        return select(result['results'][0], result['v2']['results'][0], load_frame(self.path, scoped))
+
+    def test_region_total_is_computed_from_the_filtered_rows(self):
+        """Eval #36: Ankara'da Kasım; satış iadeler düşülmeden, önceki ay da Ankara."""
+        got = self.selection({'metric': 'sales', 'period': _month(1), 'filters': {'region': ['Ankara']}})
+        self.assertEqual([(s.field, s.labels) for s in got.scope], [('region', ['Ankara'])])
+        self.assertEqual((got.answer[0].value, got.comparison.before), (13050, 9750))
+        self.assertEqual((got.note.type, got.note.label), ('change_cause', 'Masa Lambası'))
+        self.assertEqual((got.returned.units, got.returned.sales), (1, 450))
+        self.assertIsNone(got.standing)  # süzgeçte "dosyanızdaki en iyi ay" söylenmez
+        self.assertEqual([b.action for b in got.buttons], ['show_products'])
+
+    def test_single_product_has_no_cause_note_and_offers_orders(self):
+        got = self.selection({'metric': 'units', 'period': _month(1), 'filters': {'product': ['Kahve Fincanı']}})
+        self.assertEqual((got.kind, got.answer[0].value, got.comparison.before), ('count', 31, 50))
+        self.assertIsNone(got.note)
+        self.assertEqual([b.action for b in got.buttons], ['show_orders'])
+
+    def test_filtered_comparison_uses_the_same_days(self):
+        """Eval #40: İzmir'de bu ay geçen aya göre — 1–8 Aralık ile 1–8 Kasım."""
+        got = self.selection({'metric': 'sales', 'period': _month(0), 'compare_to': _month(1),
+                              'filters': {'region': ['İzmir']}})
+        comp = got.comparison
+        self.assertEqual((comp.before, comp.after, comp.before_period.end), (4200, 2820, '2026-11-08'))
+        self.assertEqual(got.scope[0].labels, ['İzmir'])
+
+    def test_filtered_profit_keeps_the_profit_table(self):
+        got = self.selection({'metric': 'profit', 'period': _month(1), 'filters': {'category': ['Mutfak']}})
+        self.assertEqual((got.answer[0].value, got.comparison.before), (2055, 2470))
+        self.assertEqual([r.label for r in got.table.rows], ['Çaydanlık', 'Döküm Tava', 'Kahve Fincanı'])
 
 
 class AlternativeCompareTests(unittest.TestCase):

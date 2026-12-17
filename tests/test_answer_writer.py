@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from eval import data
-from eval.golden import CALLS, _month, _transport, golden_cases, problems
+from eval.golden import CALLS, LIST_LINE, _month, _transport, golden_cases, problems
 from eval.golden_slots import EXPECTED, expected_selection
 from src.answer_writer import period_name, suffix, write
 from src.contracts_v2 import Selection
@@ -280,9 +280,48 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertNotIn('summary', result)
 
     def test_shapes_outside_scope_keep_the_old_path(self):
-        result = self.answer({'metric': 'sales', 'period': _month(1), 'filters': {'region': ['Ankara']}},
-                             present=True)
+        result = self.answer({'metric': 'sales', 'period': _month(1), 'group_by': 'product', 'order': 'desc',
+                              'limit': 3, 'filters': {'region': ['İstanbul']}}, present=True)
         self.assertNotIn('selection', result)
+
+    def test_filtered_answers_name_the_filter_in_the_first_line(self):
+        """17 Aralık kalıbı: süzgeç dönemden sonra; ürün adına ek yok ("Masa Lambası ürününden")."""
+        month = {'type': 'month', 'month': 11}
+        cases = [
+            ({'metric': 'sales', 'period': month, 'filters': {'region': ['Ankara']}},
+             ["Kasım'da Ankara'da 30 ürün sattınız: 13.050 TL.",
+              "Ekim'den 3.300 TL fazla; en çok artan ürün Masa Lambası: 2.700 TL.",
+              'Bir Masa Lambası iade edildi; elinizde 12.600 TL kaldı.']),
+            ({'metric': 'sales', 'period': month, 'filters': {'region': ['İstanbul', 'Ankara']}},
+             ["Kasım'da İstanbul ve Ankara'da 72 ürün sattınız: 31.440 TL."]),
+            ({'metric': 'sales', 'period': month, 'filters': {'product': ['Avize', 'Vazo']}},
+             ["Kasım'da Avize ve Vazo ürünlerinden 25 adet sattınız: 12.320 TL.",
+              "Ekim'den 6.720 TL az; en çok düşen ürün Avize: 8.800 TL."]),
+            ({'metric': 'units', 'period': month, 'filters': {'product': ['Kahve Fincanı']}},
+             ["Kasım'da Kahve Fincanı ürününden 31 adet sattınız: 3.720 TL.", "Ekim'den 19 adet az.",
+              '2 Kahve Fincanı iade edildi.']),
+            ({'metric': 'orders', 'period': month, 'filters': {'region': ['Ankara']}},
+             ["Kasım'da Ankara'dan 17 sipariş aldınız: 30 ürün, 13.050 TL.", "Ekim'den 5 sipariş az."]),
+            ({'metric': 'orders', 'period': month, 'filters': {'product': ['Masa Lambası']}},
+             ["Kasım'da Masa Lambası ürünü için 19 sipariş aldınız: 29 adet, 13.050 TL."]),
+            ({'metric': 'profit', 'period': month, 'filters': {'category': ['Mutfak']}},
+             ["Kasım'da Mutfak kategorisinde 2.055 TL kâr ettiniz; Ekim'de 2.470 TL kâr etmiştiniz."]),
+            ({'metric': 'sales', 'period': _month(0), 'compare_to': _month(1), 'filters': {'region': ['İzmir']}},
+             ["Bu ay İzmir'de geçen aydan geridesiniz: ilk 8 günde 1.380 TL az sattınız.",
+              "1–8 Aralık'ta 4 ürün sattınız: 2.820 TL.", "1–8 Kasım'da 10 ürün satmıştınız: 4.200 TL."]),
+            ({'metric': 'units', 'period': month, 'compare_to': {'type': 'month', 'month': 10},
+              'filters': {'region': ['Ankara'], 'product': ['Masa Lambası']}},
+             ["Kasım'da Ankara'da Masa Lambası ürününde Ekim'den öndesiniz: 6 adet fazla sattınız.",
+              "Kasım'da 9 adet sattınız: 4.050 TL.", "Ekim'de 3 adet satmıştınız: 1.350 TL."]),
+        ]
+        for call, lines in cases:
+            with self.subTest(filters=call['filters'], metric=call['metric']):
+                result = self.answer(call, present=True)
+                self.assertIn('selection', result)
+                self.assertEqual(result['text'].splitlines()[:len(lines)], lines)
+                text = [l for l in result['text'].splitlines() if not LIST_LINE.search(l)]
+                self.assertLessEqual(len(text), 4)
+                self.assertNotIn(' net ', f' {result["text"]} ')
 
     def test_without_present_nothing_changes(self):
         result = self.answer(CALLS[20][0])
