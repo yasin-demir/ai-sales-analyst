@@ -168,7 +168,7 @@ class OtherShapeTests(unittest.TestCase):
             '2 ürün iade edildi; elinizde 2.600 TL kaldı.',
             'Ürün 1 · 1 adet · 700 TL', 'Ürün 2 · 1 adet · 600 TL', 'Ürün 3 · 1 adet · 500 TL',
             'Ürün 4 · 1 adet · 400 TL', 'Ürün 5 · 1 adet · 300 TL', "Diğer 3 ürün · 3 adet, 2'si iade · 300 TL",
-            'Toplam · 8 adet · 2.800 TL'])
+            'Satış · 8 adet · 2.800 TL', 'İade · 2 adet · −200 TL', 'Kalan · 6 adet · 2.600 TL'])
 
     def test_month_total_lines(self):
         sel = self.selection(kind='total', state='ok', period=NOV, answer=[{'metric': 'sales', 'value': 84570}],

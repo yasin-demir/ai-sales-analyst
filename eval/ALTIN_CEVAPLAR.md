@@ -59,7 +59,9 @@ Bir Kahve Fincanı iade edildi.
 Vazo · 3 adet · 780 TL
 Kahve Fincanı · 5 adet, 1'i iade · 600 TL
 Çerçeve · 1 adet · 150 TL
-Toplam · 9 adet · 1.530 TL
+Satış · 9 adet · 1.530 TL
+İade · 1 adet · −120 TL
+Kalan · 8 adet · 1.410 TL
 ```
 
 Olmazsa olmaz: `4 sipariş` · `9 ürün` · `1.530 TL` · `3–4 sipariş` · `Kahve Fincanı iade edildi`

@@ -62,6 +62,10 @@ yazarsa satıcı bunu fark etmez.
 
 ### Görsel seçimi (Python, soru türüne göre)
 
+Ürün tablosu fiş gibi biter: **Satış** (iadeler düşülmeden), iade varsa **İade** ve **Kalan**. Kalan, metindeki
+"elinizde … kaldı" ile aynı rakamdır; tablo iadeler düşülmemiş bir toplamla bitmez (17 Aralık: kullanıcı
+"Toplam 84.570 TL"yi iadeler hiç düşülmemiş gibi okudu).
+
 | Soru | Görsel |
 |---|---|
 | Bir gün: ne kadar / ne sattım / kaç sipariş | o günün ürün tablosu: ürün, adet, tutar; iade varsa satırda |
@@ -105,6 +109,9 @@ Görsel: ürünlere göre yatay çubuk (TL), etikette adet
 | Çaydanlık | 19 | 11.400 TL |
 | Avize | 3 | 6.600 TL |
 | Diğer 5 ürün | 109 | 21.670 TL |
+| **Satış** | **188** | **84.570 TL** |
+| İade | 11 | −4.500 TL |
+| **Kalan** | **177** | **80.070 TL** |
 
 Düğme: `Nevresim Takımı'nın aylık satışı`
 
@@ -124,7 +131,7 @@ Görsel: o günün ürün tablosu
 | Masa Lambası | 1 | 450 TL |
 | Kırlent | 2 | 360 TL |
 | Kahve Fincanı | 1 | 120 TL |
-| **Toplam** | **7** | **5.030 TL** |
+| **Satış** | **7** | **5.030 TL** |
 
 Düğme: `Kasım'da en çok satan ürünler`
 
@@ -142,7 +149,9 @@ Görsel: o günün ürün tablosu
 | Vazo | 3 | 780 TL |
 | Kahve Fincanı | 5, 1'i iade | 600 TL |
 | Çerçeve | 1 | 150 TL |
-| **Toplam** | **9** | **1.530 TL** |
+| **Satış** | **9** | **1.530 TL** |
+| İade | 1 | −120 TL |
+| **Kalan** | **8** | **1.410 TL** |
 
 Düğme: `Son 7 günde en çok satanlar`
 

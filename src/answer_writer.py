@@ -230,16 +230,21 @@ def _day_third(sel, unit):
     return f'Günü yukarı çeken {many} {top.label}: {_amount("sales", top.sales, unit)}.'
 
 
-def table_lines(table, unit):
-    """Tablonun metin hâli (terminal ve eval raporu için): 'Vazo · 3 adet · 780 TL', iade varsa adette."""
+def table_lines(table, unit, returned=None):
+    """Tablonun metin hâli (terminal ve eval raporu için): 'Vazo · 3 adet · 780 TL', iade varsa adette. Sonu fiş
+    gibi biter (17 Aralık): Satış, iade varsa İade ve Kalan; metindeki "elinizde … kaldı" ile aynı rakamda."""
     def line(row):
         name = f'{row.label} {row.products} ürün' if row.products > 1 else row.label
         units = f'{_count(row.units)} adet' + (f", {possessive(row.returned_units)} iade" if row.returned_units else '')
         return f'{name} · {units} · {_amount("sales", row.sales, unit)}'
     lines = [line(row) for row in table.rows]
-    if len(table.rows) > 1:
-        units = sum(row.units for row in table.rows)
-        lines.append(f'Toplam · {_count(units)} adet · {_amount("sales", sum(r.sales for r in table.rows), unit)}')
+    units, sales = sum(row.units for row in table.rows), sum(row.sales for row in table.rows)
+    if len(table.rows) > 1 or returned is not None:
+        lines.append(f'Satış · {_count(units)} adet · {_amount("sales", sales, unit)}')
+    if returned is not None:
+        lines.append(f'İade · {_count(returned.units)} adet · {signed("sales", -returned.sales, unit).replace("-", "−")}')
+        lines.append(f'Kalan · {_count(units - returned.units)} adet · '
+                     f'{_amount("sales", sales - returned.sales, unit)}')
     return lines
 
 
@@ -247,7 +252,7 @@ def _day_lines(sel, today, unit):
     first = _first_line(_day_head(sel.period, today), sel, unit, day=True) + '.'
     lines = [first] + [line for line in (_verdict(sel, today, unit), _day_third(sel, unit),
                                          sel.note and note_line(sel.note, sel, today, unit)) if line]
-    return lines + (table_lines(sel.table, unit) if sel.table else [])
+    return lines + (table_lines(sel.table, unit, sel.returned) if sel.table else [])
 
 
 def _first_line(head, sel, unit, *, day=False):
@@ -298,7 +303,7 @@ def _period_lines(sel, today, unit):
     note = sel.note if sel.note is not None and sel.note.type != 'change_cause' else None
     lines = [first] + [line for line in (_period_change_line(sel, today, unit), _returns_line(sel, unit),
                                          note and note_line(note, sel, today, unit)) if line]
-    return lines + (table_lines(sel.table, unit) if sel.table else [])
+    return lines + (table_lines(sel.table, unit, sel.returned) if sel.table else [])
 
 
 # --- kıyas (17 Aralık kalıbı) -----------------------------------------------------------------------------------
