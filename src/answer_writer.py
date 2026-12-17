@@ -11,7 +11,7 @@ Bir gün cevabı yeni kalıpla (17 Aralık 2026, eval/ALTIN_CEVAPLAR_TASLAK_16AR
 ikinci satır hüküm (olağan aralığa göre iyi / normal / zayıf gün), üçüncü satır iade ya da günü taşıyan ürün; altında
 o günün ürün tablosu. Diğer türler sırayla bu kalıba geçecek.
 """
-from datetime import date
+from datetime import date, timedelta
 
 from .answer_package import fmt, signed
 from .contracts_v2 import significant
@@ -301,6 +301,103 @@ def _period_lines(sel, today, unit):
     return lines + (table_lines(sel.table, unit) if sel.table else [])
 
 
+# --- kıyas (17 Aralık kalıbı) -----------------------------------------------------------------------------------
+
+def is_new_comparison(sel):
+    return sel.state == 'ok' and sel.kind == 'comparison' and sel.answer[0].metric in DAY_METRICS
+
+
+def _relative(span, today):
+    """'bu ay' (ayın başından), 'geçen ay' (bir önceki tam ay); başka dönemlerde None."""
+    start = date.fromisoformat(span.start)
+    if start.day != 1:
+        return None
+    if (start.year, start.month) == (today.year, today.month) and span.end[:7] == span.start[:7]:
+        return 'bu ay'
+    last = today.replace(day=1) - timedelta(days=1)
+    if (start.year, start.month) == (last.year, last.month) and span.end == last.isoformat():
+        return 'geçen ay'
+    return None
+
+
+def _named(span, today, case):
+    """Dönem adı ekiyle: 'Kasım'da', 'Ekim'den', 'Ekim'le'; göreli dönemde 'bu ay', 'geçen aydan', 'geçen ayla'."""
+    word = _relative(span, today)
+    if word is None:
+        return suffix(period_name(span, today), case)
+    return word + {'loc': '', 'abl': 'dan', 'ins': 'la'}[case]
+
+
+def _did_count(metric, value, unit, more):
+    """'5.790 TL az sattınız', '7 sipariş az aldınız', '12 ürün fazla sattınız'."""
+    word = 'fazla' if more else 'az'
+    if metric == 'orders':
+        return f'{_count(value)} sipariş {word} aldınız'
+    return f'{_change_amount(metric, value, unit)} {word} sattınız'
+
+
+def _side_line(head, comp, total, side, unit):
+    """'1–8 Aralık'ta 48 ürün sattınız: 16.930 TL.' · geçmiş dönem: '… satmıştınız', '… almıştınız'."""
+    past = side == 'before'
+    value = comp.before if past else comp.after
+    sell, take = ('satmıştınız', 'almıştınız') if past else ('sattınız', 'aldınız')
+    if total is None:
+        if comp.metric == 'orders':
+            return f'{head} {_count(value)} sipariş {take}.'
+        return f'{head} {_change_amount(comp.metric, value, unit)} {sell}.'
+    units, sales = getattr(total, f'{side}_units'), _amount('sales', getattr(total, f'{side}_sales'), unit)
+    if comp.metric == 'orders':
+        return f'{head} {_count(value)} sipariş {take}: {_count(units)} ürün, {sales}.'
+    return f'{head} {_count(units)} ürün {sell}: {sales}.'
+
+
+def _comparison_lines(sel, today, unit):
+    comp, table = sel.comparison, sel.table
+    asked = comp.asked_period or comp.before_period
+    # "bu ay / geçen ay" yalnızca iki taraf da göreliyse; yoksa ay adları ("Kasım'da Ekim'den")
+    relative = _relative(comp.after_period, today) and _relative(asked, today)
+    named = lambda span, case: _named(span, today, case) if relative else suffix(period_name(span, today), case)  # noqa: E731
+    after_loc = named(comp.after_period, 'loc')
+    lead = after_loc[:1].upper() + after_loc[1:]
+    days = _days(comp.after_period)
+    within = ('' if comp.asked_period is None else 'ilk günde ' if days == 1 else f'ilk {days} günde ')
+    if not significant(comp.metric, comp.before, comp.after):
+        verb = 'sipariş aldınız' if comp.metric == 'orders' else 'sattınız'
+        first = f'{lead} {named(asked, "ins")} {within}hemen hemen aynı {verb}.'
+    else:
+        more = comp.after > comp.before
+        place = 'öndesiniz' if more else 'geridesiniz'
+        first = (f'{lead} {named(asked, "abl")} {place}: '
+                 f'{within}{_did_count(comp.metric, abs(comp.after - comp.before), unit, more)}.')
+    total = table.total if table is not None else None
+    lines = [first,
+             _side_line(suffix(period_name(comp.after_period, today), 'loc'), comp, total, 'after', unit),
+             _side_line(suffix(period_name(comp.before_period, today), 'loc'), comp, total, 'before', unit)]
+    if sel.note is not None and sel.note.type == 'change_cause':
+        row = next((r for r in table.rows if r.label == sel.note.label), None) if table else None
+        more = sel.note.value > 0
+        word = 'artan' if more else 'düşen'
+        line = f'En çok {word} ürün {sel.note.label}: '
+        if row is not None:
+            line += f'{_count(row.before_units)} yerine {_count(row.after_units)} tane sattınız, '
+        lines.append(line + f'{_amount(comp.metric, abs(sel.note.value), unit)} {"fazla" if more else "az"}.')
+    elif sel.note is not None:
+        lines.append(note_line(sel.note, sel, today, unit))
+    return lines + (change_table_lines(table, unit) if table else [])
+
+
+def change_table_lines(table, unit):
+    """'Çaydanlık · 12 adet, 7.200 TL → 5 adet, 3.000 TL · −4.200 TL'."""
+    def side(units, sales):
+        return f'{_count(units)} adet, {_amount("sales", sales, unit)}'
+    return [f'{row.label} · {side(row.before_units, row.before_sales)} → {side(row.after_units, row.after_sales)}'
+            f' · {signed("sales", row.after_sales - row.before_sales, unit).replace("-", "−")}' for row in table.rows]
+
+
+def _days(span):
+    return (date.fromisoformat(span.end) - date.fromisoformat(span.start)).days + 1
+
+
 # --- satırlar ----------------------------------------------------------------------------------------------------
 
 def _answer_lines(sel, request, today, unit):
@@ -462,6 +559,8 @@ def write(sel, item, today, unit='TL'):
         lines = _day_lines(sel, today, unit)
     elif is_new_total(sel):
         lines = _period_lines(sel, today, unit)
+    elif is_new_comparison(sel):
+        lines = _comparison_lines(sel, today, unit)
     else:
         lines = _answer_lines(sel, item['request'], today, unit)
         lines += [line for line in (_comparison_line(sel, today, unit),

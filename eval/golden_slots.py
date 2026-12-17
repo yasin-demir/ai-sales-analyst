@@ -27,6 +27,9 @@ NOVEMBER_TOP5 = [{'metric': 'sales', 'value': value, 'label': name} for name, va
     ('Nevresim Takımı', 19500), ('Masa Lambası', 12600), ('Çaydanlık', 10800), ('Döküm Tava', 10450),
     ('Avize', 6600)]]
 AUGUST_MISSING = {'type': 'missing_months', 'months': ['2026-08']}
+# 17 Aralık: kıyasta satış iadeler düşülmeden (#84); trend (#31) henüz eski kalıpta, iadeler düşülmüş.
+MONTHLY_SALES_BEFORE_RETURNS = _months('sales', [('2026-06', 70790), ('2026-07', 71150), ('2026-08', None),
+                                                 ('2026-09', 83550), ('2026-10', 65890), ('2026-11', 84570)])
 
 EXPECTED = {
     13: {  # Dün kaç sipariş aldım?
@@ -67,11 +70,11 @@ EXPECTED = {
     84: {  # Eylül-Kasım satışımı Haziran-Ağustos ile karşılaştır
         'kind': 'comparison', 'state': 'insufficient_data', 'period': {'start': '2026-09-01', 'end': '2026-11-30'},
         'file': FILE,
-        'answer': [{'metric': 'sales', 'value': 222560}],
+        'answer': [{'metric': 'sales', 'value': 234010}],
         'note': AUGUST_MISSING,
         'hidden_notes': [{'type': 'loss', 'label': 'Çaydanlık', 'value': -1960},
                          {'type': 'loss', 'label': 'Duvar Saati', 'value': -1275}],
-        'chart': {'type': 'bars', 'figures': MONTHLY_SALES},
+        'chart': {'type': 'bars', 'figures': MONTHLY_SALES_BEFORE_RETURNS},
         'buttons': [{'action': 'upload_file'},
                     {'action': 'compare', 'period': {'start': '2026-09-01', 'end': '2026-10-31'},
                      'compare_to': {'start': '2026-06-01', 'end': '2026-07-31'}}],

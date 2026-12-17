@@ -124,6 +124,11 @@ def _is_new_total(kind, item):
     return kind in ('count', 'total') and item['metric'] in DAY_METRICS
 
 
+def _is_new_comparison(kind, item):
+    """17 Aralık kalıbıyla yazılan kıyas: satış, sipariş, adet; iadeler düşülmeden."""
+    return kind == 'comparison' and item['metric'] in DAY_METRICS
+
+
 def _is_day(kind, item, period):
     return _is_new_total(kind, item) and period['start'] == period['end']
 
@@ -233,6 +238,8 @@ def _answer(kind, item, frame, period):
         if kind == 'count' and 'sales' in frame:
             figures.append({'metric': 'sales', 'value': _number(_before_returns(rows, 'sales'))})
         return figures
+    if _is_new_comparison(kind, item):  # kıyasta da satış iadeler düşülmeden (eksik veride de)
+        return [{'metric': metric, 'value': _number(_before_returns(rows, metric))}]
     figures = [{'metric': metric, 'value': _number(_value(rows, metric))}]
     if kind == 'count' and 'sales' in frame:  # "4 sipariş aldınız, toplam 1.410 TL"
         figures.append({'metric': 'sales', 'value': _number(rows.sales.sum())})
@@ -298,6 +305,31 @@ def _product_table(frame, period):
     return {'type': 'products', 'rows': table}
 
 
+def _change_table(frame, change):
+    """Farkı en çok yapan ürünler (iadeler düşülmeden, tutar farkının büyüklüğüne göre), en fazla 5."""
+    if 'product' not in frame or 'quantity' not in frame:
+        return None
+
+    def by_product(span):
+        rows = _sold(_in(frame, span['start'], span['end']))
+        return rows.groupby('product').agg(units=('quantity', 'sum'), sales=('sales', 'sum'))
+    both = by_product(change['before_period']).join(by_product(change['after_period']), how='outer',
+                                                     lsuffix='_before', rsuffix='_after').fillna(0)
+    both = both.assign(diff=both.sales_after - both.sales_before)
+    total = {'label': 'Toplam', 'before_units': int(both.units_before.sum()),
+             'before_sales': _number(both.sales_before.sum()), 'after_units': int(both.units_after.sum()),
+             'after_sales': _number(both.sales_after.sum())}
+    both = both.loc[both['diff'] != 0]
+    if both.empty:
+        return None
+    both = both.assign(size=both['diff'].abs()).rename_axis('product').reset_index()
+    both = both.sort_values(['size', 'product'], ascending=[False, True])
+    return {'type': 'product_changes', 'rows': [
+        {'label': row['product'], 'before_units': int(row.units_before), 'before_sales': _number(row.sales_before),
+         'after_units': int(row.units_after), 'after_sales': _number(row.sales_after)}
+        for _, row in both.head(MAX_TABLE_ROWS - 1).iterrows()], 'total': total}
+
+
 def _returned(frame, period):
     """Dönemde iade edilenler: adet, tutar (artı) ve tek ürünse adı."""
     back = _returned_rows(_in(frame, period['start'], period['end']))
@@ -324,14 +356,20 @@ def _change(item, frame, period):
     before = _span(item['compare_to']['start'], item['compare_to']['end'])
     change = {'type': 'change', 'metric': item['metric'], 'before': _number(row['previous']),
               'after': _number(row['current']), 'before_period': before, 'after_period': period}
+    new = _is_new_comparison('comparison', item)
+    value = (lambda rows: _before_returns(rows, item['metric'])) if new else (  # noqa: E731
+        lambda rows: _value(rows, item['metric']))
+    if new:
+        change.update(before=_number(value(_in(frame, before['start'], before['end']))),
+                      after=_number(value(_in(frame, period['start'], period['end']))))
     if _days(period) == _days(before) or (_complete_month(period) and _complete_month(before)):
         return change
     if _days(period) > _days(before):
         return None
     end = date.fromisoformat(before['start']).toordinal() + _days(period) - 1
     aligned = _span(before['start'], date.fromordinal(end).isoformat())
-    value = _value(_in(frame, aligned['start'], aligned['end']), item['metric'])
-    return {**change, 'before': _number(value), 'before_period': aligned, 'asked_period': before}
+    return {**change, 'before': _number(value(_in(frame, aligned['start'], aligned['end']))),
+            'before_period': aligned, 'asked_period': before}
 
 
 def _loss_notes(frame, period):
@@ -368,7 +406,7 @@ def _notes(kind, state, item, v2_result, frame, period, figures, comparison=None
     # Kârı cevapta zaten yazan ürünün zarar notu aynı rakamı tekrar eder: aday olmaz.
     shown = {f['label'] for f in figures if f['metric'] == 'profit' and f.get('label')}
     losses = [note for note in _loss_notes(frame, period) if note['label'] not in shown]
-    if _is_new_total(kind, item):
+    if _is_new_total(kind, item) or (_is_new_comparison(kind, item) and state == 'ok'):
         losses.sort(key=note_rank)  # soru satış: zarar notu ayrıntıya gider, metinde değişimin nedeni yazılır
         if comparison is not None and comparison['type'] == 'change':
             candidates += _period_cause(comparison, frame)
@@ -386,7 +424,8 @@ def _monthly_bars(item, frame):
     start = min(item['period']['start'], item['compare_to']['start'])
     end = max(item['period']['end'], item['compare_to']['end'])
     rows = _in(frame, start, end)
-    by_month = rows.groupby(rows.date.dt.strftime('%Y-%m')).apply(lambda part: _value(part, item['metric']))
+    value = _before_returns if _is_new_comparison('comparison', item) else _value
+    by_month = rows.groupby(rows.date.dt.strftime('%Y-%m')).apply(lambda part: value(part, item['metric']))
     return [{'metric': item['metric'], 'value': _number(by_month[m]) if m in by_month else None, 'label': m}
             for m in _months(start, end)]
 
@@ -490,5 +529,7 @@ def select(item, v2_result, frame):
         **({'table': _product_table(frame, period), 'returned': _returned(frame, period),
             'standing': _standing(item, frame, period, file)}
            if state == 'ok' and _is_new_total(kind, item) else {}),
+        **({'table': _change_table(frame, comparison)}
+           if state == 'ok' and _is_new_comparison(kind, item) else {}),
         'buttons': _buttons(kind, state, item, v2_result, note, hidden, figures),
     })

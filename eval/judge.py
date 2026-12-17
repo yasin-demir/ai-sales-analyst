@@ -40,8 +40,8 @@ CHART_WORDS = {'line': 'çizgi (aylık seri)', 'hbar': 'yatay çubuk (sıralama)
 JUDGE_PROMPT = """Bir satış analiz asistanının ekranını değerlendiriyorsun. Kullanıcı küçük bir e-ticaret satıcısı.
 Ölçtüğün şey rakamın doğruluğu değil (o ayrıca kontrol ediliyor); ekranın işe yarar ve sade olup olmadığı.
 
-Asistanın kalıbı: en fazla 3 satır metin (liste satırları sayılmaz): 1) sorunun cevabı, 2) gerekiyorsa bir kıyas,
-3) gerekiyorsa tek not. Altında 1–2 düğme (cevabın doğal devamı) ve gerekiyorsa bir grafik. Geri kalan her şey
+Asistanın kalıbı: en fazla 4 satır metin (liste ve tablo satırları sayılmaz): 1) sorunun cevabı ve hüküm,
+2–4) gerekiyorsa kıyas, iade ya da tek not; altında gerekiyorsa ürün tablosu. Altında 1–2 düğme (cevabın doğal devamı) ve gerekiyorsa bir grafik. Geri kalan her şey
 "ayrıntı"dadır ve kullanıcı isterse açar; bu yüzden cevapta olmayan bir bilgi kendi başına eksik sayılmaz.
 
 Her ölçüt için 1 (karşılıyor) veya 0 (karşılamıyor) ver. Emin değilsen 0 ver.

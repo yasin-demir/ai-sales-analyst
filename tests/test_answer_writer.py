@@ -91,9 +91,10 @@ class OtherShapeTests(unittest.TestCase):
                                                {'metric': 'sales', 'value': 80070, 'label': 'b'}]},
             buttons=[{'action': 'show_changed_products'}])
         written = write(sel, {'request': {}}, TODAY)
-        self.assertEqual(written['text'], "Kasım'da 80.070 TL sattınız.\n"
-                                          "Ekim'e göre satışınız 19.040 TL (%31) arttı (61.030 TL → 80.070 TL).\n"
-                                          "Artışın en büyük kaynağı Nevresim Takımı (+15.600 TL).")
+        self.assertEqual(written['text'], "Kasım'da Ekim'den öndesiniz: 19.040 TL fazla sattınız.\n"
+                                          "Kasım'da 80.070 TL sattınız.\n"
+                                          "Ekim'de 61.030 TL satmıştınız.\n"
+                                          "En çok artan ürün Nevresim Takımı: 15.600 TL fazla.")
         self.assertEqual(written['buttons'], ['Hangi ürünler değişti'])
 
     def test_aligned_order_comparison_names_the_asked_period_and_counts_plainly(self):
@@ -108,8 +109,32 @@ class OtherShapeTests(unittest.TestCase):
                                                {'metric': 'orders', 'value': 24, 'label': 'b'}]},
             buttons=[{'action': 'show_changed_products'}])
         self.assertEqual(write(sel, {'request': {}}, TODAY)['text'],
+                         "Bu ay geçen aydan geridesiniz: ilk 8 günde 7 sipariş az aldınız.\n"
                          "1–8 Aralık'ta 24 sipariş aldınız.\n"
-                         "Kasım'ın aynı günlerine (1–8 Kasım) göre sipariş sayınız 7 (%23) düştü (31 → 24).")
+                         "1–8 Kasım'da 31 sipariş almıştınız.")
+
+    def test_comparison_with_product_table_names_units_of_the_cause(self):
+        sel = self.selection(
+            kind='comparison', state='ok', period={'start': '2026-12-01', 'end': '2026-12-08'},
+            answer=[{'metric': 'sales', 'value': 16930}],
+            comparison={'type': 'change', 'metric': 'sales', 'before': 22720, 'after': 16930,
+                        'before_period': {'start': '2026-11-01', 'end': '2026-11-08'},
+                        'after_period': {'start': '2026-12-01', 'end': '2026-12-08'}, 'asked_period': NOV},
+            note={'type': 'change_cause', 'label': 'Çaydanlık', 'value': -4200},
+            chart={'type': 'pair', 'figures': [{'metric': 'sales', 'value': 22720, 'label': 'a'},
+                                               {'metric': 'sales', 'value': 16930, 'label': 'b'}]},
+            table={'type': 'product_changes',
+                   'rows': [{'label': 'Çaydanlık', 'before_units': 12, 'before_sales': 7200, 'after_units': 5,
+                             'after_sales': 3000}],
+                   'total': {'label': 'Toplam', 'before_units': 60, 'before_sales': 22720, 'after_units': 48,
+                             'after_sales': 16930}},
+            buttons=[{'action': 'show_changed_products'}])
+        self.assertEqual(write(sel, {'request': {}}, TODAY)['text'].splitlines(), [
+            'Bu ay geçen aydan geridesiniz: ilk 8 günde 5.790 TL az sattınız.',
+            "1–8 Aralık'ta 48 ürün sattınız: 16.930 TL.",
+            "1–8 Kasım'da 60 ürün satmıştınız: 22.720 TL.",
+            'En çok düşen ürün Çaydanlık: 12 yerine 5 tane sattınız, 4.200 TL az.',
+            'Çaydanlık · 12 adet, 7.200 TL → 5 adet, 3.000 TL · −4.200 TL'])
 
     def test_period_after_the_file_and_month_without_records(self):
         after = self.selection(kind='total', state='outside_file', period={'start': '2027-01-01', 'end': '2027-01-31'},
@@ -234,7 +259,7 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertEqual(result['selection']['note']['outside_file'],
                          ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05'])
 
-    def test_written_answers_keep_the_three_line_rule(self):
+    def test_written_answers_keep_the_line_rule(self):
         for call in ({'metric': 'sales', 'period': _month(1), 'compare_to': _month(2)},
                      {'metric': 'profit', 'period': {'type': 'relative_day', 'days_ago': 1}},
                      {'metric': 'units', 'period': _month(1)},

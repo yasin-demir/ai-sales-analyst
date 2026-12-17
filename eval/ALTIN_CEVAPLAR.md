@@ -130,11 +130,11 @@ Düğme: Dosya yükle · Kasım'ı göster
 
 ```text
 Bu karşılaştırmayı yapamıyorum: Ağustos için dosyada kayıt yok, Haziran–Ağustos eksik kalır.
-Eylül–Kasım'da 222.560 TL sattınız.
+Eylül–Kasım'da 234.010 TL sattınız.
 Ağustos verisini yüklerseniz karşılaştırmayı yapabilirim.
 ```
 
-Olmazsa olmaz: `Ağustos` · `222.560 TL`
+Olmazsa olmaz: `Ağustos` · `234.010 TL`
 
 Yasak: `Fark:` · `%`
 

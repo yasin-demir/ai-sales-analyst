@@ -40,24 +40,28 @@ class SelectorTests(unittest.TestCase):
             with self.subTest(case=case_id):
                 self.assertEqual(self.selection(calls[0]), expected_selection(case_id))
 
-    def test_comparison_gives_change_pair_chart_and_hides_the_cause_behind_a_loss(self):
+    def test_comparison_gives_change_pair_chart_cause_and_keeps_losses_in_details(self):
+        """17 Aralık kalıbı: kıyas iadeler düşülmeden; soru satış, zarar notları ayrıntıda."""
         got = self.selection({'metric': 'sales', 'period': _month(1), 'compare_to': _month(2)})
         self.assertEqual((got.kind, got.state), ('comparison', 'ok'))
-        self.assertEqual((got.comparison.before, got.comparison.after), (61030, 80070))
+        self.assertEqual((got.comparison.before, got.comparison.after), (65890, 84570))
         self.assertEqual(got.chart.type, 'pair')
-        self.assertEqual((got.note.type, got.note.label), ('loss', 'Çaydanlık'))
+        self.assertEqual((got.note.type, got.note.label, got.note.value), ('change_cause', 'Nevresim Takımı', 15600))
         self.assertEqual([(n.type, n.label) for n in got.hidden_notes],
-                         [('loss', 'Duvar Saati'), ('change_cause', 'Nevresim Takımı')])
+                         [('loss', 'Çaydanlık'), ('loss', 'Duvar Saati')])
+        self.assertEqual([r.label for r in got.table.rows],
+                         ['Nevresim Takımı', 'Avize', 'Masa Lambası', 'Döküm Tava', 'Kahve Fincanı'])
+        self.assertEqual((got.table.total.before_units, got.table.total.after_units), (162, 188))
         self.assertEqual([b.action for b in got.buttons], ['show_changed_products'])
 
     def test_unequal_periods_compare_with_the_same_days(self):
         """Eval #14: 8 günlük Aralık 30 günlük Kasım'la değil, 1–8 Kasım'la kıyaslanır."""
         got = self.selection({'metric': 'sales', 'period': _month(0), 'compare_to': _month(1)})
         comp = got.comparison
-        self.assertEqual((comp.before, comp.after), (20270, 16690))
+        self.assertEqual((comp.before, comp.after), (22720, 16930))  # iadeler düşülmeden
         self.assertEqual(comp.before_period.model_dump(), {'start': '2026-11-01', 'end': '2026-11-08'})
         self.assertEqual(comp.asked_period.model_dump(), NOVEMBER)
-        self.assertEqual([f.value for f in got.chart.figures], [20270, 16690])
+        self.assertEqual([f.value for f in got.chart.figures], [22720, 16930])
 
     def test_complete_months_of_different_length_are_not_aligned(self):
         got = self.selection({'metric': 'sales', 'period': _month(1), 'compare_to': _month(2)})

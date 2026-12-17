@@ -160,10 +160,10 @@ Düğme: `Bu haftayı göster`
 ### 4. Bu ay geçen aya göre nasılım? (#14) — kıyas
 
 ```text
-Bu ay geçen aydan geride: ilk 8 günde 5.790 TL az sattınız.
+Bu ay geçen aydan geridesiniz: ilk 8 günde 5.790 TL az sattınız.
 1–8 Aralık'ta 48 ürün sattınız: 16.930 TL.
 1–8 Kasım'da 60 ürün satmıştınız: 22.720 TL.
-Farkın 4.200 TL'si Çaydanlık'tan: Kasım başında 12, bu ay 5 tane sattınız.
+En çok düşen ürün Çaydanlık: 12 yerine 5 tane sattınız, 4.200 TL az.
 ```
 Görsel: farkı yapan ürünler
 
