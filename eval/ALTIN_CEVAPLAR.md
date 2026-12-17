@@ -100,14 +100,22 @@ Düğme: Tüm ürünleri göster · Zarar eden ürünleri göster
 ## 3. Aylık satış trendimi göster (#31)
 **Niyet:** aylara göre seri + yön
 
+17 Aralık 2026 kalıbı (TASLAK #9): satış iadeler düşülmeden, ay satırlarında adet; ilk satır yön ve en iyi ay,
+ikincisi son ayın hareketi, üçüncüsü eksik ve bitmemiş ay.
+
 ```text
-Tam aylara göre satışınız (Aralık henüz 8 günlük, listede yok):
-Haziran 67.990 TL · Temmuz 70.200 TL · Ağustos kayıt yok · Eylül 81.460 TL · Ekim 61.030 TL · Kasım 80.070 TL
-En yüksek ay Eylül, en düşük ay Ekim; Kasım'da satışınız yeniden yükseldi.
-Ağustos için dosyada kayıt yok; o ay satış yaptıysanız Ağustos verisini yükleyin.
+Satışınız genel olarak yukarı gidiyor; Kasım dosyanızdaki en iyi ay oldu.
+Ekim'de bir düşüş vardı, Kasım'da 18.680 TL artışla toparlandınız.
+Ağustos için dosyada kayıt yok; Aralık henüz bitmediği için listede yok.
+Haziran · 177 adet · 70.790 TL
+Temmuz · 165 adet · 71.150 TL
+Ağustos · kayıt yok
+Eylül · 184 adet · 83.550 TL
+Ekim · 162 adet · 65.890 TL
+Kasım · 188 adet · 84.570 TL
 ```
 
-Olmazsa olmaz: `67.990 TL` · `70.200 TL` · `81.460 TL` · `61.030 TL` · `80.070 TL` · `Ağustos`
+Olmazsa olmaz: `70.790 TL` · `71.150 TL` · `83.550 TL` · `65.890 TL` · `84.570 TL` · `18.680 TL` · `Ağustos`
 
 Yasak: ` 0 TL` · `%25,08`
 

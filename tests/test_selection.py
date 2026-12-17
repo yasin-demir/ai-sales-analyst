@@ -22,6 +22,9 @@ def _amounts(selection):
     values = [f.value for f in selection.answer if f.metric == 'sales' and f.value is not None]
     notes = [selection.note, *selection.hidden_notes] if selection.note else []
     values += [abs(note.value) for note in notes if hasattr(note, 'value')]
+    # Şablonun iki yuva rakamından hesapladığı farklar (17 Aralık: "Kasım'da 18.680 TL artışla toparlandınız")
+    known = [f.value for f in selection.answer if f.metric == 'sales' and f.value is not None]
+    values += [abs(b - a) for a, b in zip(known, known[1:])]
     return {fmt('sales', value, 'TL') for value in values}
 
 
@@ -99,7 +102,7 @@ class SelectionRuleTests(unittest.TestCase):
                              'at least 100')
 
     def test_extremes_follow_from_the_series(self):
-        wrong = {'type': 'extremes', 'highest': '2026-11', 'lowest': '2026-10', 'last_direction': 'up'}
+        wrong = {'type': 'extremes', 'highest': '2026-09', 'lowest': '2026-10', 'last_direction': 'up'}
         self.assert_rejected(self.variant(31, comparison=wrong), 'follow from the series')
 
     def test_chart_follows_the_kind(self):

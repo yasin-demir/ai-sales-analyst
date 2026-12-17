@@ -258,7 +258,7 @@ Düğme: `Kategorilerin aylık satışı`
 ```text
 Satışınız genel olarak yukarı gidiyor; Kasım dosyanızdaki en iyi ay oldu.
 Ekim'de bir düşüş vardı, Kasım'da 18.680 TL artışla toparlandınız.
-Ağustos için dosyada kayıt yok; Aralık henüz bitmediği için grafikte yok.
+Ağustos için dosyada kayıt yok; Aralık henüz bitmediği için listede yok.
 ```
 Görsel: aylık çubuk (TL), etikette adet — Haziran 177 adet, 70.790 TL · Temmuz 165 adet, 71.150 TL ·
 Ağustos boşluk · Eylül 184 adet, 83.550 TL · Ekim 162 adet, 65.890 TL · Kasım 188 adet, 84.570 TL.

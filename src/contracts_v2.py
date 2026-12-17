@@ -405,6 +405,20 @@ class RankTable(ContractModel):
         return self
 
 
+class MonthRow(ContractModel):
+    """Trend tablosunda bir ay: iadeler düşülmeden adet ve tutar; kaydı olmayan ayda ikisi de boş."""
+    label: Month
+    units: Annotated[int, Field(ge=0)] | None
+    sales: Number | None
+    orders: Annotated[int, Field(ge=0)] | None = None  # yalnızca sipariş trendinde
+
+
+class MonthTable(ContractModel):
+    """Trend cevabının tablosu (17 Aralık 2026 kalıbı): tam aylar sırayla, kayıtsız ay boş satır."""
+    type: Literal['months']
+    rows: Annotated[list[MonthRow], Field(min_length=1)]
+
+
 class ChangeRow(ContractModel):
     """Kıyasta bir ürün: iki dönemde iadeler düşülmeden adet ve tutar."""
     label: Text
@@ -443,9 +457,10 @@ class Selection(ContractModel):
     note: Note | None = None
     hidden_notes: list[Note] = []
     chart: Chart | None = None
-    table: ProductTable | ChangeTable | RankTable | None = None
+    table: ProductTable | ChangeTable | RankTable | MonthTable | None = None
     returned: Returned | None = None
     standing: Literal['best', 'worst'] | None = None
+    unfinished_month: Month | None = None  # trendde sorulan dönemin içinde olup henüz bitmediği için listede olmayan ay
     other_leader: Figure | None = None  # sıralamada öbür ölçüde (tutar ↔ adet) ilk olan, listedeki ilkten farklıysa
     buttons: Annotated[list[Button], Field(min_length=1, max_length=MAX_BUTTONS)]
 
@@ -455,7 +470,7 @@ class Selection(ContractModel):
         if (self.returned is not None or self.standing is not None) and not (
                 state == 'ok' and kind in ('count', 'total')):
             raise ValueError('Returns and standing belong to a count or total answer.')
-        table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',)}.get(
+        table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None
         if self.table is not None and not (state == 'ok' and kind in table_kind):
             raise ValueError('A product table belongs to a count or total answer, a change table to a comparison, '
@@ -506,7 +521,7 @@ class Selection(ContractModel):
             raise ValueError('Months without records in the answer are the note.')
         # Satış/sipariş/adet toplamında (17 Aralık kalıbı) zarar notları ayrıntıya gider: soru satış, metin değişimin
         # nedenini yazar. Orada zarar notu hiç seçilmez; diğer notlarda öncelik sırası geçerli.
-        sales_total = (state == 'ok' and kind in ('count', 'total', 'comparison', 'ranking') and bool(answer)
+        sales_total = (state == 'ok' and kind in ('count', 'total', 'comparison', 'ranking', 'trend') and bool(answer)
                        and answer[0].metric in ('sales', 'orders', 'units'))
         ranked = [n for n in self.hidden_notes if not (sales_total and n.type == 'loss')]
         if sales_total and self.note is not None and self.note.type == 'loss':

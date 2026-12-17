@@ -167,6 +167,33 @@ def _other_leader(item, frame, period, first):
     return {'metric': other, 'value': _number(top[other]), 'label': top['label']}
 
 
+def _is_new_trend(kind, item, frame):
+    """17 Aralık kalıbıyla yazılan trend: satış, sipariş ya da adet, aylara göre; iadeler düşülmeden."""
+    return kind == 'trend' and item['metric'] in DAY_METRICS and 'quantity' in frame and 'sales' in frame
+
+
+def _month_rows(frame, period):
+    """Tam aylar: {ay: satış satırları} (kaydı olmayan ay boş tablo)."""
+    sold = _sold(_in(frame, period['start'], period['end']))
+    keys = sold.date.dt.strftime('%Y-%m')
+    return {month: sold.loc[keys == month] for month in _full_months(period['start'], period['end'])}
+
+
+def _unfinished_month(item, period, file):
+    """Sorulan dönem dosyanın son ayına uzanıyor ama o ay bitmemişse (8 günlük Aralık) o ay; yoksa None."""
+    end = min(item['period']['end'], file['end'])
+    return end[:7] if end > period['end'] and end[:7] != period['end'][:7] else None
+
+
+def _month_table(frame, period, metric):
+    orders = metric == 'orders' and 'order_id' in frame
+    return {'type': 'months', 'rows': [
+        {'label': month, 'units': int(rows.quantity.sum()) if not rows.empty else None,
+         'sales': _number(rows.sales.sum()) if not rows.empty else None,
+         **({'orders': None if rows.empty else int(rows.order_id.nunique())} if orders else {})}
+        for month, rows in _month_rows(frame, period).items()]}
+
+
 def _is_new_comparison(kind, item):
     """17 Aralık kalıbıyla yazılan kıyas: satış, sipariş, adet; iadeler düşülmeden."""
     return kind == 'comparison' and item['metric'] in DAY_METRICS
@@ -268,6 +295,9 @@ def _answer(kind, item, frame, period):
     if kind == 'ranking':
         rows = answer['rankings'][0]['rows']
         return [{'metric': metric, 'value': _number(row['value']), 'label': row['label']} for row in rows]
+    if _is_new_trend(kind, item, frame):
+        return [{'metric': metric, 'value': None if rows.empty else _number(_value(rows, metric)), 'label': month}
+                for month, rows in _month_rows(frame, period).items()]
     if kind == 'trend':
         rows = {row['month']: row for row in answer['series'][0]['rows']}
         return [{'metric': metric, 'value': None if rows[m]['no_records'] else _number(rows[m]['value']), 'label': m}
@@ -453,7 +483,8 @@ def _notes(kind, state, item, v2_result, frame, period, figures, comparison=None
     shown = {f['label'] for f in figures if f['metric'] == 'profit' and f.get('label')}
     losses = [note for note in _loss_notes(frame, period) if note['label'] not in shown]
     if _is_new_total(kind, item) or (state == 'ok' and (_is_new_comparison(kind, item)
-                                                         or _is_new_ranking(kind, item, frame))):
+                                                         or _is_new_ranking(kind, item, frame)
+                                                         or _is_new_trend(kind, item, frame))):
         losses.sort(key=note_rank)  # soru satış: zarar notu ayrıntıya gider, metinde değişimin nedeni yazılır
         if comparison is not None and comparison['type'] == 'change':
             candidates += _period_cause(comparison, frame)
@@ -579,6 +610,9 @@ def select(item, v2_result, frame):
         **({'table': _rank_table(_ranked(item, frame, period)),
             'other_leader': _other_leader(item, frame, period, figures[0]['label'])}
            if state == 'ok' and _is_new_ranking(kind, item, frame) else {}),
+        **({'table': _month_table(frame, period, item['metric']),
+            'unfinished_month': _unfinished_month(item, period, file)}
+           if state == 'ok' and _is_new_trend(kind, item, frame) else {}),
         **({'table': _change_table(frame, comparison)}
            if state == 'ok' and _is_new_comparison(kind, item) else {}),
         'buttons': _buttons(kind, state, item, v2_result, note, hidden, figures),

@@ -9,7 +9,7 @@ Tanımlar:
   #13 gün            (17 Aralık) satış iadeler düşülmeden 1.530 TL / 9 adet; Kahve Fincanı 1 iade (120 TL) ayrı yuvada.
   #20 notlar         Kasım'da 100 TL üstü zarar eden iki ürün (Çaydanlık −720, Duvar Saati −300): 17 Aralık'tan beri
                      ikisi de ayrıntıda (soru satış); adette önde olan Kahve Fincanı (31) ayrı yuvada.
-  #31 dönem          tam aylar: Aralık 8 günlük olduğu için seride yok (file.end > period.end'den okunur).
+  #31 dönem          tam aylar: Aralık 8 günlük olduğu için seride yok (unfinished_month).
   #31, #84 notlar    not eksik ay (Ağustos); cevabın dönemindeki zararlar (Çaydanlık, Duvar Saati) ayrıntıda.
 """
 from src.contracts_v2 import Selection
@@ -22,13 +22,11 @@ def _months(metric, values):
     return [{'metric': metric, 'value': value, 'label': month} for month, value in values]
 
 
-MONTHLY_SALES = _months('sales', [('2026-06', 67990), ('2026-07', 70200), ('2026-08', None), ('2026-09', 81460),
-                                  ('2026-10', 61030), ('2026-11', 80070)])
 NOVEMBER_TOP5 = [{'metric': 'sales', 'value': value, 'label': name} for name, value in [
     ('Nevresim Takımı', 19500), ('Masa Lambası', 13050), ('Döküm Tava', 12350), ('Çaydanlık', 11400),
     ('Avize', 6600)]]  # 17 Aralık: iadeler düşülmeden
 AUGUST_MISSING = {'type': 'missing_months', 'months': ['2026-08']}
-# 17 Aralık: kıyasta satış iadeler düşülmeden (#84); trend (#31) henüz eski kalıpta, iadeler düşülmüş.
+# 17 Aralık: kıyasta (#84) ve trendde (#31) satış iadeler düşülmeden.
 MONTHLY_SALES_BEFORE_RETURNS = _months('sales', [('2026-06', 70790), ('2026-07', 71150), ('2026-08', None),
                                                  ('2026-09', 83550), ('2026-10', 65890), ('2026-11', 84570)])
 
@@ -62,12 +60,17 @@ EXPECTED = {
     },
     31: {  # Aylık satış trendimi göster
         'kind': 'trend', 'state': 'ok', 'period': {'start': '2026-06-01', 'end': '2026-11-30'}, 'file': FILE,
-        'answer': MONTHLY_SALES,
-        'comparison': {'type': 'extremes', 'highest': '2026-09', 'lowest': '2026-10', 'last_direction': 'up'},
+        'answer': MONTHLY_SALES_BEFORE_RETURNS,
+        'comparison': {'type': 'extremes', 'highest': '2026-11', 'lowest': '2026-10', 'last_direction': 'up'},
         'note': AUGUST_MISSING,
         'hidden_notes': [{'type': 'loss', 'label': 'Çaydanlık', 'value': -3080},
                          {'type': 'loss', 'label': 'Duvar Saati', 'value': -1850}],
-        'chart': {'type': 'line', 'figures': MONTHLY_SALES},
+        'chart': {'type': 'line', 'figures': MONTHLY_SALES_BEFORE_RETURNS},
+        'table': {'type': 'months', 'rows': [
+            {'label': month, 'units': units, 'sales': sales} for month, units, sales in [
+                ('2026-06', 177, 70790), ('2026-07', 165, 71150), ('2026-08', None, None), ('2026-09', 184, 83550),
+                ('2026-10', 162, 65890), ('2026-11', 188, 84570)]]},
+        'unfinished_month': '2026-12',
         'buttons': [{'action': 'pick_month'}, {'action': 'upload_file'}],
     },
     3: {  # Ocak ayında ne sattım?

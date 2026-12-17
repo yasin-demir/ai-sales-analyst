@@ -447,6 +447,74 @@ def _ranking_lines(sel, request, today, unit):
     return lines + rank_table_lines(sel.table, unit)
 
 
+# --- trend (17 Aralık kalıbı) ----------------------------------------------------------------------------------
+
+TREND_NOUN = {'sales': 'Satışınız', 'orders': 'Sipariş sayınız', 'units': 'Sattığınız ürün adedi'}
+
+
+def is_new_trend(sel):
+    return sel.state == 'ok' and sel.kind == 'trend' and sel.table is not None and sel.table.type == 'months'
+
+
+def month_table_lines(table, unit):
+    """'Haziran · 177 adet · 70.790 TL'; kaydı olmayan ay 'Ağustos · kayıt yok'."""
+    def line(row):
+        month = MONTH_NAMES[int(row.label[5:]) - 1]
+        if row.sales is None:
+            return f'{month} · kayıt yok'
+        orders = f'{_count(row.orders)} sipariş · ' if row.orders is not None else ''
+        return f'{month} · {orders}{_count(row.units)} adet · {_amount("sales", row.sales, unit)}'
+    return [line(row) for row in table.rows]
+
+
+def _trend_lines(sel, today, unit):
+    """Yön ve en iyi/en zayıf ay; son ayın hareketi; eksik ay ve bitmemiş ay."""
+    known = [f for f in sel.answer if f.value is not None]
+    metric, first, last = known[0].metric, known[0], known[-1]
+    name = lambda f, case: suffix(month_name(f.label, today), case)  # noqa: E731
+    way = ('yatay gidiyor' if not significant(metric, first.value, last.value)
+           else 'genel olarak yukarı gidiyor' if last.value > first.value else 'genel olarak aşağı gidiyor')
+    comp = sel.comparison
+    # "dosyanızdaki" yalnızca seri dosyanın bütün tam aylarını kapsıyorsa; en az 3 kayıtlı ay yoksa sıra yazılmaz
+    whole = sel.period.start[:7] == sel.file.start[:7] and sel.file.end[:7] in (sel.period.end[:7],
+                                                                                 sel.unfinished_month)
+    where, month = ('dosyanızdaki', 'ay') if whole else ('bu dönemin', 'ayı')
+    rank = None
+    if len(known) >= 3:
+        if comp.highest == last.label:
+            rank = f'{month_name(last.label, today)} {where} en iyi {month} oldu'
+        elif comp.lowest == last.label:
+            rank = f'{month_name(last.label, today)} {where} en zayıf {month} oldu'
+        else:
+            rank = f'en iyi ay {month_name(comp.highest, today)} oldu'
+    lines = [f'{TREND_NOUN[metric]} {way}' + (f'; {rank}.' if rank else '.')]
+    if len(known) > 1:
+        before = known[-2]
+        diff = abs(last.value - before.value)
+        earlier = known[-3] if len(known) > 2 else None
+        if not significant(metric, before.value, last.value):
+            lines.append(f'{name(last, "loc")} {name(before, "ins")} hemen hemen aynı '
+                         f'{"sipariş aldınız" if metric == "orders" else "sattınız"}.')
+        elif last.value > before.value and earlier is not None and before.value < earlier.value:
+            lines.append(f'{name(before, "loc")} bir düşüş vardı, {name(last, "loc")} '
+                         f'{_change_amount(metric, diff, unit)} artışla toparlandınız.')
+        else:
+            lines.append(f'{name(last, "loc")} {name(before, "abl")} '
+                         f'{_did_count(metric, diff, unit, last.value > before.value)}.')
+    tail = []
+    missing = sel.note.months if sel.note is not None and sel.note.type == 'missing_months' else []
+    if missing:
+        tail.append(f'{months_text(missing, today)} için dosyada kayıt yok')
+    if sel.unfinished_month is not None:
+        tail.append(f'{month_name(sel.unfinished_month, today)} henüz bitmediği için listede yok')
+    elif missing:
+        tail.append('o ay satış yaptıysanız verisini yükleyin' if len(missing) == 1
+                    else 'o aylarda satış yaptıysanız verisini yükleyin')
+    if tail:
+        lines.append('; '.join(tail) + '.')
+    return lines + month_table_lines(sel.table, unit)
+
+
 # --- satırlar ----------------------------------------------------------------------------------------------------
 
 def _answer_lines(sel, request, today, unit):
@@ -608,6 +676,8 @@ def write(sel, item, today, unit='TL'):
         lines = _day_lines(sel, today, unit)
     elif is_new_total(sel):
         lines = _period_lines(sel, today, unit)
+    elif is_new_trend(sel):
+        lines = _trend_lines(sel, today, unit)
     elif is_new_ranking(sel):
         lines = _ranking_lines(sel, item['request'], today, unit)
     elif is_new_comparison(sel):
