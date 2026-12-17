@@ -42,6 +42,10 @@ Düğme   1–2 tane: cevabın doğal devamı.
 - Kıyasta dönem açık yazılır ("1–8 Kasım"); bir cevapta tek ortalama.
 - Kâr cevabı ne düşüldüğünü söyler ("kira, maaş gibi giderleriniz dahil değil"); zarar uyarısı adet başına
   söylenir ("her satışta 40 TL").
+- **Satış gösteren her yerde adet var:** metinde ilk satırda ("188 ürün sattınız: 84.570 TL"), tablolarda ayrı
+  sütunda ya da hücrede, grafiklerde etikette. Neden: fiyatlar çok farklı (Avize 2.200 TL, Kahve Fincanı 120 TL),
+  tutar tek başına yanıltır; düşüşün az satıştan mı fiyattan mı olduğunu adet gösterir; stok kararı adetle verilir.
+  **Para kalemi gösteren yerde adet yok:** hakediş fişi, komisyon, kargo, stopaj, kâr toplamı cümlesi.
 - Hakediş her zaman "kâr değil" cümlesiyle gelir.
 - Hitap "siz"; "ciro" değil "satış"; tarih gün önde.
 
@@ -61,20 +65,20 @@ yazarsa satıcı bunu fark etmez.
 | Soru | Görsel |
 |---|---|
 | Bir gün: ne kadar / ne sattım / kaç sipariş | o günün ürün tablosu: ürün, adet, tutar; iade varsa satırda |
-| Bir dönem ne kadar | ürünlere göre yatay çubuk, ilk 5 + Diğer |
-| Geçen aya göre nasılım | farkı yapan ürünler tablosu: önce → sonra |
+| Bir dönem ne kadar | ürünlere göre yatay çubuk, ilk 5 + Diğer; etikette adet |
+| Geçen aya göre nasılım | farkı yapan ürünler tablosu: önce → sonra, adet ve tutar |
 | En çok satan / sıralama | sıralı tablo: ürün, adet, tutar |
-| Düşen / artan ürünler | önce → sonra tablosu |
-| Tek ürün | ürünün aylık çubuğu |
+| Düşen / artan ürünler | önce → sonra tablosu, adet ve tutar |
+| Tek ürün | ürünün aylık çubuğu; etikette adet |
 | Kategori / dağılım | tablo: grup, adet, tutar, pay |
-| Aylık gidiş | aylık çubuk, kayıtsız ay boşluk |
+| Aylık gidiş | aylık çubuk, kayıtsız ay boşluk; etikette adet |
 | İade oranı | iade gelen ürünler tablosu |
-| Kâr | ürün başına kâr/zarar tablosu, zarar edenler üstte |
+| Kâr | ürün başına kâr/zarar tablosu, adetle; zarar edenler üstte |
 | Hesabıma ne geçti | fiş: satış, iade, kesintiler, hakediş |
 | Para kalemi (komisyon, kargo…) | ürünlere göre tablo, ilk 5 + Diğer |
 | Dönem belirsiz | dönemler tablosu |
 | Veri yok | dosyadaki ayları gösteren şerit |
-| Şehir | şehir tablosu |
+| Şehir | şehir tablosu: sipariş, adet, tutar |
 
 ### Tespit seçimi (metnin 3. satırı)
 Python adayları TL etkisiyle puanlar, en yükseği yazılır. Eşik: değişim en az 500 TL **ve** %10; zarar en az
@@ -87,29 +91,29 @@ Python adayları TL etkisiyle puanlar, en yükseği yazılır. Eşik: değişim 
 ### 1. Geçen ay ne kadar sattım? (#1) — dönem toplamı
 
 ```text
-Kasım'da 84.570 TL satış yaptınız; dosyanızdaki en iyi ay.
+Kasım'da 188 ürün sattınız: 84.570 TL; dosyanızdaki en iyi ay.
 Ekim'den 18.680 TL fazla; artışın büyük kısmı Nevresim Takımı'ndan.
-188 üründen 11'i iade geldi, elinizde 80.070 TL kaldı.
+Bunların 11'i iade geldi, elinizde 80.070 TL kaldı.
 ```
-Görsel: ürünlere göre yatay çubuk (TL)
+Görsel: ürünlere göre yatay çubuk (TL), etikette adet
 
-| Ürün | Satış |
-|---|---|
-| Nevresim Takımı | 19.500 TL |
-| Masa Lambası | 13.050 TL |
-| Döküm Tava | 12.350 TL |
-| Çaydanlık | 11.400 TL |
-| Avize | 6.600 TL |
-| Diğer 5 ürün | 21.670 TL |
+| Ürün | Adet | Satış |
+|---|---|---|
+| Nevresim Takımı | 15 | 19.500 TL |
+| Masa Lambası | 29 | 13.050 TL |
+| Döküm Tava | 13 | 12.350 TL |
+| Çaydanlık | 19 | 11.400 TL |
+| Avize | 3 | 6.600 TL |
+| Diğer 5 ürün | 109 | 21.670 TL |
 
 Düğme: `Nevresim Takımı'nın aylık satışı`
 
 ### 2. 18 Kasım'da ne sattım? (#4) — bir gün
 
 ```text
-18 Kasım Çarşamba 4 sipariş aldınız: 5.030 TL.
+18 Kasım Çarşamba 4 siparişte 7 ürün sattınız: 5.030 TL.
 İyi bir gündü; normalde günde 1.300–3.300 TL satıyorsunuz.
-Günü yukarı çeken Avize: tek başına 2.200 TL.
+Günü yukarı çeken tek bir Avize: 2.200 TL.
 ```
 Görsel: o günün ürün tablosu
 
@@ -145,7 +149,7 @@ Düğme: `Son 7 günde en çok satanlar`
 ### 3. Dün kaç sipariş aldım? (#13) — bir gün
 
 ```text
-Dün, 7 Aralık Pazartesi, 4 sipariş aldınız: 1.530 TL.
+Dün, 7 Aralık Pazartesi, 4 sipariş aldınız: 9 ürün, 1.530 TL.
 Normal bir gün; genelde günde 3–4 sipariş alıyorsunuz.
 Bir Kahve Fincanı aynı gün iade edildi.
 ```
@@ -157,25 +161,26 @@ Düğme: `Bu haftayı göster`
 
 ```text
 Bu ay geçen aydan geride: ilk 8 günde 5.790 TL az sattınız.
-1–8 Aralık'ta 16.930 TL, 1–8 Kasım'da 22.720 TL.
+1–8 Aralık'ta 48 ürün sattınız: 16.930 TL.
+1–8 Kasım'da 60 ürün satmıştınız: 22.720 TL.
 Farkın 4.200 TL'si Çaydanlık'tan: Kasım başında 12, bu ay 5 tane sattınız.
 ```
 Görsel: farkı yapan ürünler
 
 | Ürün | 1–8 Kasım | 1–8 Aralık | Fark |
 |---|---|---|---|
-| Çaydanlık | 7.200 TL | 3.000 TL | −4.200 TL |
-| Avize | 0 TL | 2.200 TL | +2.200 TL |
-| Döküm Tava | 5.700 TL | 3.800 TL | −1.900 TL |
-| Masa Lambası | 2.700 TL | 900 TL | −1.800 TL |
-| Duvar Saati | 1.140 TL | 0 TL | −1.140 TL |
+| Çaydanlık | 12 adet · 7.200 TL | 5 adet · 3.000 TL | −4.200 TL |
+| Avize | 0 adet · 0 TL | 1 adet · 2.200 TL | +2.200 TL |
+| Döküm Tava | 6 adet · 5.700 TL | 4 adet · 3.800 TL | −1.900 TL |
+| Masa Lambası | 6 adet · 2.700 TL | 2 adet · 900 TL | −1.800 TL |
+| Duvar Saati | 3 adet · 1.140 TL | 0 adet · 0 TL | −1.140 TL |
 
 Düğme: `Çaydanlık'ın aylık satışı`
 
 ### 5. Geçen ay en çok satan 5 ürün hangisi? (#20) — sıralama
 
 ```text
-Kasım'da en çok para getiren ürün Nevresim Takımı oldu: 19.500 TL.
+Kasım'da en çok para getiren ürün Nevresim Takımı oldu: 15 tane, 19.500 TL.
 Adette ise Kahve Fincanı önde, 31 tane; ucuz olduğu için tutarda ilk 5'e giremiyor.
 ```
 Görsel: sıralı tablo
@@ -194,17 +199,17 @@ Düğme: `Tüm ürünleri göster`, `Nevresim Takımı'nın aylık satışı`
 
 ```text
 Kasım'da 4 ürününüzün satışı Ekim'e göre düştü.
-En büyük düşüş Avize'de: 15.400 TL'den 6.600 TL'ye indi, dosyanızdaki en kötü ayı.
+En büyük düşüş Avize'de: 7 yerine 3 tane sattınız; dosyanızdaki en kötü ayı.
 Yine de toplam satışınız 18.680 TL arttı; Nevresim Takımı ve Masa Lambası açığı kapattı.
 ```
 Görsel: önce → sonra
 
 | Ürün | Ekim | Kasım | Fark |
 |---|---|---|---|
-| Avize | 15.400 TL | 6.600 TL | −8.800 TL |
-| Kahve Fincanı | 6.000 TL | 3.720 TL | −2.280 TL |
-| Duvar Saati | 6.080 TL | 4.940 TL | −1.140 TL |
-| Çaydanlık | 12.000 TL | 11.400 TL | −600 TL |
+| Avize | 7 adet · 15.400 TL | 3 adet · 6.600 TL | −8.800 TL |
+| Kahve Fincanı | 50 adet · 6.000 TL | 31 adet · 3.720 TL | −2.280 TL |
+| Duvar Saati | 16 adet · 6.080 TL | 13 adet · 4.940 TL | −1.140 TL |
+| Çaydanlık | 20 adet · 12.000 TL | 19 adet · 11.400 TL | −600 TL |
 
 Düğme: `Avize'nin aylık satışı`
 
@@ -215,8 +220,9 @@ Masa Lambası'ndan bu ay 2 tane sattınız: 900 TL.
 Son satış 2 Aralık'ta; 6 gündür hiç satılmadı.
 Temmuz ve Kasım'da ayda 29 tane satıyordu; stoku ve ilanı kontrol etmekte fayda var.
 ```
-Görsel: ürünün aylık çubuğu — Haziran 9.000 · Temmuz 13.050 · Ağustos kayıt yok · Eylül 11.700 · Ekim 4.950 ·
-Kasım 13.050 · 1–8 Aralık 900 (TL).
+Görsel: ürünün aylık çubuğu (TL), etikette adet — Haziran 20 adet, 9.000 TL · Temmuz 29 adet, 13.050 TL ·
+Ağustos kayıt yok · Eylül 26 adet, 11.700 TL · Ekim 11 adet, 4.950 TL · Kasım 29 adet, 13.050 TL ·
+1–8 Aralık 2 adet, 900 TL.
 
 Düğme: `Masa Lambası'nın günlük satışı`
 
@@ -245,8 +251,8 @@ Satışınız genel olarak yukarı gidiyor; Kasım dosyanızdaki en iyi ay oldu.
 Ekim'de bir düşüş vardı, Kasım'da 18.680 TL artışla toparlandınız.
 Ağustos için dosyada kayıt yok; Aralık henüz bitmediği için grafikte yok.
 ```
-Görsel: aylık çubuk — Haziran 70.790 · Temmuz 71.150 · Ağustos boşluk · Eylül 83.550 · Ekim 65.890 ·
-Kasım 84.570 (TL).
+Görsel: aylık çubuk (TL), etikette adet — Haziran 177 adet, 70.790 TL · Temmuz 165 adet, 71.150 TL ·
+Ağustos boşluk · Eylül 184 adet, 83.550 TL · Ekim 162 adet, 65.890 TL · Kasım 188 adet, 84.570 TL.
 
 Düğme: `Kasım'da hangi ürünler arttı`
 
@@ -292,14 +298,16 @@ Kasım'da 11.855 TL kâr ettiniz; Ekim'de 8.215 TL'ydi.
 ```
 Görsel: ürün başına kâr, zarar edenler üstte
 
-| Ürün | Kâr |
-|---|---|
-| Çaydanlık | −720 TL |
-| Duvar Saati | −300 TL |
-| Nevresim Takımı | 3.150 TL |
-| Masa Lambası | 2.520 TL |
-| Döküm Tava | 1.760 TL |
-| Diğer 5 ürün | 5.445 TL |
+| Ürün | Adet | Kâr |
+|---|---|---|
+| Çaydanlık | 18 | −720 TL |
+| Duvar Saati | 12 | −300 TL |
+| Nevresim Takımı | 15 | 3.150 TL |
+| Masa Lambası | 28 | 2.520 TL |
+| Döküm Tava | 11 | 1.760 TL |
+| Diğer 5 ürün | 93 | 5.445 TL |
+
+Adetler iadeler düşüldükten sonra: kâr, elde kalan satıştan hesaplanır. Çaydanlık: 18 tane × 40 TL zarar = 720 TL.
 
 Gerçek veride zarar satırı üzerine gelince adet başına hesabı gösterir: satış fiyatı − alış − komisyon − kargo.
 
@@ -351,11 +359,11 @@ Hangi dönemi sorduğunuzu anlayamadım; en çok sorulan üçü aşağıda.
 ```
 Görsel: dönemler
 
-| Dönem | Satış |
-|---|---|
-| Bu ay, 1–8 Aralık | 16.930 TL |
-| Geçen ay, Kasım | 84.570 TL |
-| Dosyanın tamamı, 1 Haziran – 8 Aralık | 392.880 TL |
+| Dönem | Adet | Satış |
+|---|---|---|
+| Bu ay, 1–8 Aralık | 48 | 16.930 TL |
+| Geçen ay, Kasım | 188 | 84.570 TL |
+| Dosyanın tamamı, 1 Haziran – 8 Aralık | 924 | 392.880 TL |
 
 Düğme: `Son 7 gün`, `Bu yıl`
 
@@ -379,12 +387,12 @@ Kasım'da en çok sipariş Bursa'dan geldi: 27 sipariş, 24.460 TL.
 ```
 Görsel: şehir tablosu
 
-| Şehir | Sipariş | Tutar |
-|---|---|---|
-| Bursa | 27 | 24.460 TL |
-| Antalya | 21 | 14.750 TL |
-| İstanbul | 20 | 18.390 TL |
-| İzmir | 20 | 13.920 TL |
-| Ankara | 17 | 13.050 TL |
+| Şehir | Sipariş | Adet | Tutar |
+|---|---|---|---|
+| Bursa | 27 | 46 | 24.460 TL |
+| Antalya | 21 | 39 | 14.750 TL |
+| İstanbul | 20 | 42 | 18.390 TL |
+| İzmir | 20 | 31 | 13.920 TL |
+| Ankara | 17 | 30 | 13.050 TL |
 
 Düğme: `Bursa'da en çok satanlar`
