@@ -18,6 +18,8 @@ from src.sales_tools import answer_with_tools
 
 TODAY = data.TODAY
 FILE = {'start': '2026-06-01', 'end': '2026-12-08'}
+OCT = {'start': '2026-10-01', 'end': '2026-10-31'}
+NOV = {'start': '2026-11-01', 'end': '2026-11-30'}
 
 
 def _item(call):
@@ -38,7 +40,9 @@ class SuffixTests(unittest.TestCase):
                  ("1 Haziran 2026", 'loc', "1 Haziran 2026'da"), ("8 Aralık 2025", 'loc', "8 Aralık 2025'te"),
                  ("2020", 'loc', "2020'de"), ("2030", 'dat', "2030'a"), ("Vazo", 'dat', "Vazo'ya"),
                  ("Kırlent", 'acc', "Kırlent'i"), ("Kasım", 'gen', "Kasım'ın"), ("Ekim", 'gen', "Ekim'in"),
-                 ("Eylül", 'gen', "Eylül'ün"), ("Ağustos", 'gen', "Ağustos'un"), ("Vazo", 'gen', "Vazo'nun")]
+                 ("Eylül", 'gen', "Eylül'ün"), ("Ağustos", 'gen', "Ağustos'un"), ("Vazo", 'gen', "Vazo'nun"),
+                 ("Ekim", 'abl', "Ekim'den"), ("Ağustos", 'abl', "Ağustos'tan"), ("1–8 Kasım", 'abl', "1–8 Kasım'dan"),
+                 ("Ekim", 'ins', "Ekim'le"), ("Kasım", 'ins', "Kasım'la"), ("Haziran", 'ins', "Haziran'la")]
         for word, case, expected in cases:
             with self.subTest(word=word, case=case):
                 self.assertEqual(suffix(word, case), expected)
@@ -131,7 +135,7 @@ class OtherShapeTests(unittest.TestCase):
                              answer=[{'metric': 'sales', 'value': 2800}, {'metric': 'orders', 'value': 6}],
                              comparison={'type': 'typical_range', 'metric': 'sales', 'low': 1300, 'high': 3300,
                                          'basis': {'start': '2026-10-21', 'end': '2026-11-17'}},
-                             table={'type': 'day_products', 'rows': rows},
+                             table={'type': 'products', 'rows': rows},
                              returned={'units': 2, 'sales': 200})
         self.assertEqual(write(sel, {'request': {}}, TODAY)['text'].splitlines(), [
             '18 Kasım Çarşamba 6 siparişte 8 ürün sattınız: 2.800 TL.',
@@ -140,6 +144,32 @@ class OtherShapeTests(unittest.TestCase):
             'Ürün 1 · 1 adet · 700 TL', 'Ürün 2 · 1 adet · 600 TL', 'Ürün 3 · 1 adet · 500 TL',
             'Ürün 4 · 1 adet · 400 TL', 'Ürün 5 · 1 adet · 300 TL', "Diğer 3 ürün · 3 adet, 2'si iade · 300 TL",
             'Toplam · 8 adet · 2.800 TL'])
+
+    def test_month_total_lines(self):
+        sel = self.selection(kind='total', state='ok', period=NOV, answer=[{'metric': 'sales', 'value': 84570}],
+                             comparison={'type': 'change', 'metric': 'sales', 'before': 65890, 'after': 84570,
+                                         'before_period': OCT, 'after_period': NOV},
+                             note={'type': 'change_cause', 'label': 'Nevresim Takımı', 'value': 15600},
+                             hidden_notes=[{'type': 'loss', 'label': 'Çaydanlık', 'value': -720}],
+                             table={'type': 'products', 'rows': [{'label': 'Nevresim Takımı', 'units': 15,
+                                                                  'sales': 19500},
+                                                                 {'label': 'Diğer', 'units': 173, 'sales': 65070,
+                                                                  'returned_units': 11, 'products': 9}]},
+                             returned={'units': 11, 'sales': 4500}, standing='best')
+        written = write(sel, {'request': {}}, TODAY)
+        self.assertEqual(written['text'].splitlines()[:3], [
+            "Kasım'da 188 ürün sattınız: 84.570 TL; dosyanızdaki en iyi ay.",
+            "Ekim'den 18.680 TL fazla; en çok artan ürün Nevresim Takımı: 15.600 TL.",
+            '11 ürün iade edildi; elinizde 80.070 TL kaldı.'])
+        self.assertEqual(written['hidden'], ["Çaydanlık Kasım'da size 720 TL zarar ettirdi."])
+
+    def test_small_change_is_almost_the_same_and_counts_change_in_their_unit(self):
+        same = self.selection(kind='count', state='ok', period=NOV, answer=[{'metric': 'orders', 'value': 100}],
+                              comparison={'type': 'change', 'metric': 'orders', 'before': 95, 'after': 100,
+                                          'before_period': OCT, 'after_period': NOV})
+        self.assertEqual(write(same, {'request': {}}, TODAY)['text'].splitlines()[1], "Ekim'le hemen hemen aynı.")
+        down = same.model_copy(update={'comparison': same.comparison.model_copy(update={'before': 130})})
+        self.assertEqual(write(down, {'request': {}}, TODAY)['text'].splitlines()[1], "Ekim'den 30 sipariş az.")
 
     def test_possessive_suffix_on_numbers(self):
         from src.answer_writer import possessive
@@ -180,7 +210,7 @@ class SlotAnswerTests(unittest.TestCase):
         result = answer_with_tools('q', self.path, self.config, data.TODAY, transport=send,
                                    returns_rule=data.RETURN_RULE, present=True, summarize=True)
         self.assertEqual(send.calls, 1)
-        self.assertEqual(result['text'].splitlines()[0], "Kasım'da 80.070 TL sattınız.")
+        self.assertEqual(result['text'].splitlines()[0], "Kasım'da 188 ürün sattınız: 84.570 TL; dosyanızdaki en iyi ay.")
         self.assertNotIn('summary', result)
 
     def test_shapes_outside_scope_keep_the_old_path(self):
@@ -196,9 +226,11 @@ class SlotAnswerTests(unittest.TestCase):
     def test_clipped_period_states_the_covered_range_and_the_file_start(self):
         """Eval #8: "Yılbaşından beri" — dosya 1 Haziran'da başlıyor, Ağustos kayıtsız."""
         result = self.answer({'metric': 'sales', 'period': {'type': 'year_to_date'}}, present=True)
-        self.assertEqual(result['text'], "1 Haziran 2026 – 8 Aralık 2026'da 377.440 TL sattınız.\n"
-                                         "Dosyanız 1 Haziran 2026'da başlıyor ve Ağustos için kayıt yok; bu sonuç "
-                                         "yalnızca kaydı olan aylardan hesaplandı.")
+        self.assertEqual(result['text'].splitlines()[:3], [
+            "1 Haziran 2026 – 8 Aralık 2026'da 924 ürün sattınız: 392.880 TL.",
+            '42 ürün iade edildi; elinizde 377.440 TL kaldı.',
+            "Dosyanız 1 Haziran 2026'da başlıyor ve Ağustos için kayıt yok; bu sonuç yalnızca kaydı olan aylardan "
+            'hesaplandı.'])
         self.assertEqual(result['selection']['note']['outside_file'],
                          ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05'])
 

@@ -234,6 +234,20 @@ ChartType = Literal['line', 'hbar', 'pair', 'bars']
 CHART_FOR = {'trend': 'line', 'ranking': 'hbar', 'distribution': 'hbar', 'comparison': 'pair'}
 NOTE_PRIORITY = ('missing_months', 'loss', 'change_cause')  # 1. rakamı yanlış gösteren eksik veri, 2. zarar, 3. neden
 LOSS_THRESHOLD = 100  # TL; bundan küçük zarar not olmaz
+# Dönem toplamında önceki döneme göre değişim: en az %10 ve (tutarda) en az 500 TL değilse "hemen hemen aynı" yazılır
+# ve değişimin nedeni aranmaz (17 Aralık 2026 kalıbı, "Tespit seçimi").
+CHANGE_MIN_SHARE = 0.10
+CHANGE_MIN_AMOUNT = 500
+
+
+def significant(metric, before, after):
+    """Değişim "hemen hemen aynı"dan büyük mü: en az %10 ve tutarda en az CHANGE_MIN_AMOUNT."""
+    diff = abs(after - before)
+    if before == 0:
+        return diff > 0
+    return diff >= CHANGE_MIN_SHARE * abs(before) and (metric not in ('sales', 'profit') or diff >= CHANGE_MIN_AMOUNT)
+
+
 ButtonAction = Literal['show_orders', 'show_products', 'show_loss_products', 'show_changed_products',
                        'pick_month', 'show_period', 'compare', 'upload_file']
 MAX_BUTTONS = 2
@@ -357,7 +371,7 @@ MAX_TABLE_ROWS = 6  # en fazla 6 ürün; daha çoksa ilk 5 + tek "Diğer" satır
 
 
 class TableRow(ContractModel):
-    """Günün ürün tablosunda bir satır: iadeler düşülmeden adet ve tutar, ayrıca o gün iade edilen adet.
+    """Ürün tablosunda bir satır: iadeler düşülmeden adet ve tutar, ayrıca dönemde iade edilen adet.
     products: satırın topladığı ürün sayısı; 1'den büyükse satır "Diğer" satırıdır."""
     label: Text
     units: Annotated[int, Field(ge=0)]
@@ -366,9 +380,10 @@ class TableRow(ContractModel):
     products: Annotated[int, Field(ge=1)] = 1
 
 
-class DayTable(ContractModel):
-    """Bir günün cevabının altındaki tablo (17 Aralık 2026 kalıbı): o gün satılan ürünler, tutara göre sıralı."""
-    type: Literal['day_products']
+class ProductTable(ContractModel):
+    """Sayı ve tutar cevabının altındaki tablo (17 Aralık 2026 kalıbı): dönemde satılan ürünler, tutara göre sıralı.
+    Web'de bir gün için tablo, daha uzun dönem için yatay çubuk olarak çizilir; veri aynıdır."""
+    type: Literal['products']
     rows: Annotated[list[TableRow], Field(min_length=1, max_length=MAX_TABLE_ROWS)]
 
     @model_validator(mode='after')
@@ -388,8 +403,8 @@ class Returned(ContractModel):
 class Selection(ContractModel):
     """Bir sonucun yuvaları. period: cevabın kapsadığı dönem (dosya dışıysa istenen dönem); file: dosyanın aralığı.
 
-    Bir gün cevabı (17 Aralık 2026 kalıbı): satış iadeler düşülmeden; table o günün ürünleri, returned o gün iade
-    edilenler. İkisi yalnızca tek günlük sayı ve tutar cevabında bulunur."""
+    Sayı ve tutar cevabı (17 Aralık 2026 kalıbı): satış iadeler düşülmeden; table dönemin ürünleri, returned dönemde
+    iade edilenler; standing ay dosyadaki en iyi ya da en zayıf tam aysa. Üçü yalnızca sayı ve tutar cevabında."""
     kind: AnswerKind
     state: SelectionState
     period: Span
@@ -399,16 +414,17 @@ class Selection(ContractModel):
     note: Note | None = None
     hidden_notes: list[Note] = []
     chart: Chart | None = None
-    table: DayTable | None = None
+    table: ProductTable | None = None
     returned: Returned | None = None
+    standing: Literal['best', 'worst'] | None = None
     buttons: Annotated[list[Button], Field(min_length=1, max_length=MAX_BUTTONS)]
 
     @model_validator(mode='after')
     def consistent(self):
         kind, state, answer = self.kind, self.state, self.answer
-        if (self.table is not None or self.returned is not None) and not (
-                state == 'ok' and kind in ('count', 'total') and self.period.start == self.period.end):
-            raise ValueError('A day table and returns belong to a one-day count or total answer.')
+        if (self.table is not None or self.returned is not None or self.standing is not None) and not (
+                state == 'ok' and kind in ('count', 'total')):
+            raise ValueError('A product table, returns and standing belong to a count or total answer.')
         # Durum yuvaları boşaltır.
         if state in ('outside_file', 'no_records'):
             if answer or self.comparison is not None or self.chart is not None:
@@ -450,9 +466,16 @@ class Selection(ContractModel):
         # Tek not: eksik veri varsa not odur; seçilmeyenler ayrıntıda, seçilenden önce gelemez.
         if gaps and (self.note is None or self.note.type != 'missing_months' or not set(gaps) <= set(self.note.months)):
             raise ValueError('Months without records in the answer are the note.')
-        if self.hidden_notes and self.note is None:
+        # Satış/sipariş/adet toplamında (17 Aralık kalıbı) zarar notları ayrıntıya gider: soru satış, metin değişimin
+        # nedenini yazar. Orada zarar notu hiç seçilmez; diğer notlarda öncelik sırası geçerli.
+        sales_total = (state == 'ok' and kind in ('count', 'total') and bool(answer)
+                       and answer[0].metric in ('sales', 'orders', 'units'))
+        ranked = [n for n in self.hidden_notes if not (sales_total and n.type == 'loss')]
+        if sales_total and self.note is not None and self.note.type == 'loss':
+            raise ValueError('A sales total keeps loss notes in the details.')
+        if ranked and self.note is None:
             raise ValueError('Hidden notes need a chosen note.')
-        if any(note_rank(hidden) < note_rank(self.note) for hidden in self.hidden_notes):
+        if any(note_rank(hidden) < note_rank(self.note) for hidden in ranked):
             raise ValueError('The note is the highest-priority candidate.')
         # Grafik türden gelir.
         expected = None

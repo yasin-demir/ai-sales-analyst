@@ -34,7 +34,7 @@ EXPECTED = {
         'answer': [{'metric': 'orders', 'value': 4}, {'metric': 'sales', 'value': 1530}],
         'comparison': {'type': 'typical_range', 'metric': 'orders', 'low': 3, 'high': 4,
                        'basis': {'start': '2026-11-09', 'end': '2026-12-06'}},
-        'table': {'type': 'day_products', 'rows': [
+        'table': {'type': 'products', 'rows': [
             {'label': 'Vazo', 'units': 3, 'sales': 780},
             {'label': 'Kahve Fincanı', 'units': 5, 'sales': 600, 'returned_units': 1},
             {'label': 'Çerçeve', 'units': 1, 'sales': 150}]},

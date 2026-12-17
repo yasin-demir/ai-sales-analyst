@@ -14,6 +14,7 @@ o günün ürün tablosu. Diğer türler sırayla bu kalıba geçecek.
 from datetime import date
 
 from .answer_package import fmt, signed
+from .contracts_v2 import significant
 from .answer_v2_text import day_words, period_words
 from .query_trend import MONTH_NAMES
 
@@ -49,12 +50,15 @@ def _spoken_tail(word):
 
 
 def suffix(word, case):
-    """Özel ada kesme işaretiyle ek: loc (Kasım'da), dat (Ekim'e), acc (Kasım'ı), gen (Kasım'ın)."""
+    """Özel ada kesme işaretiyle ek: loc (Kasım'da), abl (Ekim'den), dat (Ekim'e), acc (Kasım'ı), gen (Kasım'ın),
+    ins (Ekim'le)."""
     tail = _spoken_tail(word)
     last = [ch for ch in tail if ch in VOWELS][-1]
     back, ends_vowel, hard = last in BACK, tail[-1] in VOWELS, tail[-1] in HARD
-    if case == 'loc':
-        ending = ('t' if hard else 'd') + ('a' if back else 'e')
+    if case in ('loc', 'abl'):
+        ending = ('t' if hard else 'd') + ('a' if back else 'e') + ('n' if case == 'abl' else '')
+    elif case == 'ins':
+        ending = ('y' if ends_vowel else '') + 'l' + ('a' if back else 'e')
     elif case == 'dat':
         ending = ('y' if ends_vowel else '') + ('a' if back else 'e')
     elif case == 'gen':
@@ -157,9 +161,13 @@ def possessive(number):
     return f"{number}'{'s' if tail[-1] in VOWELS else ''}{vowel}"
 
 
+def is_new_total(sel):
+    """17 Aralık kalıbıyla yazılan sayı ve tutar cevabı (satış, sipariş, adet)."""
+    return sel.state == 'ok' and sel.kind in ('count', 'total') and sel.answer[0].metric in DAY_METRICS
+
+
 def is_day_answer(sel):
-    return (sel.state == 'ok' and sel.kind in ('count', 'total') and sel.period.start == sel.period.end
-            and sel.answer[0].metric in DAY_METRICS)
+    return is_new_total(sel) and sel.period.start == sel.period.end
 
 
 def _day_head(span, today):
@@ -194,16 +202,23 @@ def _verdict(sel, today, unit):
     return f'{lead}; genelde günde {habit}.'
 
 
+def _returns_line(sel, unit):
+    """'Bir Kahve Fincanı iade edildi; elinizde 1.410 TL kaldı.' — kalan yalnızca tutar sorusunda."""
+    sales, back = _figure(sel, 'sales'), sel.returned
+    if back is None:
+        return None
+    who = (('Bir ' if back.units == 1 else f'{_count(back.units)} ') + back.label if back.label
+           else f'{_count(back.units)} ürün')
+    if sel.answer[0].metric == 'sales' and sales is not None:
+        return f'{who} iade edildi; elinizde {_amount("sales", sales - back.sales, unit)} kaldı.'
+    return f'{who} iade edildi.'
+
+
 def _day_third(sel, unit):
     """İade varsa iade cümlesi; yoksa iyi bir günde günü taşıyan tek ürün."""
     sales = _figure(sel, 'sales')
-    back = sel.returned
-    if back is not None:
-        who = (('Bir ' if back.units == 1 else f'{_count(back.units)} ') + back.label if back.label
-               else f'{_count(back.units)} ürün')
-        if sel.answer[0].metric == 'sales' and sales is not None:
-            return f'{who} iade edildi; elinizde {_amount("sales", sales - back.sales, unit)} kaldı.'
-        return f'{who} iade edildi.'
+    if sel.returned is not None:
+        return _returns_line(sel, unit)
     comp, table = sel.comparison, sel.table
     if (table is None or sales is None or sales <= 0 or comp is None or comp.type != 'typical_range'
             or _figure(sel, comp.metric) <= comp.high):
@@ -229,22 +244,60 @@ def table_lines(table, unit):
 
 
 def _day_lines(sel, today, unit):
-    head, main = _day_head(sel.period, today), sel.answer[0]
+    first = _first_line(_day_head(sel.period, today), sel, unit, day=True) + '.'
+    lines = [first] + [line for line in (_verdict(sel, today, unit), _day_third(sel, unit),
+                                         sel.note and note_line(sel.note, sel, today, unit)) if line]
+    return lines + (table_lines(sel.table, unit) if sel.table else [])
+
+
+def _first_line(head, sel, unit, *, day=False):
+    """'… 4 sipariş aldınız: 9 ürün, 1.530 TL.' · '… 188 ürün sattınız: 84.570 TL.' Nokta çağırana kalır."""
+    main = sel.answer[0]
     sales, orders = _figure(sel, 'sales'), _figure(sel, 'orders')
     units = sum(row.units for row in sel.table.rows) if sel.table else None
     money = _amount('sales', sales, unit) if sales is not None else None
     if main.metric == 'orders':
         rest = ', '.join(part for part in (units is not None and f'{_count(units)} ürün', money) if part)
-        first = f'{head} {_count(orders)} sipariş aldınız' + (f': {rest}.' if rest else '.')
-    elif main.metric == 'units':
-        first = f'{head} {_count(main.value)} ürün sattınız' + (f': {money}.' if money else '.')
-    elif units is not None:
-        where = f'{_count(orders)} siparişte ' if orders is not None else ''
-        first = f'{head} {where}{_count(units)} ürün sattınız: {money}.'
-    else:
-        first = f'{head} {money} sattınız.'
-    lines = [first] + [line for line in (_verdict(sel, today, unit), _day_third(sel, unit),
-                                         sel.note and note_line(sel.note, sel, today, unit)) if line]
+        return f'{head} {_count(orders)} sipariş aldınız' + (f': {rest}' if rest else '')
+    if main.metric == 'units':
+        return f'{head} {_count(main.value)} ürün sattınız' + (f': {money}' if money else '')
+    if units is not None:
+        where = f'{_count(orders)} siparişte ' if day and orders is not None else ''
+        return f'{head} {where}{_count(units)} ürün sattınız: {money}'
+    return f'{head} {money} sattınız'
+
+
+STANDING = {'best': 'dosyanızdaki en iyi ay', 'worst': 'dosyanızdaki en zayıf ay'}
+CHANGE_UNIT = {'orders': 'sipariş', 'units': 'ürün'}
+
+
+def _change_amount(metric, value, unit):
+    return f'{_count(value)} {CHANGE_UNIT[metric]}' if metric in CHANGE_UNIT else _amount(metric, value, unit)
+
+
+def _period_change_line(sel, today, unit):
+    """'Ekim'den 18.680 TL fazla; en çok artan ürün Nevresim Takımı: 15.600 TL.' · 'Ekim'le hemen hemen aynı.'"""
+    comp = sel.comparison
+    if comp is None or comp.type != 'change':
+        return None
+    before = period_name(comp.before_period, today)
+    if not significant(comp.metric, comp.before, comp.after):
+        return f'{suffix(before, "ins")} hemen hemen aynı.'
+    up = comp.after > comp.before
+    line = f'{suffix(before, "abl")} {_change_amount(comp.metric, abs(comp.after - comp.before), unit)} '
+    line += 'fazla' if up else 'az'
+    if sel.note is not None and sel.note.type == 'change_cause':
+        word = 'artan' if up else 'düşen'
+        line += f'; en çok {word} ürün {sel.note.label}: {_amount(comp.metric, abs(sel.note.value), unit)}'
+    return line + '.'
+
+
+def _period_lines(sel, today, unit):
+    first = _first_line(_when(sel.period, today), sel, unit)
+    first += f'; {STANDING[sel.standing]}.' if sel.standing else '.'
+    note = sel.note if sel.note is not None and sel.note.type != 'change_cause' else None
+    lines = [first] + [line for line in (_period_change_line(sel, today, unit), _returns_line(sel, unit),
+                                         note and note_line(note, sel, today, unit)) if line]
     return lines + (table_lines(sel.table, unit) if sel.table else [])
 
 
@@ -407,6 +460,8 @@ def write(sel, item, today, unit='TL'):
         lines = _gap_lines(sel, item, today, unit)
     elif is_day_answer(sel):
         lines = _day_lines(sel, today, unit)
+    elif is_new_total(sel):
+        lines = _period_lines(sel, today, unit)
     else:
         lines = _answer_lines(sel, item['request'], today, unit)
         lines += [line for line in (_comparison_line(sel, today, unit),

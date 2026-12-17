@@ -13,20 +13,23 @@ Yuvaların kuralları (13 Aralık 2026, eval/ALTIN_CEVAPLAR.md "Kalıp"):
              en önemlisi not olur, kalanlar ayrıntıya (hidden_notes)
   grafik     contracts_v2.CHART_FOR; eksik veriyle kıyasta iki dönemin aylık çubukları
   düğmeler   türden ve durumdan, en fazla 2
-  bir gün    (17 Aralık 2026 kalıbı, eval/ALTIN_CEVAPLAR_TASLAK_16ARALIK.md) tek günlük satış/sipariş/adet cevabında
-             satış ve adet iadeler düşülmeden; o günün ürün tablosu (table) ve iade edilenler (returned) ayrı yuvada;
-             olağan aralık da iadeler düşülmeden hesaplanır. Kâr iadeler düşülmüş kalır.
+  sayı/tutar (17 Aralık 2026 kalıbı, eval/ALTIN_CEVAPLAR_TASLAK_16ARALIK.md) satış/sipariş/adet cevabında satış ve
+             adet iadeler düşülmeden; dönemin ürün tablosu (table) ve iade edilenler (returned) ayrı yuvada. Bir gün:
+             olağan aralık (o da iadeler düşülmeden). Daha uzun dönem: önceki eşit dönemle değişim (tam ay → önceki
+             ay; ayın başından → önceki ayın aynı günleri; diğer → hemen önceki eşit gün sayısı), değişim anlamlıysa
+             en çok değişen ürün notu; tam ay dosyanın en iyi / en zayıf tam ayıysa standing. Zarar notları yalnızca
+             ayrıntıya gider (soru satış). Kâr iadeler düşülmüş kalır.
 
 Kapsam: süzgeçsiz, ayrıştırmasız, sales/orders/units/profit; sıralamalı kıyas, oranlar, "yalnızca zarardakiler"
 (only) sıralamaları, boş sıralamalar ve sipariş biçimi ayarlı dosyalar henüz yok. Kapsam dışında None döner: çağıran eski yolu kullanır.
 """
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 import math
 
 import pandas as pd
 
-from .contracts_v2 import LOSS_THRESHOLD, MAX_TABLE_ROWS, Selection, note_rank
+from .contracts_v2 import LOSS_THRESHOLD, MAX_TABLE_ROWS, Selection, note_rank, significant
 from .date_text import period_words
 from .importing import order_options, prepare, read_input
 
@@ -116,8 +119,74 @@ def _before_returns(frame, metric):
     return _value(frame, metric) if metric == 'profit' else _value(_sold(frame), metric)
 
 
+def _is_new_total(kind, item):
+    """17 Aralık kalıbıyla yazılan sayı ve tutar cevabı (kâr ve para ölçüleri sonra geçecek)."""
+    return kind in ('count', 'total') and item['metric'] in DAY_METRICS
+
+
 def _is_day(kind, item, period):
-    return kind in ('count', 'total') and period['start'] == period['end'] and item['metric'] in DAY_METRICS
+    return _is_new_total(kind, item) and period['start'] == period['end']
+
+
+def _previous(period, file):
+    """Dönem toplamının kıyaslandığı önceki eşit dönem; dosyanın başından önceye düşerse None."""
+    start, end = date.fromisoformat(period['start']), date.fromisoformat(period['end'])
+    if _complete_month(period):
+        last = start - timedelta(days=1)
+        before = _span(last.replace(day=1).isoformat(), last.isoformat())
+    elif start.day == 1 and (start.year, start.month) == (end.year, end.month):
+        last = start - timedelta(days=1)
+        before = _span(last.replace(day=1).isoformat(), last.replace(day=min(end.day, last.day)).isoformat())
+    else:
+        before = _span((start - timedelta(days=_days(period))).isoformat(), (start - timedelta(days=1)).isoformat())
+    return before if before['start'] >= file['start'] else None
+
+
+def _period_change(item, frame, period, file):
+    before = _previous(period, file)
+    if before is None:
+        return None
+    rows = _in(frame, before['start'], before['end'])
+    if rows.empty:
+        return None
+    metric = item['metric']
+    return {'type': 'change', 'metric': metric, 'before': _number(_before_returns(rows, metric)),
+            'after': _number(_before_returns(_in(frame, period['start'], period['end']), metric)),
+            'before_period': before, 'after_period': period}
+
+
+def _period_cause(change, frame):
+    """Değişimle aynı yönde en çok değişen ürün (iadeler düşülmeden). Sipariş sayısında ürün nedeni yok."""
+    metric = change['metric']
+    if 'product' not in frame or metric == 'orders' or not significant(metric, change['before'], change['after']):
+        return []
+    column = COLUMN[metric]
+    total = lambda span: _sold(_in(frame, span['start'], span['end'])).groupby('product')[column].sum()  # noqa: E731
+    moved = total(change['after_period']).sub(total(change['before_period']), fill_value=0)
+    moved = moved if change['after'] > change['before'] else -moved
+    if moved.empty or moved.max() <= 0:
+        return []
+    name = moved.idxmax()
+    return [{'type': 'change_cause', 'label': name, 'value': _number(moved[name] if change['after'] > change['before']
+                                                                    else -moved[name])}]
+
+
+def _standing(item, frame, period, file):
+    """Tam ay, dosyanın kayıtlı tam ayları (en az 3) arasında en iyiyse 'best', en zayıfsa 'worst'."""
+    if not _complete_month(period):
+        return None
+    sold = _sold(frame)
+    values = {}
+    for month in _full_months(file['start'], file['end']):
+        rows = _in(sold, f'{month}-01', _month_end(month).isoformat())
+        if not rows.empty:
+            values[month] = _value(rows, item['metric'])
+    month = period['start'][:7]
+    if len(values) < 3 or month not in values:
+        return None
+    if values[month] == max(values.values()):
+        return 'best'
+    return 'worst' if values[month] == min(values.values()) else None
 
 
 def _kind(request):
@@ -159,6 +228,11 @@ def _answer(kind, item, frame, period):
         if second != metric and (second == 'sales' or 'order_id' in frame):
             figures.append({'metric': second, 'value': _number(_before_returns(rows, second))})
         return figures
+    if _is_new_total(kind, item):  # "Kasım'da 105 sipariş aldınız: 188 ürün, 84.570 TL" — iadeler düşülmeden
+        figures = [{'metric': metric, 'value': _number(_before_returns(rows, metric))}]
+        if kind == 'count' and 'sales' in frame:
+            figures.append({'metric': 'sales', 'value': _number(_before_returns(rows, 'sales'))})
+        return figures
     figures = [{'metric': metric, 'value': _number(_value(rows, metric))}]
     if kind == 'count' and 'sales' in frame:  # "4 sipariş aldınız, toplam 1.410 TL"
         figures.append({'metric': 'sales', 'value': _number(rows.sales.sum())})
@@ -189,18 +263,20 @@ def _extremes(figures):
             'last_direction': 'up' if last > 0 else 'down' if last < 0 else 'flat'}
 
 
-def _comparison(kind, item, frame, period, figures):
+def _comparison(kind, item, frame, period, figures, file):
     if kind == 'trend':
         return _extremes(figures)
     if kind == 'comparison':
         return _change(item, frame, period)
     if period['start'] == period['end']:
         return _typical_range(item['metric'], frame, period['start'])
+    if _is_new_total(kind, item):
+        return _period_change(item, frame, period, file)
     return None
 
 
-def _day_table(frame, period):
-    """O günün ürünleri, iadeler düşülmeden, tutara göre: 6 ürüne kadar hepsi, fazlası ilk 5 + "Diğer"."""
+def _product_table(frame, period):
+    """Dönemin ürünleri, iadeler düşülmeden, tutara göre: 6 ürüne kadar hepsi, fazlası ilk 5 + "Diğer"."""
     if 'product' not in frame or 'quantity' not in frame:
         return None
     rows = _in(frame, period['start'], period['end'])
@@ -219,11 +295,11 @@ def _day_table(frame, period):
         top, rest = sold.iloc[:MAX_TABLE_ROWS - 1], sold.iloc[MAX_TABLE_ROWS - 1:]
         table = [line(row['product'], top.loc[[index]]) for index, row in top.iterrows()]
         table.append(line(OTHER, rest, len(rest)))
-    return {'type': 'day_products', 'rows': table}
+    return {'type': 'products', 'rows': table}
 
 
-def _day_returned(frame, period):
-    """O gün iade edilenler: adet, tutar (artı) ve tek ürünse adı."""
+def _returned(frame, period):
+    """Dönemde iade edilenler: adet, tutar (artı) ve tek ürünse adı."""
     back = _returned_rows(_in(frame, period['start'], period['end']))
     if back.empty:
         return None
@@ -280,7 +356,7 @@ def _cause_note(item, frame):
     return [{'type': 'change_cause', 'label': name, 'value': _number(change[name])}]
 
 
-def _notes(kind, state, item, v2_result, frame, period, figures):
+def _notes(kind, state, item, v2_result, frame, period, figures, comparison=None):
     missing = set(v2_result['coverage']['months_without_records'])
     if v2_result.get('compare_coverage'):
         missing |= set(v2_result['compare_coverage']['months_without_records'])
@@ -291,7 +367,14 @@ def _notes(kind, state, item, v2_result, frame, period, figures):
         missing or outside) else []
     # Kârı cevapta zaten yazan ürünün zarar notu aynı rakamı tekrar eder: aday olmaz.
     shown = {f['label'] for f in figures if f['metric'] == 'profit' and f.get('label')}
-    candidates += [note for note in _loss_notes(frame, period) if note['label'] not in shown]
+    losses = [note for note in _loss_notes(frame, period) if note['label'] not in shown]
+    if _is_new_total(kind, item):
+        losses.sort(key=note_rank)  # soru satış: zarar notu ayrıntıya gider, metinde değişimin nedeni yazılır
+        if comparison is not None and comparison['type'] == 'change':
+            candidates += _period_cause(comparison, frame)
+        candidates.sort(key=note_rank)
+        return (candidates[0], candidates[1:] + losses) if candidates else (None, losses)
+    candidates += losses
     if kind == 'comparison' and state == 'ok':
         candidates += _cause_note(item, frame)
     candidates.sort(key=note_rank)
@@ -395,16 +478,17 @@ def select(item, v2_result, frame):
         figures = _answer(kind, item, frame, period)
         if not figures:  # boş sıralama: eski yol nedenini söyler
             return None
-        comparison = None if state == 'insufficient_data' else _comparison(kind, item, frame, period, figures)
+        comparison = None if state == 'insufficient_data' else _comparison(kind, item, frame, period, figures, file)
         if kind == 'comparison' and state == 'ok' and comparison is None:
             return None  # şimdiki dönem kıyas döneminden uzun: adil bir kıyas kurulamıyor, eski yol uyarır
-        note, hidden = _notes(kind, state, item, v2_result, frame, period, figures)
+        note, hidden = _notes(kind, state, item, v2_result, frame, period, figures, comparison)
     return Selection.model_validate({
         'kind': kind, 'state': state, 'period': period, 'file': _span(file['start'], file['end']),
         'answer': figures, 'comparison': comparison, 'note': note, 'hidden_notes': hidden,
         'chart': None if state in ('outside_file', 'no_records') else _chart(kind, state, item, frame, figures,
                                                                             comparison),
-        **({'table': _day_table(frame, period), 'returned': _day_returned(frame, period)}
-           if state == 'ok' and _is_day(kind, item, period) else {}),
+        **({'table': _product_table(frame, period), 'returned': _returned(frame, period),
+            'standing': _standing(item, frame, period, file)}
+           if state == 'ok' and _is_new_total(kind, item) else {}),
         'buttons': _buttons(kind, state, item, v2_result, note, hidden, figures),
     })

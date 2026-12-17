@@ -69,11 +69,27 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual([b.action for b in got.buttons], ['upload_file', 'show_period'])
         self.assertEqual(got.buttons[1].period.model_dump(), NOVEMBER)
 
-    def test_month_total_has_no_typical_range_and_a_loss_note(self):
+    def test_month_total_compares_with_the_previous_month_and_names_the_cause(self):
+        """17 Aralık kalıbı: satış iadeler düşülmeden, önceki ayla değişim, en çok artan ürün; zarar ayrıntıda."""
         got = self.selection({'metric': 'sales', 'period': _month(1)})
-        self.assertEqual(([f.value for f in got.answer], got.comparison), ([80070], None))
-        self.assertEqual((got.note.label, got.note.value), ('Çaydanlık', -720))
-        self.assertEqual([b.action for b in got.buttons], ['show_products', 'show_loss_products'])
+        self.assertEqual([f.value for f in got.answer], [84570])
+        self.assertEqual((got.comparison.before, got.comparison.after, got.comparison.before_period.start),
+                         (65890, 84570, '2026-10-01'))
+        self.assertEqual((got.note.type, got.note.label, got.note.value), ('change_cause', 'Nevresim Takımı', 15600))
+        self.assertEqual([(n.label, n.value) for n in got.hidden_notes], [('Çaydanlık', -720), ('Duvar Saati', -300)])
+        self.assertEqual((got.standing, got.returned.units, got.returned.sales), ('best', 11, 4500))
+        self.assertEqual([b.action for b in got.buttons], ['show_products'])
+
+    def test_month_to_date_compares_with_the_same_days_of_the_previous_month(self):
+        got = self.selection({'metric': 'sales', 'period': _month(0)})
+        self.assertEqual((got.comparison.before_period.start, got.comparison.before_period.end, got.comparison.before),
+                         ('2026-11-01', '2026-11-08', 22720))
+        self.assertEqual((got.note.label, got.note.value, got.standing), ('Çaydanlık', -4200, None))
+
+    def test_no_comparison_when_the_previous_month_has_no_records(self):
+        got = self.selection({'metric': 'sales', 'period': {'type': 'month', 'month': 9}})
+        self.assertIsNone(got.comparison)
+        self.assertIsNone(got.note)
 
     def test_profit_ranking_does_not_repeat_shown_losses_as_note(self):
         got = self.selection({'metric': 'profit', 'period': _month(1), 'group_by': 'product', 'order': 'asc',
@@ -100,8 +116,8 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(len(got.table.rows), 5)  # 5 ürün: "Diğer" yok
         self.assertIsNone(got.returned)
 
-    def test_periods_longer_than_a_day_keep_no_table(self):
-        got = self.selection({'metric': 'sales', 'period': _month(1)})
+    def test_profit_totals_keep_no_table(self):  # kâr yeni kalıba sonra geçecek
+        got = self.selection({'metric': 'profit', 'period': _month(1)})
         self.assertIsNone(got.table)
         self.assertIsNone(got.returned)
 

@@ -92,8 +92,8 @@ Python adayları TL etkisiyle puanlar, en yükseği yazılır. Eşik: değişim 
 
 ```text
 Kasım'da 188 ürün sattınız: 84.570 TL; dosyanızdaki en iyi ay.
-Ekim'den 18.680 TL fazla; artışın büyük kısmı Nevresim Takımı'ndan.
-Bunların 11'i iade geldi, elinizde 80.070 TL kaldı.
+Ekim'den 18.680 TL fazla; en çok artan ürün Nevresim Takımı: 15.600 TL.
+11 ürün iade edildi; elinizde 80.070 TL kaldı.
 ```
 Görsel: ürünlere göre yatay çubuk (TL), etikette adet
 
