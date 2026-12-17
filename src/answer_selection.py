@@ -335,9 +335,15 @@ def _standing(item, frame, period, file):
     return 'worst' if values[month] == min(values.values()) else None
 
 
+def _is_changes(request):
+    """'Düşen / artan ürünler' (17 Aralık kalıbı): ürün bazında iki dönem, farka göre, tek yön."""
+    return ('compare_to' in request and request.get('group_by') == 'product' and request.get('sort_by') == 'change'
+            and request.get('only') in ('negative', 'positive') and request['metric'] in ('sales', 'units'))
+
+
 def _kind(request):
     if 'compare_to' in request:
-        return None if request.get('group_by') else 'comparison'
+        return 'comparison' if not request.get('group_by') or _is_changes(request) else None
     if request.get('group_by') == 'month':
         return 'trend'
     if request.get('group_by'):
@@ -350,6 +356,8 @@ def _kind(request):
 def _supported(request, frame):
     if request.get('filters') or request.get('breakdown') or request['metric'] not in METRICS:
         return False
+    if _is_changes(request):
+        return frame is not None and {'date', 'product', 'quantity', 'sales'} <= set(frame.columns)
     if request.get('only'):  # "yalnızca zarardakiler": başlığı ve boş sonucu şablon henüz yazmıyor
         return False
     if request.get('group_by') and request.get('group_by') != 'month' and request['metric'] == 'orders':
@@ -486,6 +494,57 @@ def _change_table(frame, change):
         for _, row in both.head(MAX_TABLE_ROWS - 1).iterrows()], 'total': total}
 
 
+def _movers(item, frame, change):
+    """Düşen (ya da artan) ürünler, iadeler düşülmeden: (tablo, kaç ürün, karşı yöndeki en büyük katkı notu).
+    Not yalnızca toplam listenin tersine anlamlı değiştiyse: 'Yine de toplam arttı; en çok artan …'."""
+    metric, drop = item['metric'], item['request']['only'] == 'negative'
+    column = 'quantity' if metric == 'units' else 'sales'
+
+    def by_product(span):
+        rows = _sold(_in(frame, span['start'], span['end']))
+        return rows.groupby('product').agg(units=('quantity', 'sum'), sales=('sales', 'sum'))
+    both = by_product(change['before_period']).join(by_product(change['after_period']), how='outer',
+                                                     lsuffix='_before', rsuffix='_after').fillna(0)
+    key = 'units' if column == 'quantity' else 'sales'
+    both = both.assign(diff=both[f'{key}_after'] - both[f'{key}_before']).rename_axis('product').reset_index()
+    total = {'label': 'Toplam', 'before_units': int(both.units_before.sum()),
+             'before_sales': _number(both.sales_before.sum()), 'after_units': int(both.units_after.sum()),
+             'after_sales': _number(both.sales_after.sum())}
+    moved = both.loc[both['diff'] < 0] if drop else both.loc[both['diff'] > 0]
+    moved = moved.sort_values(['diff', 'product'], ascending=[drop, True])
+    shown = moved.head(min(item['request'].get('limit', MAX_TABLE_ROWS - 1), MAX_TABLE_ROWS - 1))
+    table = {'type': 'product_changes', 'total': total, 'rows': [
+        {'label': row['product'], 'before_units': int(row.units_before), 'before_sales': _number(row.sales_before),
+         'after_units': int(row.units_after), 'after_sales': _number(row.sales_after)}
+        for _, row in shown.iterrows()]} if not shown.empty else None
+    note = None
+    up = change['after'] > change['before']
+    if significant(metric, change['before'], change['after']) and up == drop:
+        other = both.loc[both['diff'] > 0] if up else both.loc[both['diff'] < 0]
+        if not other.empty:
+            top = other.sort_values(['diff', 'product'], ascending=[not up, True]).iloc[0]
+            note = {'type': 'change_cause', 'label': top['product'], 'value': _number(top['diff'])}
+    return table, len(moved), note
+
+
+def _select_changes(item, v2_result, frame, state, file):
+    """'Ekim'e göre Kasım'da satışı düşen ürünler': toplam kıyas + o yönde değişen ürünler."""
+    period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
+    if state != 'ok':
+        return None  # eksik veri ve dosya dışı: eski yol nedenini söyler
+    change = _change(item, frame, period)
+    if change is None:
+        return None
+    table, movers, note = _movers(item, frame, change)
+    return Selection.model_validate({
+        'kind': 'comparison', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
+        'answer': [{'metric': item['metric'], 'value': change['after']}], 'comparison': change, 'note': note,
+        'table': table, 'direction': 'drop' if item['request']['only'] == 'negative' else 'rise',
+        'movers': movers, 'buttons': [{'action': 'show_products'}],
+        'chart': _chart('comparison', 'ok', item, frame, [{'metric': item['metric'], 'value': change['after']}],
+                        change)})
+
+
 def _returned(frame, period):
     """Dönemde iade edilenler: adet, tutar (artı) ve tek ürünse adı."""
     back = _returned_rows(_in(frame, period['start'], period['end']))
@@ -508,11 +567,11 @@ def _complete_month(span):
 def _change(item, frame, period):
     """Eski → yeni. Gün sayısı farklıysa (iki tam ay hariç) kıyas, sorulan dönemin aynı uzunluktaki başıyla yapılır:
     8 günlük Aralık 30 günlük Kasım'la değil, 1–8 Kasım'la. Şimdiki dönem daha uzunsa None (seçim yok)."""
-    row = item['comparison']['rows'][0]
     before = _span(item['compare_to']['start'], item['compare_to']['end'])
+    new = _is_new_comparison('comparison', item)
+    row = {'previous': 0, 'current': 0} if new else item['comparison']['rows'][0]  # yeni kalıp kendisi toplar
     change = {'type': 'change', 'metric': item['metric'], 'before': _number(row['previous']),
               'after': _number(row['current']), 'before_period': before, 'after_period': period}
-    new = _is_new_comparison('comparison', item)
     value = (lambda rows: _before_returns(rows, item['metric'])) if new else (  # noqa: E731
         lambda rows: _value(rows, item['metric']))
     if new:
@@ -663,6 +722,8 @@ def select(item, v2_result, frame):
     if kind is None or not _supported(request, frame):
         return None
     file = v2_result['coverage']['file']
+    if _is_changes(request):
+        return _select_changes(item, v2_result, frame, state, file)
     if state in ('outside_file', 'no_records'):
         period = v2_result['coverage']['requested']
         figures, comparison = [], None

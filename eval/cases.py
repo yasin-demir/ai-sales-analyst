@@ -196,7 +196,7 @@ CASES = [
       (S('sales', DEC, compare=NOV, group_by='product', order='asc', limit=3, sort_by='change',
          only=(None, 'negative')),)),
     Q(76, 'Süzme', "Kasım'da Ekim'e göre satışı en çok artan kategoriler",
-      (S('sales', NOV, compare=OCT, group_by='category', limit=None, sort_by='change'),)),
+      (S('sales', NOV, compare=OCT, group_by='category', limit=None, sort_by='change', only=(None, 'positive')),)),
     Q(77, 'Süzme', "Ekim'e göre Kasım'da satışı düşen ürünler hangileri?",
       (S('sales', NOV, compare=OCT, group_by='product', order=('asc', 'desc'), limit=None, sort_by='change',
          only='negative'),)),

@@ -208,9 +208,11 @@ Düğme: `Tüm ürünleri göster`, `Nevresim Takımı'nın aylık satışı`
 
 ```text
 Kasım'da 4 ürününüzün satışı Ekim'e göre düştü.
-En büyük düşüş Avize'de: 7 yerine 3 tane sattınız; dosyanızdaki en kötü ayı.
-Yine de toplam satışınız 18.680 TL arttı; Nevresim Takımı ve Masa Lambası açığı kapattı.
+En çok düşen ürün Avize: 7 yerine 3 tane sattınız, 8.800 TL az.
+Yine de toplam satışınız Ekim'den 18.680 TL fazla; en çok artan ürün Nevresim Takımı: 15.600 TL.
 ```
+Ürün adına ek gelmez ("Avize'de" yerine "ürün Avize:"). Toplam liste ile aynı yöndeyse: "Toplam satışınız da Ekim'den
+… az." Model bu soruda sort_by=drop yazar (artanlar: rise); yön ve "yalnızca düşenler" süzgecini kod kurar.
 Görsel: önce → sonra
 
 | Ürün | Ekim | Kasım | Fark |

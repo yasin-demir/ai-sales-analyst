@@ -114,7 +114,10 @@ for _money in MONEY_METRICS:
 GROUP_BY = ('product', 'category', 'region', 'month')
 BREAKDOWNS = ('product', 'category', 'region')
 ORDERS = ('desc', 'asc')
-SORTS = ('value', 'change')
+SORTS = ('value', 'change', 'drop', 'rise')
+# Model "düşen ürünler"de yönü (order) ve süzgeci (only) birlikte kurmakta sık yanılıyor (eval #75, #77): tek değer
+# yön ile süzgeci birlikte taşır; çağrı içeride sort_by=change + order + only olur.
+CHANGE_DIRECTIONS = {'drop': ('asc', 'negative'), 'rise': ('desc', 'positive')}
 MAX_LIMIT = 50
 
 METRIC_DESCRIPTION = (
@@ -159,13 +162,14 @@ ONLY_DESCRIPTION = (
     "Yalnızca group_by (ay hariç) ile ve kullanıcı listeyi açıkça süzmek isterse yaz. negative = yalnızca zararda / "
     "eksi olanlar, positive = yalnızca kârda / artı olanlar. 'Sadece zarar eden ürünleri listele', 'zararda olan "
     "kategoriler hangileri' → metric=profit, group_by=product/category, only=negative. 'Kâr eden bölgeler' → "
-    "only=positive. sort_by=change ile farka uygulanır: 'geçen aya göre satışı düşen ürünler' → only=negative, "
-    "'artan ürünler' → only=positive."
+    "only=positive. düşen/artan ürünler için only değil sort_by=drop/rise yaz."
 )
 SORT_BY_DESCRIPTION = (
     "Yalnızca group_by (ay hariç) ve compare_to BİRLİKTE yazıldığında: value = yeni dönemin değerine göre sırala "
-    "(varsayılan, yazma), change = iki dönem arasındaki FARKA göre sırala. 'Geçen aya göre en çok düşen 5 ürün' → "
-    "sort_by=change, order=asc, limit=5. 'Ekim'e göre en çok artan kategoriler' → sort_by=change, order=desc."
+    "(varsayılan, yazma). drop = yalnızca DÜŞENLER, en çok düşen önce; rise = yalnızca ARTANLAR, en çok artan önce; "
+    "change = iki yön birlikte, farka göre. drop ve rise ile order ve only yazma. 'Geçen aya göre en çok düşen 5 "
+    "ürün' → sort_by=drop, limit=5. 'Ekim'e göre Kasım'da satışı düşen ürünler' → sort_by=drop. 'Ekim'e göre en çok "
+    "artan kategoriler' → sort_by=rise. 'Ürünlerim geçen aya göre nasıl değişti' → sort_by=change."
 )
 LIMIT_DESCRIPTION = (
     "Yalnızca group_by (ay hariç) veya breakdown ile, kaç ürün/grup: 'en çok satan 5 ürün' → 5. Sayı söylenmediyse "
@@ -213,7 +217,7 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
 - Aylık seyir ürün/kategori/bölge bazında ayrı ayrı isteniyorsa group_by=month ve breakdown kullan
   ('en çok satan 3 ürünün aylık trendi' dahil: group_by=month, breakdown=product, limit=3).
 - Ürün/kategori/bölge bazında iki dönem karşılaştırmasında group_by ile compare_to'yu aynı çağrıda yaz.
-  'En çok düşen/artan ürünler' gibi değişime göre sıralamada sort_by=change ekle (düşen → order=asc).
+  Düşen ürünler → sort_by=drop ('en çok düşen 3 ürün' → sort_by=drop, limit=3); artanlar → sort_by=rise.
 - 'Sadece zarar eden ürünler' gibi yalnızca zararda/kârda olanlar istenirse only kullan.
 - Belirli bir ürün, kategori veya bölge (şehir) sorulursa filters kullan; adı kullanıcının yazdığı gibi yaz,
   dosyadaki karşılığını araç bulur.
@@ -356,10 +360,12 @@ def _query_call(arguments):
             if only not in SIGNS:
                 raise invalid()
             call['only'] = only
-        if sort_by not in SORTS or (sort_by == 'change' and 'compare_to' not in call):
+        if sort_by not in SORTS or (sort_by != 'value' and 'compare_to' not in call):
             raise invalid()  # fark ancak iki dönem varsa hesaplanır
-        if sort_by == 'change':
-            call['sort_by'] = sort_by
+        if sort_by in CHANGE_DIRECTIONS:
+            call['order'], call['only'] = CHANGE_DIRECTIONS[sort_by]
+        if sort_by != 'value':
+            call['sort_by'] = 'change'
     filters = _filters(_json_object(arguments.get('filters')), invalid)
     if filters:
         call['filters'] = filters

@@ -330,7 +330,7 @@ def _named(span, today, case):
     word = _relative(span, today)
     if word is None:
         return suffix(period_name(span, today), case)
-    return word + {'loc': '', 'abl': 'dan', 'ins': 'la'}[case]
+    return word + {'loc': '', 'abl': 'dan', 'ins': 'la', 'dat': 'a'}[case]
 
 
 def _did_count(metric, value, unit, more):
@@ -388,6 +388,51 @@ def _comparison_lines(sel, today, unit):
         lines.append(line + f'{_amount(comp.metric, abs(sel.note.value), unit)} {"fazla" if more else "az"}.')
     elif sel.note is not None:
         lines.append(note_line(sel.note, sel, today, unit))
+    return lines + (change_table_lines(table, unit) if table else [])
+
+
+def is_changes(sel):
+    return sel.state == 'ok' and sel.kind == 'comparison' and sel.direction is not None
+
+
+def _changes_lines(sel, today, unit):
+    """'Kasım'da 4 ürününüzün satışı Ekim'e göre düştü.' · en çok düşen · toplamın yönü · önce → sonra tablosu."""
+    comp, table, drop = sel.comparison, sel.table, sel.direction == 'drop'
+    asked = comp.asked_period or comp.before_period
+    relative = _relative(comp.after_period, today) and _relative(asked, today)
+    named = lambda span, case: _named(span, today, case) if relative else suffix(period_name(span, today), case)  # noqa: E731
+    after_loc = named(comp.after_period, 'loc')
+    lead = after_loc[:1].upper() + after_loc[1:]
+    days = _days(comp.after_period)
+    within = '' if comp.asked_period is None else 'ilk günde ' if days == 1 else f'ilk {days} günde '
+    thing = 'satış adedi' if comp.metric == 'units' else 'satışı'
+    word = 'düştü' if drop else 'arttı'
+    if sel.movers == 0:
+        lines = [f'{lead} {within}{thing} {named(asked, "dat")} göre {"düşen" if drop else "artan"} ürününüz yok.']
+    else:
+        lines = [f'{lead} {within}{_count(sel.movers)} ürününüzün {thing} {named(asked, "dat")} göre {word}.']
+        top = table.rows[0]
+        line = (f'En çok {"düşen" if drop else "artan"} ürün {top.label}: {_count(top.before_units)} yerine '
+                f'{_count(top.after_units)} tane sattınız')
+        if comp.metric == 'sales':
+            line += f', {_amount("sales", abs(top.after_sales - top.before_sales), unit)} {"az" if drop else "fazla"}'
+        lines.append(line + '.')
+    total = 'toplam satış adediniz' if comp.metric == 'units' else 'toplam satışınız'
+    if not significant(comp.metric, comp.before, comp.after):
+        lines.append(f'{total[:1].upper() + total[1:]} {named(asked, "ins")} hemen hemen aynı.')
+    else:
+        more = comp.after > comp.before
+        amount = _change_amount(comp.metric, abs(comp.after - comp.before), unit)
+        if more == drop:  # liste bir yöne, toplam öbür yöne
+            line = f'Yine de {total} {named(asked, "abl")} {amount} {"fazla" if more else "az"}'
+            if sel.note is not None and sel.note.type == 'change_cause':
+                size = (f'{_count(abs(sel.note.value))} tane' if comp.metric == 'units'
+                        else _amount('sales', abs(sel.note.value), unit))
+                line += f'; en çok {"artan" if more else "düşen"} ürün {sel.note.label}: {size}'
+            lines.append(line + '.')
+        else:
+            lines.append(f'{total[:1].upper() + total[1:]} da {named(asked, "abl")} {amount} '
+                         f'{"fazla" if more else "az"}.')
     return lines + (change_table_lines(table, unit) if table else [])
 
 
@@ -867,6 +912,8 @@ def write(sel, item, today, unit='TL'):
         lines = _day_lines(sel, today, unit)
     elif is_new_total(sel):
         lines = _period_lines(sel, today, unit)
+    elif is_changes(sel):
+        lines = _changes_lines(sel, today, unit)
     elif is_money(sel):
         lines = _money_lines(sel, today, unit)
     elif is_new_profit(sel):

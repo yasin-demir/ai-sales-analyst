@@ -98,7 +98,14 @@ class ToolArgumentTests(_SalesFile):
     def test_schema_offers_both_arguments_with_enums(self):
         properties = tool_schemas()[0]['function']['parameters']['properties']
         self.assertEqual(properties['only']['enum'], ['negative', 'positive'])
-        self.assertEqual(properties['sort_by']['enum'], ['value', 'change'])
+        self.assertEqual(properties['sort_by']['enum'], ['value', 'change', 'drop', 'rise'])
+
+    def test_drop_and_rise_set_the_direction_and_the_filter(self):
+        for sort_by, order, only in (('drop', 'asc', 'negative'), ('rise', 'desc', 'positive')):
+            with self.subTest(sort_by):  # model order'ı ters yazsa da yön sort_by'dan gelir
+                call = parse_tool_calls(model_reply(metric='sales', group_by='product', sort_by=sort_by,
+                                                    order='desc' if order == 'asc' else 'asc', **MONTHS))['calls'][0]
+                self.assertEqual((call['sort_by'], call['order'], call['only']), ('change', order, only))
 
     def test_defaults_do_not_appear_in_the_call(self):
         call = parse_tool_calls(model_reply(metric='sales', group_by='product', sort_by='value',
@@ -110,6 +117,9 @@ class ToolArgumentTests(_SalesFile):
         with self.assertRaises(ValueError):
             parse_tool_calls(model_reply(metric='sales', period={'type': 'month', 'month': 11},
                                          group_by='product', sort_by='change'))
+        with self.assertRaises(ValueError):
+            parse_tool_calls(model_reply(metric='sales', period={'type': 'month', 'month': 11},
+                                         group_by='product', sort_by='drop'))
 
     def test_unknown_values_are_rejected(self):
         for arguments in ({'only': 'zero'}, {'sort_by': 'percent'}):

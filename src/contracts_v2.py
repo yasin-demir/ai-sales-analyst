@@ -535,6 +535,9 @@ class Selection(ContractModel):
     standing: Literal['best', 'worst'] | None = None
     unfinished_month: Month | None = None  # trendde sorulan dönemin içinde olup henüz bitmediği için listede olmayan ay
     other_leader: Figure | None = None  # sıralamada öbür ölçüde (tutar ↔ adet) ilk olan, listedeki ilkten farklıysa
+    # "Düşen / artan ürünler" kıyası: yön ve bu yönde değişen ürün sayısı (tablo en fazla 5'ini gösterir).
+    direction: Literal['drop', 'rise'] | None = None
+    movers: Annotated[int, Field(ge=0)] | None = None
     buttons: Annotated[list[Button], Field(min_length=1, max_length=MAX_BUTTONS)]
 
     @model_validator(mode='after')
@@ -551,6 +554,9 @@ class Selection(ContractModel):
         if self.table is not None and not (state == 'ok' and kind in table_kind):
             raise ValueError('A product table belongs to a count or total answer, a change table to a comparison, '
                              'a rank table to a ranking.')
+        if (self.direction is None) != (self.movers is None) or (
+                self.direction is not None and not (state == 'ok' and kind == 'comparison')):
+            raise ValueError('Direction and movers come together, in a comparison.')
         if self.other_leader is not None and not (state == 'ok' and kind == 'ranking' and self.other_leader.label
                                                   and self.other_leader.label != answer[0].label):
             raise ValueError('The other leader belongs to a ranking and differs from the first row.')
