@@ -269,8 +269,8 @@ Düğme: `Kasım'da hangi ürünler arttı`
 
 ```text
 Kasım'da sattığınız 188 üründen 11'i geri geldi: yaklaşık her 17 üründen biri.
-Oran %5,9; Ekim'de %4,3'tü, biraz arttı.
-Tutarda en çok iade Döküm Tava'da: 13 taneden 2'si, 1.900 TL.
+Oran %5,9; Ekim'de %4,3 idi, arttı.
+En çok iade tutarı Döküm Tava: 13 taneden 2'si, 1.900 TL.
 ```
 Görsel: iade gelen ürünler
 

@@ -197,6 +197,26 @@ class OtherShapeTests(unittest.TestCase):
         down = same.model_copy(update={'comparison': same.comparison.model_copy(update={'before': 130})})
         self.assertEqual(write(down, {'request': {}}, TODAY)['text'].splitlines()[1], "Ekim'den 30 sipariş az.")
 
+    def test_return_rate_lines(self):
+        sel = self.selection(kind='ratio', state='ok', period=NOV,
+                             answer=[{'metric': 'return_rate', 'value': 5.9}, {'metric': 'units', 'value': 188}],
+                             comparison={'type': 'change', 'metric': 'return_rate', 'before': 4.3, 'after': 5.9,
+                                         'before_period': OCT, 'after_period': NOV},
+                             returned={'units': 11, 'sales': 4500},
+                             table={'type': 'returns', 'rows': [
+                                 {'label': 'Döküm Tava', 'sold_units': 13, 'returned_units': 2, 'returned_sales': 1900},
+                                 {'label': 'Diğer', 'sold_units': 46, 'returned_units': 9, 'returned_sales': 2600,
+                                  'products': 6}]},
+                             buttons=[{'action': 'show_products'}])
+        self.assertEqual(write(sel, {'request': {}}, TODAY)['text'].splitlines(), [
+            "Kasım'da sattığınız 188 üründen 11'i geri geldi: yaklaşık her 17 üründen biri.",
+            "Oran %5,9; Ekim'de %4,3 idi, arttı.",
+            "En çok iade tutarı Döküm Tava: 13 taneden 2'si, 1.900 TL.",
+            'Döküm Tava · 13 satılan · 2 iade · 1.900 TL', 'Diğer 6 ürün · 46 satılan · 9 iade · 2.600 TL'])
+        none = sel.model_copy(update={'returned': None, 'table': None, 'comparison': None})
+        self.assertEqual(write(none, {'request': {}}, TODAY)['text'],
+                         "Kasım'da sattığınız 188 üründen hiçbiri geri gelmedi.")
+
     def test_possessive_suffix_on_numbers(self):
         from src.answer_writer import possessive
         self.assertEqual([possessive(n) for n in (1, 2, 3, 6, 9, 10, 40)],

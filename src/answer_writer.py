@@ -515,6 +515,57 @@ def _trend_lines(sel, today, unit):
     return lines + month_table_lines(sel.table, unit)
 
 
+# --- iade oranı (17 Aralık kalıbı) ------------------------------------------------------------------------------
+
+RATE_SAME = 0.5  # puan; bundan küçük oran farkı "aynı kaldı"
+
+
+def is_new_rate(sel):
+    return sel.state == 'ok' and sel.kind == 'ratio' and sel.answer[0].metric == 'return_rate'
+
+
+def _percent(value):
+    return fmt('return_rate', value, 'TL').removesuffix(',0')  # %10,0 → %10
+
+
+def return_table_lines(table, unit):
+    """'Döküm Tava · 13 satılan · 2 iade · 1.900 TL'."""
+    return [f'{f"{row.label} {row.products} ürün" if row.products > 1 else row.label} · '
+            f'{_count(row.sold_units)} satılan · {_count(row.returned_units)} iade · '
+            f'{_amount("sales", row.returned_sales, unit)}' for row in table.rows]
+
+
+def _rate_lines(sel, today, unit):
+    """'Kasım'da sattığınız 188 üründen 11'i geri geldi: yaklaşık her 17 üründen biri.' · oran ve önceki ay ·
+    iade tutarı en büyük ürün."""
+    rate, sold = sel.answer[0].value, _figure(sel, 'units')
+    back = sel.returned.units if sel.returned is not None else 0
+    when = _when(sel.period, today)
+    if back == 0:
+        return [f'{when} sattığınız {_count(sold)} üründen hiçbiri geri gelmedi.']
+    every = round(sold / back) if back else None
+    tail = f': yaklaşık her {_count(every)} üründen biri' if every and every > 1 else ''
+    lines = [f'{when} sattığınız {_count(sold)} üründen {possessive(back)} geri geldi{tail}.']
+    comp = sel.comparison
+    if comp is not None and comp.type == 'change':
+        before = suffix(period_name(comp.before_period, today), 'loc')
+        if abs(comp.after - comp.before) < RATE_SAME:
+            move = 'aynı kaldı'
+        else:
+            move = 'arttı' if comp.after > comp.before else 'azaldı'
+        lines.append(f'Oran {_percent(rate)}; {before} {_percent(comp.before)} idi, {move}.')
+    else:
+        lines.append(f'Oran {_percent(rate)}.')
+    table = sel.table
+    if table is not None and table.rows[0].products == 1:
+        top = table.rows[0]
+        lines.append(f'En çok iade tutarı {top.label}: {_count(top.sold_units)} taneden '
+                     f'{possessive(top.returned_units)}, {_amount("sales", top.returned_sales, unit)}.')
+    if sel.note is not None:
+        lines.append(note_line(sel.note, sel, today, unit))
+    return lines + (return_table_lines(table, unit) if table else [])
+
+
 # --- satırlar ----------------------------------------------------------------------------------------------------
 
 def _answer_lines(sel, request, today, unit):
@@ -676,6 +727,8 @@ def write(sel, item, today, unit='TL'):
         lines = _day_lines(sel, today, unit)
     elif is_new_total(sel):
         lines = _period_lines(sel, today, unit)
+    elif is_new_rate(sel):
+        lines = _rate_lines(sel, today, unit)
     elif is_new_trend(sel):
         lines = _trend_lines(sel, today, unit)
     elif is_new_ranking(sel):

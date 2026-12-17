@@ -120,6 +120,19 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(len(got.table.rows), 5)  # 5 ürün: "Diğer" yok
         self.assertIsNone(got.returned)
 
+    def test_return_rate_uses_the_tool_rate_previous_month_and_returned_products(self):
+        got = self.selection({'metric': 'return_rate', 'period': _month(1)})
+        self.assertEqual((got.kind, [(f.metric, f.value) for f in got.answer]),
+                         ('ratio', [('return_rate', 5.9), ('units', 188)]))
+        self.assertEqual((got.comparison.before, got.comparison.before_period.start), (4.3, '2026-10-01'))
+        self.assertEqual((got.returned.units, got.returned.sales), (11, 4500))
+        self.assertEqual([(r.label, r.sold_units, r.returned_units, r.returned_sales) for r in got.table.rows[:2]],
+                         [('Döküm Tava', 13, 2, 1900), ('Vazo', 22, 3, 780)])
+        self.assertEqual((got.table.rows[-1].label, got.table.rows[-1].products), ('Diğer', 2))
+
+    def test_return_rate_comparisons_keep_the_old_path(self):
+        self.assertIsNone(self.selection({'metric': 'return_rate', 'period': _month(1), 'compare_to': _month(2)}))
+
     def test_profit_totals_keep_no_table(self):  # kâr yeni kalıba sonra geçecek
         got = self.selection({'metric': 'profit', 'period': _month(1)})
         self.assertIsNone(got.table)
