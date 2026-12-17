@@ -28,8 +28,8 @@ class ProductChangeTests(unittest.TestCase):
         result = self.answer(period=NOVEMBER, compare_to=OCTOBER, only='negative', order='asc')
         self.assertEqual(result['text'].splitlines(), [
             "Kasım'da 4 ürününüzün satışı Ekim'e göre düştü.",
-            'En çok düşen ürün Avize: 7 yerine 3 tane sattınız, 8.800 TL az.',
-            "Yine de toplam satışınız Ekim'den 18.680 TL fazla; en çok artan ürün Nevresim Takımı: 15.600 TL.",
+            'Satışı en çok düşen ürün Avize: 7 yerine 3 tane sattınız, 8.800 TL az.',
+            "Yine de toplam satışınız Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: 15.600 TL.",
             'Avize · 7 adet, 15.400 TL → 3 adet, 6.600 TL · −8.800 TL',
             'Kahve Fincanı · 50 adet, 6.000 TL → 31 adet, 3.720 TL · −2.280 TL',
             'Duvar Saati · 16 adet, 6.080 TL → 13 adet, 4.940 TL · −1.140 TL',
@@ -40,7 +40,7 @@ class ProductChangeTests(unittest.TestCase):
         result = self.answer(period=_month(0), compare_to=_month(1), only='negative', order='asc', limit=3)
         lines = result['text'].splitlines()
         self.assertEqual(lines[:3], ['Bu ay ilk 8 günde 6 ürününüzün satışı geçen aya göre düştü.',
-                                     'En çok düşen ürün Çaydanlık: 12 yerine 5 tane sattınız, 4.200 TL az.',
+                                     'Satışı en çok düşen ürün Çaydanlık: 12 yerine 5 tane sattınız, 4.200 TL az.',
                                      'Toplam satışınız da geçen aydan 5.790 TL az.'])
         self.assertEqual(len(lines), 6)
 
@@ -48,7 +48,7 @@ class ProductChangeTests(unittest.TestCase):
         result = self.answer(period=NOVEMBER, compare_to=OCTOBER, only='positive', order='desc')
         self.assertEqual(result['text'].splitlines()[:3], [
             "Kasım'da 6 ürününüzün satışı Ekim'e göre arttı.",
-            'En çok artan ürün Nevresim Takımı: 3 yerine 15 tane sattınız, 15.600 TL fazla.',
+            'Satışı en çok artan ürün Nevresim Takımı: 3 yerine 15 tane sattınız, 15.600 TL fazla.',
             "Toplam satışınız da Ekim'den 18.680 TL fazla."])
 
     def test_both_directions_name_what_rose_and_fell(self):
@@ -56,8 +56,8 @@ class ProductChangeTests(unittest.TestCase):
         result = self.answer(period=NOVEMBER, compare_to=OCTOBER, order='desc', limit=10)
         self.assertEqual(result['text'].splitlines()[:5], [
             "Kasım'da Ekim'den 18.680 TL fazla sattınız: 6 ürünün satışı arttı, 4 ürünün satışı düştü.",
-            'En çok artan Nevresim Takımı: 3 yerine 15 tane sattınız, 15.600 TL fazla.',
-            'En çok düşen Avize: 7 yerine 3 tane sattınız, 8.800 TL az.',
+            'Satışı en çok artan ürün Nevresim Takımı: 3 yerine 15 tane sattınız, 15.600 TL fazla.',
+            'Satışı en çok düşen ürün Avize: 7 yerine 3 tane sattınız, 8.800 TL az.',
             'Nevresim Takımı · 3 adet, 3.900 TL → 15 adet, 19.500 TL · +15.600 TL',
             'Avize · 7 adet, 15.400 TL → 3 adet, 6.600 TL · −8.800 TL'])
         self.assertEqual(result['chart']['type'], 'hbar')
@@ -71,7 +71,7 @@ class ProductChangeTests(unittest.TestCase):
                              order='desc', limit=10)
         self.assertEqual(result['text'].splitlines(), [
             "Kasım'da 3 kategorinizin satışı Ekim'e göre arttı.",
-            'En çok artan kategori Ev Tekstili: 22 yerine 43 tane sattınız, 17.220 TL fazla.',
+            'Satışı en çok artan kategori Ev Tekstili: 22 yerine 43 tane sattınız, 17.220 TL fazla.',
             "Toplam satışınız da Ekim'den 18.680 TL fazla.",
             'Ev Tekstili · 22 adet, 7.320 TL → 43 adet, 24.540 TL · +17.220 TL',
             'Dekorasyon · 43 adet, 11.670 TL → 50 adet, 12.910 TL · +1.240 TL',
@@ -84,8 +84,8 @@ class ProductChangeTests(unittest.TestCase):
         self.assertEqual(result['text'].splitlines(), [
             'Bu ay ilk 8 günde 24 sipariş aldınız; geçen ayın aynı günlerinde 31 sipariş almıştınız.',
             'Sipariş sayısı 3 şehirde azaldı, 2 şehirde arttı.',
-            'En çok azalan Bursa: geçen ayın aynı günlerinde 8 sipariş, bu ay 2 sipariş.',
-            'En çok artan Ankara: geçen ayın aynı günlerinde 5 sipariş, bu ay 7 sipariş.',
+            'Sipariş sayısı en çok azalan şehir Bursa: geçen ayın aynı günlerinde 8 sipariş, bu ay 2 sipariş.',
+            'Sipariş sayısı en çok artan şehir Ankara: geçen ayın aynı günlerinde 5 sipariş, bu ay 7 sipariş.',
             'Bursa · 8 → 2 sipariş · −6', 'Antalya · 8 → 5 sipariş · −3', 'Ankara · 5 → 7 sipariş · +2',
             'İstanbul · 5 → 7 sipariş · +2', 'İzmir · 5 → 3 sipariş · −2'])
 

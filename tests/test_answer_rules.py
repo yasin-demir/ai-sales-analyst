@@ -1,7 +1,7 @@
 """Okunabilirlik kuralları (eval/answer_rules.py): altın cevaplar kurallara uyuyor mu, kurallar karışık satırı yakalıyor mu?"""
 import unittest
 
-from eval.answer_rules import example_answers, numbers_in, problems
+from eval.answer_rules import example_answers, numbers_in, problems, slot_text_problems
 
 
 class GoldenExamplesFollowTheRules(unittest.TestCase):
@@ -32,6 +32,16 @@ class RulesCatchConfusingLines(unittest.TestCase):
     def test_text_longer_than_four_lines_fails(self):
         self.assertEqual(problems('Bir.\nİki.\nÜç.\nDört.'), [])
         self.assertEqual(problems('Bir.\nİki.\nÜç.\nDört.\nBeş.'), ['metin 5 satır (en fazla 4)'])
+
+    def test_rising_and_falling_name_what_moved(self):
+        self.assertEqual(problems('Satışı en çok artan ürün Nevresim Takımı: 15.600 TL fazla.'), [])
+        self.assertEqual(problems('Sipariş sayısı en çok azalan şehir Bursa: 8 yerine 2 sipariş.'), [])
+        self.assertEqual(len(problems('En çok artan Bursa: 9 siparişten 27 siparişe çıktı.')), 1)
+        self.assertEqual(len(problems("Toplam satışınız 18.680 TL fazla; en çok artan ürün Vazo: 900 TL.")), 1)
+
+    def test_slot_text_skips_table_lines(self):
+        text = 'Kasım\'da 2 ürün sattınız: 900 TL.\nVazo · 1 adet, 300 TL → 3 adet, 900 TL · +600 TL'
+        self.assertEqual(slot_text_problems(text), [])
 
     def test_words_containing_net_are_not_banned(self):
         self.assertEqual(problems('Kâr netleşince söylerim; internet satışınız 900 TL.'), [])

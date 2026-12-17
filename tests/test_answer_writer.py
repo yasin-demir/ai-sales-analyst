@@ -95,7 +95,7 @@ class OtherShapeTests(unittest.TestCase):
         self.assertEqual(written['text'], "Kasım'da Ekim'den öndesiniz: 19.040 TL fazla sattınız.\n"
                                           "Kasım'da 80.070 TL sattınız.\n"
                                           "Ekim'de 61.030 TL satmıştınız.\n"
-                                          "En çok artan ürün Nevresim Takımı: 15.600 TL fazla.")
+                                          "Satışı en çok artan ürün Nevresim Takımı: 15.600 TL fazla.")
         self.assertEqual(written['buttons'], ['Hangi ürünler değişti'])
 
     def test_aligned_order_comparison_names_the_asked_period_and_counts_plainly(self):
@@ -134,7 +134,7 @@ class OtherShapeTests(unittest.TestCase):
             'Bu ay geçen aydan geridesiniz: ilk 8 günde 5.790 TL az sattınız.',
             "1–8 Aralık'ta 48 ürün sattınız: 16.930 TL.",
             "1–8 Kasım'da 60 ürün satmıştınız: 22.720 TL.",
-            'En çok düşen ürün Çaydanlık: 12 yerine 5 tane sattınız, 4.200 TL az.',
+            'Satışı en çok düşen ürün Çaydanlık: 12 yerine 5 tane sattınız, 4.200 TL az.',
             'Çaydanlık · 12 adet, 7.200 TL → 5 adet, 3.000 TL · −4.200 TL'])
 
     def test_period_after_the_file_and_month_without_records(self):
@@ -185,7 +185,7 @@ class OtherShapeTests(unittest.TestCase):
         written = write(sel, {'request': {}}, TODAY)
         self.assertEqual(written['text'].splitlines()[:3], [
             "Kasım'da 188 ürün sattınız: 84.570 TL; dosyanızdaki en iyi ay.",
-            "Ekim'den 18.680 TL fazla; en çok artan ürün Nevresim Takımı: 15.600 TL.",
+            "Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: 15.600 TL.",
             '11 ürün iade edildi; elinizde 80.070 TL kaldı.'])
         self.assertEqual(written['hidden'], ["Çaydanlık Kasım'da size 720 TL zarar ettirdi."])
 
@@ -290,13 +290,13 @@ class SlotAnswerTests(unittest.TestCase):
         cases = [
             ({'metric': 'sales', 'period': month, 'filters': {'region': ['Ankara']}},
              ["Kasım'da Ankara'da 30 ürün sattınız: 13.050 TL.",
-              "Ekim'den 3.300 TL fazla; en çok artan ürün Masa Lambası: 2.700 TL.",
+              "Ekim'den 3.300 TL fazla; satışı en çok artan ürün Masa Lambası: 2.700 TL.",
               'Bir Masa Lambası iade edildi; elinizde 12.600 TL kaldı.']),
             ({'metric': 'sales', 'period': month, 'filters': {'region': ['İstanbul', 'Ankara']}},
              ["Kasım'da İstanbul ve Ankara'da 72 ürün sattınız: 31.440 TL."]),
             ({'metric': 'sales', 'period': month, 'filters': {'product': ['Avize', 'Vazo']}},
              ["Kasım'da Avize ve Vazo ürünlerinden 25 adet sattınız: 12.320 TL.",
-              "Ekim'den 6.720 TL az; en çok düşen ürün Avize: 8.800 TL."]),
+              "Ekim'den 6.720 TL az; satışı en çok düşen ürün Avize: 8.800 TL."]),
             ({'metric': 'units', 'period': month, 'filters': {'product': ['Kahve Fincanı']}},
              ["Kasım'da Kahve Fincanı ürününden 31 adet sattınız: 3.720 TL.", "Ekim'den 19 adet az.",
               '2 Kahve Fincanı iade edildi.']),
@@ -339,12 +339,12 @@ class SlotAnswerTests(unittest.TestCase):
             ({'metric': 'avg_order_value', 'period': month, 'filters': {'region': ['Ankara']}},
              ["Kasım'da Ankara'da sipariş başına ortalama 768 TL sattınız: 17 siparişte 13.050 TL."]),
             ({'metric': 'margin', 'period': month, 'compare_to': october},
-             ["Kasım'da kâr marjınız %14,8; Ekim'e göre 1,3 puan yüksek (%13,5).",
+             ["Kasım'da kâr marjınız %14,8; Ekim'de %13,5 idi, şimdi 1,3 puan yüksek.",
               "Kasım'da 80.070 TL satıştan 11.855 TL kâr ettiniz.",
               "Ekim'de 61.030 TL satıştan 8.215 TL kâr etmiştiniz."]),
             ({'metric': 'avg_order_value', 'period': _month(0), 'compare_to': _month(1)},
-             ['Bu ay ilk 8 günde sipariş başına ortalama 705 TL sattınız; geçen ayın aynı günleriyle hemen hemen '
-              'aynı (733 TL).',
+             ['Bu ay ilk 8 günde sipariş başına ortalama 705 TL sattınız; geçen ayın aynı günlerinde 733 TL '
+              'idi, hemen hemen aynı.',
               "1–8 Aralık'ta 24 siparişte 16.930 TL sattınız.", "1–8 Kasım'da 31 siparişte 22.720 TL satmıştınız."]),
         ]
         for call, lines in cases:
@@ -370,7 +370,7 @@ class SlotAnswerTests(unittest.TestCase):
               'Döküm Tava · 4 adet · 3.800 TL'],
              ['Ürünlere göre göster', 'Zarar eden ürünleri göster']),
             ([{'metric': 'margin', 'period': month}, {'metric': 'profit', 'period': month}],
-             ["Kasım'da 11.855 TL kâr ettiniz; kâr marjınız %14,8 (80.070 TL satıştan).",
+             ["Kasım'da 80.070 TL satıştan 11.855 TL kâr ettiniz; kâr marjınız %14,8.",
               "Ekim'de 8.215 TL kâr etmiştiniz; marjınız %13,5 idi.",
               'İki ürün zarar ettiriyor: Çaydanlık her satışta 40 TL, Duvar Saati 25 TL.',
               'Çaydanlık · 10.800 TL · −720 TL · −%6,7'],

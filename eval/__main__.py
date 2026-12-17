@@ -27,6 +27,7 @@ from src.summary import NUMBER
 from . import data
 from .cases import CASES, Clarify
 from .judge import CRITERIA, MAX_SCORE, judge, quality_stats
+from .answer_rules import slot_text_problems
 from .wording import wording_problems
 
 # Hesap yerine soru soran/açıklayan cevaplar (Davranış) kalite ilkeleriyle ölçülmez.
@@ -662,7 +663,9 @@ def main(argv=None):
                          'status': result.get('status'), 'text': result.get('text', ''),
                          'summary': result.get('summary'), **verdict,
                          'wording': wording_problems(result.get('text', ''), result.get('summary'),
-                                                     result.get('results') or [], result.get('v2')),
+                                                     result.get('results') or [], result.get('v2'))
+                         + ([f'kalıp: {p}' for p in slot_text_problems(result.get('text', ''))]
+                            if result.get('selection') else []),
                          'v2': result.get('v2'), 'v2_error': result.get('v2_error'),
                          'buttons': result.get('buttons'), 'chart': result.get('chart'),
                          'selection': result.get('selection'), 'selection_error': result.get('selection_error')})

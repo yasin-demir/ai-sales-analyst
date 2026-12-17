@@ -96,7 +96,7 @@ Python adayları TL etkisiyle puanlar, en yükseği yazılır. Eşik: değişim 
 
 ```text
 Kasım'da 188 ürün sattınız: 84.570 TL; dosyanızdaki en iyi ay.
-Ekim'den 18.680 TL fazla; en çok artan ürün Nevresim Takımı: 15.600 TL.
+Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: 15.600 TL.
 11 ürün iade edildi; elinizde 80.070 TL kaldı.
 ```
 Görsel: ürünlere göre yatay çubuk (TL), etikette adet
@@ -172,7 +172,7 @@ Düğme: `Bu haftayı göster`
 Bu ay geçen aydan geridesiniz: ilk 8 günde 5.790 TL az sattınız.
 1–8 Aralık'ta 48 ürün sattınız: 16.930 TL.
 1–8 Kasım'da 60 ürün satmıştınız: 22.720 TL.
-En çok düşen ürün Çaydanlık: 12 yerine 5 tane sattınız, 4.200 TL az.
+Satışı en çok düşen ürün Çaydanlık: 12 yerine 5 tane sattınız, 4.200 TL az.
 ```
 Görsel: farkı yapan ürünler
 
@@ -208,8 +208,8 @@ Düğme: `Tüm ürünleri göster`, `Nevresim Takımı'nın aylık satışı`
 
 ```text
 Kasım'da 4 ürününüzün satışı Ekim'e göre düştü.
-En çok düşen ürün Avize: 7 yerine 3 tane sattınız, 8.800 TL az.
-Yine de toplam satışınız Ekim'den 18.680 TL fazla; en çok artan ürün Nevresim Takımı: 15.600 TL.
+Satışı en çok düşen ürün Avize: 7 yerine 3 tane sattınız, 8.800 TL az.
+Yine de toplam satışınız Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: 15.600 TL.
 ```
 Ürün adına ek gelmez ("Avize'de" yerine "ürün Avize:"). Toplam liste ile aynı yöndeyse: "Toplam satışınız da Ekim'den
 … az." Model bu soruda sort_by=drop yazar (artanlar: rise); yön ve "yalnızca düşenler" süzgecini kod kurar.

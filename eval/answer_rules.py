@@ -5,6 +5,9 @@ Kullanıcı her cevabı tek tek okuyup düzeltmek zorunda kalmasın diye kuralla
   2. Parantez içinde rakam yok (tarih dahil).
   3. Metinde en fazla 4 satır; bir satırda en fazla 3 rakam. Tarihler ("7 Aralık", "1–8 Kasım",
      "1 Haziran 2026") ve liste sıra numaraları sayılmaz. Görsel (tablo, grafik) denetlenmez: rakamlar orada durur.
+  4. "en çok artan / düşen / azalan" neyin arttığını aynı cümlecikte söyler: "Satışı en çok artan ürün …",
+     "Sipariş sayısı en çok azalan şehir …" (17 Aralık 2026: "En çok artan Bursa" ne arttığını söylemiyordu).
+Yuvalı cevapların metnine eval de bu kuralları uygular (slot_text_problems): tablo satırları (" · ") hariç.
 Hükmün veriden çıkması ve satış/iade kuralı metinden değil, seçim kodundan denetlenir.
 """
 from pathlib import Path
@@ -21,6 +24,9 @@ BANNED = (
     ('"ciro" kelimesi', re.compile(r'\bciro\b', re.I)),
     ('"sen" hitabı', re.compile(r'\bsorabilirsin\b|\bsen\b', re.I)),
 )
+MOVER = re.compile(r'en çok (?:artan|düşen|azalan)', re.I)
+MEASURE = re.compile(r'satış|sipariş|kâr|marj|adet|iade|komisyon|kargo|tutar|kesinti', re.I)
+TABLE_LINE = re.compile(r' · ')
 MAX_NUMBERS = 3
 MAX_LINES = 4
 EXAMPLES = Path(__file__).with_name('ALTIN_CEVAPLAR_TASLAK_16ARALIK.md')
@@ -44,7 +50,17 @@ def problems(text):
             found.append(f'parantez içinde rakam: {line}')
         if numbers_in(line) > MAX_NUMBERS:
             found.append(f'satırda {numbers_in(line)} rakam (en fazla {MAX_NUMBERS}): {line}')
+        for clause in re.split(r'[.;:](?=\s|$)', line):
+            mover = MOVER.search(clause)
+            if mover and not MEASURE.search(clause[:mover.start()]):
+                found.append(f'neyin arttığı/düştüğü yazmıyor: {clause.strip()}')
     return found
+
+
+def slot_text_problems(text):
+    """Yuvalı cevabın metin satırları (tablo satırları hariç) için kural ihlalleri."""
+    return problems('\n'.join(line for line in text.splitlines()
+                               if line.strip() and not TABLE_LINE.search(line) and not LIST_NUMBER.match(line)))
 
 
 def example_answers(path=EXAMPLES):
