@@ -85,7 +85,25 @@ class SelectorTests(unittest.TestCase):
 
     def test_money_typical_range_is_rounded_to_two_significant_digits(self):
         got = self.selection({'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 0}})
-        self.assertEqual((got.comparison.low, got.comparison.high), (1100, 3700))
+        # 17 Aralık: tek günde satış iadeler düşülmeden, olağan aralık da öyle (iadelerle 1.100–3.700 TL idi)
+        self.assertEqual((got.comparison.low, got.comparison.high), (1200, 4100))
+
+    def test_one_day_answer_has_sales_before_returns_the_day_table_and_returns(self):
+        got = self.selection({'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 1}})
+        self.assertEqual([(f.metric, f.value) for f in got.answer], [('sales', 1530), ('orders', 4)])
+        self.assertEqual([(r.label, r.units, r.sales, r.returned_units) for r in got.table.rows],
+                         [('Vazo', 3, 780, 0), ('Kahve Fincanı', 5, 600, 1), ('Çerçeve', 1, 150, 0)])
+        self.assertEqual((got.returned.units, got.returned.sales, got.returned.label), (1, 120, 'Kahve Fincanı'))
+
+    def test_day_table_gathers_products_after_the_fifth_into_other(self):
+        got = self.selection({'metric': 'sales', 'period': {'type': 'date', 'month': 11, 'day': 18}})
+        self.assertEqual(len(got.table.rows), 5)  # 5 ürün: "Diğer" yok
+        self.assertIsNone(got.returned)
+
+    def test_periods_longer_than_a_day_keep_no_table(self):
+        got = self.selection({'metric': 'sales', 'period': _month(1)})
+        self.assertIsNone(got.table)
+        self.assertIsNone(got.returned)
 
     def test_shapes_outside_scope_return_none(self):
         for call in ({'metric': 'margin', 'period': _month(1)},

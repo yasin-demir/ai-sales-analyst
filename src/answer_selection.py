@@ -13,6 +13,9 @@ Yuvaların kuralları (13 Aralık 2026, eval/ALTIN_CEVAPLAR.md "Kalıp"):
              en önemlisi not olur, kalanlar ayrıntıya (hidden_notes)
   grafik     contracts_v2.CHART_FOR; eksik veriyle kıyasta iki dönemin aylık çubukları
   düğmeler   türden ve durumdan, en fazla 2
+  bir gün    (17 Aralık 2026 kalıbı, eval/ALTIN_CEVAPLAR_TASLAK_16ARALIK.md) tek günlük satış/sipariş/adet cevabında
+             satış ve adet iadeler düşülmeden; o günün ürün tablosu (table) ve iade edilenler (returned) ayrı yuvada;
+             olağan aralık da iadeler düşülmeden hesaplanır. Kâr iadeler düşülmüş kalır.
 
 Kapsam: süzgeçsiz, ayrıştırmasız, sales/orders/units/profit; sıralamalı kıyas, oranlar, "yalnızca zarardakiler"
 (only) sıralamaları, boş sıralamalar ve sipariş biçimi ayarlı dosyalar henüz yok. Kapsam dışında None döner: çağıran eski yolu kullanır.
@@ -23,7 +26,7 @@ import math
 
 import pandas as pd
 
-from .contracts_v2 import LOSS_THRESHOLD, Selection, note_rank
+from .contracts_v2 import LOSS_THRESHOLD, MAX_TABLE_ROWS, Selection, note_rank
 from .date_text import period_words
 from .importing import order_options, prepare, read_input
 
@@ -31,6 +34,8 @@ BASELINE_DAYS = 28
 MIN_BASELINE_DAYS = 7
 METRICS = {'sales', 'orders', 'units', 'profit'}
 COLUMN = {'sales': 'sales', 'units': 'quantity', 'profit': 'profit'}
+DAY_METRICS = {'sales', 'orders', 'units'}
+OTHER = 'Diğer'
 
 
 def load_frame(path, config):
@@ -93,6 +98,28 @@ def _value(frame, metric):
     return frame[COLUMN[metric]].sum()
 
 
+def _sign_column(frame):
+    return 'quantity' if 'quantity' in frame else 'sales'
+
+
+def _sold(frame):
+    """Satış satırları; iade satırları (eksi adet ya da eksi tutar) hariç."""
+    return frame.loc[frame[_sign_column(frame)] > 0]
+
+
+def _returned_rows(frame):
+    return frame.loc[frame[_sign_column(frame)] < 0]
+
+
+def _before_returns(frame, metric):
+    """Satış, adet ve sipariş iadeler düşülmeden (17 Aralık 2026); kâr iadeler düşülmüş kalır."""
+    return _value(frame, metric) if metric == 'profit' else _value(_sold(frame), metric)
+
+
+def _is_day(kind, item, period):
+    return kind in ('count', 'total') and period['start'] == period['end'] and item['metric'] in DAY_METRICS
+
+
 def _kind(request):
     if 'compare_to' in request:
         return None if request.get('group_by') else 'comparison'
@@ -126,6 +153,12 @@ def _answer(kind, item, frame, period):
         return [{'metric': metric, 'value': None if rows[m]['no_records'] else _number(rows[m]['value']), 'label': m}
                 for m in _full_months(period['start'], period['end'])]
     rows = _in(frame, period['start'], period['end'])
+    if _is_day(kind, item, period):  # "4 sipariş aldınız: 9 ürün, 1.530 TL" — iadeler düşülmeden
+        figures = [{'metric': metric, 'value': _number(_before_returns(rows, metric))}]
+        second = 'sales' if kind == 'count' else 'orders'
+        if second != metric and (second == 'sales' or 'order_id' in frame):
+            figures.append({'metric': second, 'value': _number(_before_returns(rows, second))})
+        return figures
     figures = [{'metric': metric, 'value': _number(_value(rows, metric))}]
     if kind == 'count' and 'sales' in frame:  # "4 sipariş aldınız, toplam 1.410 TL"
         figures.append({'metric': 'sales', 'value': _number(rows.sales.sum())})
@@ -137,7 +170,7 @@ def _typical_range(metric, frame, day):
     stamp = pd.Timestamp(day)
     days = frame.date.dt.normalize()
     window = frame.loc[(days >= stamp - pd.Timedelta(days=BASELINE_DAYS)) & (days < stamp)]
-    daily = window.groupby(window.date.dt.normalize()).apply(lambda rows: _value(rows, metric))
+    daily = window.groupby(window.date.dt.normalize()).apply(lambda rows: _before_returns(rows, metric))
     if len(daily) < MIN_BASELINE_DAYS:
         return None
     rounding = _round if metric in ('orders', 'units') else _round_money
@@ -164,6 +197,39 @@ def _comparison(kind, item, frame, period, figures):
     if period['start'] == period['end']:
         return _typical_range(item['metric'], frame, period['start'])
     return None
+
+
+def _day_table(frame, period):
+    """O günün ürünleri, iadeler düşülmeden, tutara göre: 6 ürüne kadar hepsi, fazlası ilk 5 + "Diğer"."""
+    if 'product' not in frame or 'quantity' not in frame:
+        return None
+    rows = _in(frame, period['start'], period['end'])
+    sold = _sold(rows).groupby('product').agg(units=('quantity', 'sum'), sales=('sales', 'sum'))
+    if sold.empty:
+        return None
+    back = _returned_rows(rows).groupby('product').quantity.sum().abs()
+    sold = sold.assign(returned=back.reindex(sold.index, fill_value=0)).reset_index()
+    sold = sold.sort_values(['sales', 'product'], ascending=[False, True])
+    line = lambda label, part, products=1: {  # noqa: E731
+        'label': label, 'units': int(part.units.sum()), 'sales': _number(part.sales.sum()),
+        'returned_units': int(part.returned.sum()), 'products': products}
+    if len(sold) <= MAX_TABLE_ROWS:
+        table = [line(row['product'], sold.loc[[index]]) for index, row in sold.iterrows()]
+    else:
+        top, rest = sold.iloc[:MAX_TABLE_ROWS - 1], sold.iloc[MAX_TABLE_ROWS - 1:]
+        table = [line(row['product'], top.loc[[index]]) for index, row in top.iterrows()]
+        table.append(line(OTHER, rest, len(rest)))
+    return {'type': 'day_products', 'rows': table}
+
+
+def _day_returned(frame, period):
+    """O gün iade edilenler: adet, tutar (artı) ve tek ürünse adı."""
+    back = _returned_rows(_in(frame, period['start'], period['end']))
+    if back.empty:
+        return None
+    units = int(abs(back.quantity.sum())) if 'quantity' in back else len(back)
+    label = back['product'].iloc[0] if 'product' in back and back['product'].nunique() == 1 else None
+    return {'units': max(units, 1), 'sales': _number(abs(back.sales.sum())), 'label': label}
 
 
 def _days(span):
@@ -338,5 +404,7 @@ def select(item, v2_result, frame):
         'answer': figures, 'comparison': comparison, 'note': note, 'hidden_notes': hidden,
         'chart': None if state in ('outside_file', 'no_records') else _chart(kind, state, item, frame, figures,
                                                                             comparison),
+        **({'table': _day_table(frame, period), 'returned': _day_returned(frame, period)}
+           if state == 'ok' and _is_day(kind, item, period) else {}),
         'buttons': _buttons(kind, state, item, v2_result, note, hidden, figures),
     })

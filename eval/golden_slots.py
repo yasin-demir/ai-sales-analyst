@@ -6,6 +6,7 @@ hesaplanıp doğrulandı (13 Aralık 2026).
 
 Tanımlar:
   #13 normal aralık  önceki 28 günün (9 Kasım – 6 Aralık) günlük sipariş sayısının çeyrekleri (2,75 → 3, 4).
+  #13 gün            (17 Aralık) satış iadeler düşülmeden 1.530 TL / 9 adet; Kahve Fincanı 1 iade (120 TL) ayrı yuvada.
   #20 notlar         Kasım'da 100 TL üstü zarar eden iki ürün: Çaydanlık (−720) seçilir, Duvar Saati (−300) ayrıntıda.
   #31 dönem          tam aylar: Aralık 8 günlük olduğu için seride yok (file.end > period.end'den okunur).
   #31, #84 notlar    not eksik ay (Ağustos); cevabın dönemindeki zararlar (Çaydanlık, Duvar Saati) ayrıntıda.
@@ -30,9 +31,14 @@ AUGUST_MISSING = {'type': 'missing_months', 'months': ['2026-08']}
 EXPECTED = {
     13: {  # Dün kaç sipariş aldım?
         'kind': 'count', 'state': 'ok', 'period': {'start': '2026-12-07', 'end': '2026-12-07'}, 'file': FILE,
-        'answer': [{'metric': 'orders', 'value': 4}, {'metric': 'sales', 'value': 1410}],
+        'answer': [{'metric': 'orders', 'value': 4}, {'metric': 'sales', 'value': 1530}],
         'comparison': {'type': 'typical_range', 'metric': 'orders', 'low': 3, 'high': 4,
                        'basis': {'start': '2026-11-09', 'end': '2026-12-06'}},
+        'table': {'type': 'day_products', 'rows': [
+            {'label': 'Vazo', 'units': 3, 'sales': 780},
+            {'label': 'Kahve Fincanı', 'units': 5, 'sales': 600, 'returned_units': 1},
+            {'label': 'Çerçeve', 'units': 1, 'sales': 150}]},
+        'returned': {'units': 1, 'sales': 120, 'label': 'Kahve Fincanı'},
         'buttons': [{'action': 'show_orders'}],
     },
     20: {  # Geçen ay en çok satan 5 ürün hangisi?

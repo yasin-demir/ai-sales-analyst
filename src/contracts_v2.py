@@ -353,8 +353,43 @@ class Button(ContractModel):
         return self
 
 
+MAX_TABLE_ROWS = 6  # en fazla 6 ürün; daha çoksa ilk 5 + tek "Diğer" satırı
+
+
+class TableRow(ContractModel):
+    """Günün ürün tablosunda bir satır: iadeler düşülmeden adet ve tutar, ayrıca o gün iade edilen adet.
+    products: satırın topladığı ürün sayısı; 1'den büyükse satır "Diğer" satırıdır."""
+    label: Text
+    units: Annotated[int, Field(ge=0)]
+    sales: Number
+    returned_units: Annotated[int, Field(ge=0)] = 0
+    products: Annotated[int, Field(ge=1)] = 1
+
+
+class DayTable(ContractModel):
+    """Bir günün cevabının altındaki tablo (17 Aralık 2026 kalıbı): o gün satılan ürünler, tutara göre sıralı."""
+    type: Literal['day_products']
+    rows: Annotated[list[TableRow], Field(min_length=1, max_length=MAX_TABLE_ROWS)]
+
+    @model_validator(mode='after')
+    def other_last(self):
+        if any(row.products > 1 for row in self.rows[:-1]):
+            raise ValueError('Only the last row gathers other products.')
+        return self
+
+
+class Returned(ContractModel):
+    """Dönemde iade edilen: adet ve tutar (artı). label: iade tek üründense onun adı."""
+    units: Annotated[int, Field(ge=1)]
+    sales: Number
+    label: Text | None = None
+
+
 class Selection(ContractModel):
-    """Bir sonucun yuvaları. period: cevabın kapsadığı dönem (dosya dışıysa istenen dönem); file: dosyanın aralığı."""
+    """Bir sonucun yuvaları. period: cevabın kapsadığı dönem (dosya dışıysa istenen dönem); file: dosyanın aralığı.
+
+    Bir gün cevabı (17 Aralık 2026 kalıbı): satış iadeler düşülmeden; table o günün ürünleri, returned o gün iade
+    edilenler. İkisi yalnızca tek günlük sayı ve tutar cevabında bulunur."""
     kind: AnswerKind
     state: SelectionState
     period: Span
@@ -364,11 +399,16 @@ class Selection(ContractModel):
     note: Note | None = None
     hidden_notes: list[Note] = []
     chart: Chart | None = None
+    table: DayTable | None = None
+    returned: Returned | None = None
     buttons: Annotated[list[Button], Field(min_length=1, max_length=MAX_BUTTONS)]
 
     @model_validator(mode='after')
     def consistent(self):
         kind, state, answer = self.kind, self.state, self.answer
+        if (self.table is not None or self.returned is not None) and not (
+                state == 'ok' and kind in ('count', 'total') and self.period.start == self.period.end):
+            raise ValueError('A day table and returns belong to a one-day count or total answer.')
         # Durum yuvaları boşaltır.
         if state in ('outside_file', 'no_records'):
             if answer or self.comparison is not None or self.chart is not None:

@@ -845,6 +845,7 @@ def _slot_answer(results, v2, path, config, reference_date, details):
         details = 'Diğer notlar:\n' + '\n'.join(f'- {line}' for line in written['hidden']) + '\n\n' + details
     return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
             'chart': selection.chart.model_dump(mode='json') if selection.chart else None,
+            'table': selection.table.model_dump(mode='json') if selection.table else None,
             'selection': selection.model_dump(mode='json'), 'next_analysis': 'answer_details',
             'followup_details': {'text': details, 'phrases': list(DETAIL_PHRASES), 'kind': None}}, None
 

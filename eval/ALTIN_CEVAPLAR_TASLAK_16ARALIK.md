@@ -112,7 +112,7 @@ Düğme: `Nevresim Takımı'nın aylık satışı`
 
 ```text
 18 Kasım Çarşamba 4 siparişte 7 ürün sattınız: 5.030 TL.
-İyi bir gündü; normalde günde 1.300–3.300 TL satıyorsunuz.
+İyi bir gün; genelde günde 1.300–3.300 TL satıyorsunuz.
 Günü yukarı çeken tek bir Avize: 2.200 TL.
 ```
 Görsel: o günün ürün tablosu
@@ -132,8 +132,8 @@ Düğme: `Kasım'da en çok satan ürünler`
 
 ```text
 Dün, 7 Aralık Pazartesi, 4 siparişte 9 ürün sattınız: 1.530 TL.
-Sıradan bir gün.
-Bir Kahve Fincanı aynı gün iade edildi; elinizde 1.410 TL kaldı.
+Normal bir gün; genelde günde 1.200–4.100 TL satıyorsunuz.
+Bir Kahve Fincanı iade edildi; elinizde 1.410 TL kaldı.
 ```
 Görsel: o günün ürün tablosu
 
@@ -151,7 +151,7 @@ Düğme: `Son 7 günde en çok satanlar`
 ```text
 Dün, 7 Aralık Pazartesi, 4 sipariş aldınız: 9 ürün, 1.530 TL.
 Normal bir gün; genelde günde 3–4 sipariş alıyorsunuz.
-Bir Kahve Fincanı aynı gün iade edildi.
+Bir Kahve Fincanı iade edildi.
 ```
 Görsel: 2b'deki ürün tablosu.
 

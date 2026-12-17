@@ -49,12 +49,20 @@ notu cevapta yok (ayrıntıda ve dosya yüklenirken bir kez). "İki katından fa
 ## 1. Dün kaç sipariş aldım? (#13)
 **Niyet:** sayı
 
+17 Aralık 2026 kalıbı (TASLAK #3): satış iadeler düşülmeden, iade ayrı cümlede, altında o günün ürün tablosu
+(" · " satırları; web'de tablo olarak çizilir).
+
 ```text
-Dün (7 Aralık Pazartesi) 4 sipariş aldınız, toplam 1.410 TL.
-Normalde günde 3–4 sipariş alıyorsunuz.
+Dün, 7 Aralık Pazartesi, 4 sipariş aldınız: 9 ürün, 1.530 TL.
+Normal bir gün; genelde günde 3–4 sipariş alıyorsunuz.
+Bir Kahve Fincanı iade edildi.
+Vazo · 3 adet · 780 TL
+Kahve Fincanı · 5 adet, 1'i iade · 600 TL
+Çerçeve · 1 adet · 150 TL
+Toplam · 9 adet · 1.530 TL
 ```
 
-Olmazsa olmaz: `4 sipariş` · `1.410 TL` · `3–4 sipariş`
+Olmazsa olmaz: `4 sipariş` · `9 ürün` · `1.530 TL` · `3–4 sipariş` · `Kahve Fincanı iade edildi`
 
 Yasak: `Satılan ürünler` · `zarar` · `3,3`
 

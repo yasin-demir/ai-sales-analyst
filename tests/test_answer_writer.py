@@ -123,6 +123,29 @@ class OtherShapeTests(unittest.TestCase):
                              answer=[{'metric': 'profit', 'value': -150}])
         self.assertEqual(write(sel, {'request': {}}, TODAY)['text'], '5 Aralık Cumartesi günü 150 TL zarar ettiniz.')
 
+    def test_one_day_lines_verdict_returns_and_table(self):
+        day = {'start': '2026-11-18', 'end': '2026-11-18'}
+        rows = [{'label': f'Ürün {i}', 'units': 1, 'sales': 100 * (8 - i)} for i in range(1, 6)]
+        rows.append({'label': 'Diğer', 'units': 3, 'sales': 300, 'returned_units': 2, 'products': 3})
+        sel = self.selection(kind='total', state='ok', period=day,
+                             answer=[{'metric': 'sales', 'value': 2800}, {'metric': 'orders', 'value': 6}],
+                             comparison={'type': 'typical_range', 'metric': 'sales', 'low': 1300, 'high': 3300,
+                                         'basis': {'start': '2026-10-21', 'end': '2026-11-17'}},
+                             table={'type': 'day_products', 'rows': rows},
+                             returned={'units': 2, 'sales': 200})
+        self.assertEqual(write(sel, {'request': {}}, TODAY)['text'].splitlines(), [
+            '18 Kasım Çarşamba 6 siparişte 8 ürün sattınız: 2.800 TL.',
+            'Normal bir gün; genelde günde 1.300–3.300 TL satıyorsunuz.',
+            '2 ürün iade edildi; elinizde 2.600 TL kaldı.',
+            'Ürün 1 · 1 adet · 700 TL', 'Ürün 2 · 1 adet · 600 TL', 'Ürün 3 · 1 adet · 500 TL',
+            'Ürün 4 · 1 adet · 400 TL', 'Ürün 5 · 1 adet · 300 TL', "Diğer 3 ürün · 3 adet, 2'si iade · 300 TL",
+            'Toplam · 8 adet · 2.800 TL'])
+
+    def test_possessive_suffix_on_numbers(self):
+        from src.answer_writer import possessive
+        self.assertEqual([possessive(n) for n in (1, 2, 3, 6, 9, 10, 40)],
+                         ["1'i", "2'si", "3'ü", "6'sı", "9'u", "10'u", "40'ı"])
+
 
 class SlotAnswerTests(unittest.TestCase):
     @classmethod
