@@ -579,6 +579,82 @@ def _profit_lines(sel, today, unit):
     return lines + profit_table_lines(sel.table, unit)
 
 
+# --- para: hakediş ve kesintiler (17 Aralık kalıbı) -------------------------------------------------------------
+
+MONEY_METRICS = ('payout', 'commission', 'shipping', 'discounts', 'tax', 'store_fees')
+RECEIPT_LABELS = {'sales': 'Satış', 'returns': 'İadeler', 'commission': 'Komisyon', 'shipping': 'Kargo'}
+OTHER_FEE_WORDS = {'tax': 'stopaj', 'discounts': 'kupon', 'service': 'hizmet bedeli', 'advertising': 'reklam',
+                   'penalty': 'ceza', 'international': 'uluslararası hizmet', 'return_shipping': 'iade kargosu',
+                   'other': 'diğer kalemler'}
+NOT_PROFIT_LINE = 'Bu para kâr değil; ürünleri alırken ödediğiniz para henüz düşülmedi.'
+COST_SENTENCE = {'shipping': 'kargo gideriniz', 'discounts': 'kupon ve indirimleriniz', 'tax': 'kesilen stopaj',
+                 'store_fees': 'mağaza geneli kesintileriniz'}
+TAX_LINE = 'Stopaj yıl sonunda vergiden düşülür; kârınızdan gider olarak düşülmez.'
+BASIS_LINE = ('Para rakamları Trendyol ekstresinden, işlem tarihine göre; satış soruları sipariş tarihine göre sayıldığı '
+              'için aynı ayın satış rakamı bundan farklı görünebilir.')
+RATE_SAME_POINTS = 0.5
+
+
+def is_money(sel):
+    return sel.state == 'ok' and sel.kind == 'total' and sel.answer[0].metric in MONEY_METRICS
+
+
+def _lira(value, unit):
+    """Kuruşlu tutar: 60.729,80 TL."""
+    text = f'{abs(value):,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
+    return f'{"−" if value < 0 else ""}{text} {unit}'
+
+
+def money_table_lines(table, unit, total=None):
+    if table.type == 'receipt':
+        def name(row):
+            if row.label == 'other':
+                words = [OTHER_FEE_WORDS.get(item, item) for item in table.other_items]
+                return 'Diğer kesintiler' + (f': {", ".join(words)}' if words else '')
+            return RECEIPT_LABELS.get(row.label, row.label)
+        lines = [f'{name(row)} · {_lira(row.amount, unit)}' for row in table.rows]
+        return lines + ([f'Hesabınıza geçen · {_lira(total, unit)}'] if total is not None else [])
+    return [f'{f"{row.label} {row.products} ürün" if row.products > 1 else row.label} · {_lira(row.amount, unit)}'
+            for row in table.rows]
+
+
+def _money_lines(sel, today, unit):
+    metric, value = sel.answer[0].metric, sel.answer[0].value
+    when = _when(sel.period, today)
+    if metric == 'payout':
+        lines = [f"{when} Trendyol'dan {_lira(value, unit)} alacaksınız.", NOT_PROFIT_LINE]
+        return lines + (money_table_lines(sel.table, unit, value) if sel.table else [])
+    comp = sel.comparison
+    before = suffix(period_name(comp.before_period, today), 'loc') if comp is not None else None
+    if metric == 'commission':
+        first = f'{when} Trendyol {_lira(value, unit)} komisyon kesti'
+        first += f'; {before} {_lira(comp.before, unit)} kesmişti.' if comp is not None else '.'
+    else:
+        first = f'{when} {COST_SENTENCE[metric]} {_lira(value, unit)} oldu'
+        first += f'; {before} {_lira(comp.before, unit)} idi.' if comp is not None else '.'
+    lines = [first]
+    rate = sel.commission_rate
+    if rate is not None and comp is not None:
+        now, old = _percent(rate.after), _percent(rate.before)
+        if abs(rate.after - rate.before) < RATE_SAME_POINTS:
+            if significant('sales', comp.before, comp.after):
+                more = comp.after > comp.before
+                lines.append(f'{"Artış" if more else "Azalış"} oran değişikliğinden değil: oran iki dönemde de '
+                             f'{now}, sadece daha {"çok" if more else "az"} sattınız.')
+            else:
+                lines.append(f'Oran iki dönemde de {now}.')
+        else:
+            lines.append(f'Komisyon oranı {before} {old} idi, şimdi {now}.')
+    if metric == 'tax':
+        lines.append(TAX_LINE)
+    if sel.table is None:
+        return lines
+    rows = money_table_lines(sel.table, unit)
+    if len(sel.table.rows) > 1 and abs(sum(r.amount for r in sel.table.rows) - value) < 0.5:
+        rows.append(f'Toplam · {_lira(value, unit)}')  # ürünlere dağılan tutar metindekiyle aynıysa
+    return lines + rows
+
+
 # --- iade oranı (17 Aralık kalıbı) ------------------------------------------------------------------------------
 
 RATE_SAME = 0.5  # puan; bundan küçük oran farkı "aynı kaldı"
@@ -791,6 +867,8 @@ def write(sel, item, today, unit='TL'):
         lines = _day_lines(sel, today, unit)
     elif is_new_total(sel):
         lines = _period_lines(sel, today, unit)
+    elif is_money(sel):
+        lines = _money_lines(sel, today, unit)
     elif is_new_profit(sel):
         lines = _profit_lines(sel, today, unit)
     elif is_new_rate(sel):
@@ -809,5 +887,7 @@ def write(sel, item, today, unit='TL'):
               if not (is_new_profit(sel) and note.type == 'loss')]  # kâr cevabı zararları metinde yazdı
     if is_new_profit(sel):
         hidden.append(PROFIT_SOURCE)
+    if sel.state == 'ok' and sel.answer and sel.answer[0].metric in MONEY_METRICS:
+        hidden.append(BASIS_LINE)
     return {'text': '\n'.join(lines), 'buttons': [button_text(b, sel, today) for b in sel.buttons],
             'hidden': hidden}

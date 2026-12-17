@@ -461,6 +461,36 @@ class ProfitTable(ContractModel):
         return self
 
 
+class MoneyRow(ContractModel):
+    """Para tablosunda bir satır: fişte bir kalem (sales, returns, commission…) ya da üründe kesinti tutarı.
+    amount işaretli: fişte gelir artı, kesinti eksi; ürün tablosunda kesinti artı yazılır."""
+    label: Text
+    amount: Number
+    products: Annotated[int, Field(ge=1)] = 1
+
+
+class MoneyTable(ContractModel):
+    """Para cevabının tablosu (17 Aralık 2026 kalıbı). receipt: hakediş fişi (kalemler, sonu hakediş);
+    products: kesintinin ürünlere göre dağılımı, ilk 5 + Diğer."""
+    type: Literal['receipt', 'money_products']
+    rows: Annotated[list[MoneyRow], Field(min_length=1)]
+    other_items: list[Text] = []  # fişte "Diğer kesintiler" satırının topladığı kalemler (tax, discounts…)
+
+    @model_validator(mode='after')
+    def other_last(self):
+        if any(row.products > 1 for row in self.rows[:-1]):
+            raise ValueError('Only the last row gathers other products.')
+        if self.type == 'money_products' and len(self.rows) > MAX_TABLE_ROWS:
+            raise ValueError(f'A product table has at most {MAX_TABLE_ROWS} rows.')
+        return self
+
+
+class RatePair(ContractModel):
+    """Komisyonun satışa oranı (yüzde, bir ondalık): önceki ve şimdiki dönem."""
+    before: Number
+    after: Number
+
+
 class ChangeRow(ContractModel):
     """Kıyasta bir ürün: iki dönemde iadeler düşülmeden adet ve tutar."""
     label: Text
@@ -499,7 +529,8 @@ class Selection(ContractModel):
     note: Note | None = None
     hidden_notes: list[Note] = []
     chart: Chart | None = None
-    table: ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | ProfitTable | None = None
+    table: ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | ProfitTable | MoneyTable | None = None
+    commission_rate: RatePair | None = None
     returned: Returned | None = None
     standing: Literal['best', 'worst'] | None = None
     unfinished_month: Month | None = None  # trendde sorulan dönemin içinde olup henüz bitmediği için listede olmayan ay
@@ -514,7 +545,8 @@ class Selection(ContractModel):
         if self.returned is not None and not (state == 'ok' and kind in ('count', 'total', 'ratio')):
             raise ValueError('Returns belong to a count, total or return rate answer.')
         table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
-                      'returns': ('ratio',), 'profits': ('total',)}.get(
+                      'returns': ('ratio',), 'profits': ('total',), 'receipt': ('total',),
+                      'money_products': ('total',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None
         if self.table is not None and not (state == 'ok' and kind in table_kind):
             raise ValueError('A product table belongs to a count or total answer, a change table to a comparison, '

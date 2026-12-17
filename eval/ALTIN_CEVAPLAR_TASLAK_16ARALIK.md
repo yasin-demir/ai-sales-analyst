@@ -339,7 +339,7 @@ Görsel: fiş
 | İadeler | −4.500,00 TL |
 | Komisyon | −12.010,50 TL |
 | Kargo | −5.480,00 TL |
-| Diğer kesintiler: stopaj, kupon, hizmet bedeli, reklam | −1.849,70 TL |
+| Diğer kesintiler: kupon, hizmet bedeli, reklam, stopaj | −1.849,70 TL |
 | **Hesabınıza geçen** | **60.729,80 TL** |
 
 Düğme: `Kasım'da en çok iade gelen ürünler`
@@ -347,9 +347,11 @@ Düğme: `Kasım'da en çok iade gelen ürünler`
 ### 13. Geçen ay Trendyol ne kadar komisyon kesti? (#86) — para kalemi
 
 ```text
-Kasım'da Trendyol 12.010,50 TL komisyon kesti; Ekim'de 9.154,50 TL'ydi.
-Artış oran değişikliğinden değil: oran iki ayda da %15, sadece daha çok sattınız.
+Kasım'da Trendyol 12.010,50 TL komisyon kesti; Ekim'de 9.154,50 TL kesmişti.
+Artış oran değişikliğinden değil: oran iki dönemde de %14,2, sadece daha çok sattınız.
 ```
+Oran = ekstredeki komisyon ÷ ekstredeki satış. %15 değil %14,2: iade edilen ürünün komisyonu geri geliyor.
+Tablonun sonunda Toplam · 12.010,50 TL (ürünlere dağılan tutar metindekiyle aynıysa).
 Görsel: ürünlere göre komisyon tablosu, ilk 5 + Diğer (rakamlar kodlanırken eval para dosyasından alınır).
 
 Düğme: `Kasımda hesabıma ne geçti`

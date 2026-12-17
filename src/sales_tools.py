@@ -12,6 +12,7 @@ from .importing import order_options, parse_source_date, read_input
 from .answer_details import accepts_details, show_details
 from .answer_package import build_package, package_text
 from .answer_selection import load_frame, select as select_slots
+from .money_selection import select_money
 from .answer_v2 import build as build_v2
 from .answer_v2_text import coverage_notes, insufficient_text, no_records_text, outside_text
 from .answer_writer import write as write_slots
@@ -804,7 +805,7 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     if v2_error:
         result['v2_error'] = v2_error
     if present and slots:
-        slotted, slot_error = _slot_answer(results, v2, path, config, reference_date, text)
+        slotted, slot_error = _slot_answer(results, v2, path, config, reference_date, text, money_path)
         if slot_error:
             result['selection_error'] = slot_error
         if slotted:
@@ -828,13 +829,17 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     return result
 
 
-def _slot_answer(results, v2, path, config, reference_date, details):
+def _slot_answer(results, v2, path, config, reference_date, details, money_path=None):
     """Yuvalı cevap (answer_selection + answer_writer): model metin yazmaz. (alanlar, hata) — kapsam dışıysa alanlar None
     ve çağıran kısa sunuma ya da şablona döner. Seçilmeyen notlar ayrıntının başına yazılır: kaybolmaz."""
     if len(results) != 1 or not v2 or len(v2['results']) != 1:
         return None, None
     try:
-        selection = select_slots(results[0], v2['results'][0], load_frame(path, config))
+        if results[0]['metric'] in MONEY_METRICS:  # para ölçüleri ekstrenin para tablosundan
+            money = read_money_table(money_path) if money_path is not None else None
+            selection = select_money(results[0], v2['results'][0], money)
+        else:
+            selection = select_slots(results[0], v2['results'][0], load_frame(path, config))
     except ValueError as exc:  # sözleşmeye uymayan seçim bir hatadır: cevap düşmez, eval sayar
         return None, str(exc)
     if selection is None:
