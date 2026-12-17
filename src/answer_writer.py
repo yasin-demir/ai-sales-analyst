@@ -198,7 +198,7 @@ def _verdict(sel, today, unit):
     else:
         high = _amount(comp.metric, comp.high, unit)
         span = high if comp.low == comp.high else f'{_count(comp.low)}–{high}'
-        habit = f'{span} satıyorsunuz'
+        habit = f'{span} kâr ediyorsunuz' if comp.metric == 'profit' else f'{span} satıyorsunuz'
     return f'{lead}; genelde günde {habit}.'
 
 
@@ -515,6 +515,70 @@ def _trend_lines(sel, today, unit):
     return lines + month_table_lines(sel.table, unit)
 
 
+# --- kâr (17 Aralık kalıbı) ------------------------------------------------------------------------------------
+
+# Kâr bugün dosyanın kâr sütunundan geliyor: neyin düşüldüğünü bilmiyoruz. 12 Aralık kararı: bu not cevapta değil,
+# ayrıntıda (ve dosya yüklenirken bir kez). Maliyet girişi (Faz 4) gelince cevaba taslak #11b'deki satır girer:
+# "Ürün maliyeti, iadeler ve Trendyol kesintileri düşüldü; kira, maaş gibi giderleriniz dahil değil."
+PROFIT_SOURCE = 'Bu rakam dosyanızdaki kâr sütunundan; kira, maaş gibi giderler buna dahil olmayabilir.'
+
+
+def is_new_profit(sel):
+    return sel.state == 'ok' and sel.kind == 'total' and sel.table is not None and sel.table.type == 'profits'
+
+
+def _profit_amount(value, unit):
+    return f'{_amount("profit", abs(value), unit)} {"zarar" if value < 0 else "kâr"}'
+
+
+def profit_table_lines(table, unit):
+    """'Çaydanlık · 18 adet · −720 TL'; sonunda kâr toplamı (metindeki rakam)."""
+    def money(value):
+        return signed('profit', value, unit).replace('-', '−').lstrip('+')
+    lines = [f'{f"{row.label} {row.products} ürün" if row.products > 1 else row.label} · {_count(row.units)} adet · '
+             f'{money(row.profit)}' for row in table.rows]
+    if len(table.rows) > 1:
+        lines.append(f'Toplam · {_count(sum(r.units for r in table.rows))} adet · '
+                     f'{money(sum(r.profit for r in table.rows))}')
+    return lines
+
+
+def _loss_line(sel, unit):
+    """'İki ürün zarar ettiriyor: Çaydanlık her satışta 40 TL, Duvar Saati 25 TL.' Hepsi yazılır; dörtten çoksa en
+    büyüğü."""
+    losses = [n for n in [sel.note, *sel.hidden_notes] if n is not None and n.type == 'loss']
+    if not losses:
+        return None
+    units = {row.label: row.units for row in sel.table.rows if row.products == 1}
+    def each(note, first):
+        kept = units.get(note.label)
+        if kept and kept > 0:
+            return f'{note.label} {"her satışta " if first else ""}{_amount("profit", round(abs(note.value) / kept), unit)}'
+        return f'{note.label} toplam {_amount("profit", abs(note.value), unit)}'
+    count = {1: 'Bir', 2: 'İki', 3: 'Üç'}.get(len(losses))
+    if count is None:
+        return f'{len(losses)} ürün zarar ettiriyor; en çok {each(losses[0], True)}.'
+    return f'{count} ürün zarar ettiriyor: ' + ', '.join(each(n, i == 0) for i, n in enumerate(losses)) + '.'
+
+
+def _profit_lines(sel, today, unit):
+    value = sel.answer[0].value
+    day = sel.period.start == sel.period.end
+    head = _day_head(sel.period, today) if day else _when(sel.period, today)
+    first = f'{head} {_profit_amount(value, unit)} ettiniz'
+    comp = sel.comparison
+    if comp is not None and comp.type == 'change':
+        first += (f'; {suffix(period_name(comp.before_period, today), "loc")} '
+                  f'{_profit_amount(comp.before, unit)} etmiştiniz')
+    lines = [first + '.']
+    verdict = _verdict(sel, today, unit) if day else None
+    lines += [line for line in (verdict, _loss_line(sel, unit)) if line]
+    missing = sel.note if sel.note is not None and sel.note.type == 'missing_months' else None
+    if missing is not None:
+        lines.append(note_line(missing, sel, today, unit))
+    return lines + profit_table_lines(sel.table, unit)
+
+
 # --- iade oranı (17 Aralık kalıbı) ------------------------------------------------------------------------------
 
 RATE_SAME = 0.5  # puan; bundan küçük oran farkı "aynı kaldı"
@@ -727,6 +791,8 @@ def write(sel, item, today, unit='TL'):
         lines = _day_lines(sel, today, unit)
     elif is_new_total(sel):
         lines = _period_lines(sel, today, unit)
+    elif is_new_profit(sel):
+        lines = _profit_lines(sel, today, unit)
     elif is_new_rate(sel):
         lines = _rate_lines(sel, today, unit)
     elif is_new_trend(sel):
@@ -739,5 +805,9 @@ def write(sel, item, today, unit='TL'):
         lines = _answer_lines(sel, item['request'], today, unit)
         lines += [line for line in (_comparison_line(sel, today, unit),
                                     sel.note and note_line(sel.note, sel, today, unit)) if line]
+    hidden = [note_line(note, sel, today, unit) for note in sel.hidden_notes
+              if not (is_new_profit(sel) and note.type == 'loss')]  # kâr cevabı zararları metinde yazdı
+    if is_new_profit(sel):
+        hidden.append(PROFIT_SOURCE)
     return {'text': '\n'.join(lines), 'buttons': [button_text(b, sel, today) for b in sel.buttons],
-            'hidden': [note_line(note, sel, today, unit) for note in sel.hidden_notes]}
+            'hidden': hidden}

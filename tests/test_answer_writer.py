@@ -197,6 +197,26 @@ class OtherShapeTests(unittest.TestCase):
         down = same.model_copy(update={'comparison': same.comparison.model_copy(update={'before': 130})})
         self.assertEqual(write(down, {'request': {}}, TODAY)['text'].splitlines()[1], "Ekim'den 30 sipariş az.")
 
+    def test_profit_lines_name_every_loss_per_unit_and_keep_the_source_in_details(self):
+        sel = self.selection(kind='total', state='ok', period=NOV, answer=[{'metric': 'profit', 'value': 11855}],
+                             comparison={'type': 'change', 'metric': 'profit', 'before': 8215, 'after': 11855,
+                                         'before_period': OCT, 'after_period': NOV},
+                             note={'type': 'loss', 'label': 'Çaydanlık', 'value': -720},
+                             hidden_notes=[{'type': 'loss', 'label': 'Duvar Saati', 'value': -300}],
+                             table={'type': 'profits', 'rows': [
+                                 {'label': 'Çaydanlık', 'units': 18, 'profit': -720},
+                                 {'label': 'Duvar Saati', 'units': 12, 'profit': -300},
+                                 {'label': 'Diğer', 'units': 147, 'profit': 12875, 'products': 8}]},
+                             buttons=[{'action': 'show_products'}])
+        written = write(sel, {'request': {}}, TODAY)
+        self.assertEqual(written['text'].splitlines(), [
+            "Kasım'da 11.855 TL kâr ettiniz; Ekim'de 8.215 TL kâr etmiştiniz.",
+            'İki ürün zarar ettiriyor: Çaydanlık her satışta 40 TL, Duvar Saati 25 TL.',
+            'Çaydanlık · 18 adet · −720 TL', 'Duvar Saati · 12 adet · −300 TL',
+            'Diğer 8 ürün · 147 adet · 12.875 TL', 'Toplam · 177 adet · 11.855 TL'])
+        self.assertEqual(written['hidden'], ['Bu rakam dosyanızdaki kâr sütunundan; kira, maaş gibi giderler buna '
+                                             'dahil olmayabilir.'])
+
     def test_return_rate_lines(self):
         sel = self.selection(kind='ratio', state='ok', period=NOV,
                              answer=[{'metric': 'return_rate', 'value': 5.9}, {'metric': 'units', 'value': 188}],

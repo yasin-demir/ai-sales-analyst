@@ -133,9 +133,12 @@ class SelectorTests(unittest.TestCase):
     def test_return_rate_comparisons_keep_the_old_path(self):
         self.assertIsNone(self.selection({'metric': 'return_rate', 'period': _month(1), 'compare_to': _month(2)}))
 
-    def test_profit_totals_keep_no_table(self):  # kâr yeni kalıba sonra geçecek
+    def test_profit_total_compares_and_lists_losers_first(self):
         got = self.selection({'metric': 'profit', 'period': _month(1)})
-        self.assertIsNone(got.table)
+        self.assertEqual((got.answer[0].value, got.comparison.before), (11855, 8215))
+        self.assertEqual([(r.label, r.units, r.profit) for r in got.table.rows[:3]],
+                         [('Çaydanlık', 18, -720), ('Duvar Saati', 12, -300), ('Nevresim Takımı', 15, 3150)])
+        self.assertEqual((got.note.label, [n.label for n in got.hidden_notes]), ('Çaydanlık', ['Duvar Saati']))
         self.assertIsNone(got.returned)
 
     def test_shapes_outside_scope_return_none(self):

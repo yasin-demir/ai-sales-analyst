@@ -240,6 +240,30 @@ def _return_table(frame, period):
             + [line(OTHER, rest, len(rest))]}
 
 
+def _is_new_profit(kind, item, frame):
+    """17 Aralık kalıbıyla yazılan kâr toplamı: dosyada kâr, ürün ve adet varsa."""
+    return kind == 'total' and item['metric'] == 'profit' and {'profit', 'product', 'quantity'} <= set(frame.columns)
+
+
+def _profit_table(frame, period):
+    """Ürün başına kâr ve elde kalan adet (iadeler düşülmüş): zarar edenler üstte, ilk 5 + "Diğer"."""
+    rows = _in(frame, period['start'], period['end'])
+    by = rows.groupby('product').agg(units=('quantity', 'sum'), profit=('profit', 'sum')).rename_axis(
+        'product').reset_index()
+    if by.empty:
+        return None
+    losses = by.loc[by.profit < 0].sort_values(['profit', 'product'])
+    gains = by.loc[by.profit >= 0].sort_values(['profit', 'product'], ascending=[False, True])
+    ordered = pd.concat([losses, gains])
+    line = lambda label, part, products=1: {  # noqa: E731
+        'label': label, 'units': int(part.units.sum()), 'profit': _number(part.profit.sum()), 'products': products}
+    if len(ordered) <= MAX_TABLE_ROWS:
+        return {'type': 'profits', 'rows': [line(r['product'], ordered.loc[[i]]) for i, r in ordered.iterrows()]}
+    top, rest = ordered.iloc[:MAX_TABLE_ROWS - 1], ordered.iloc[MAX_TABLE_ROWS - 1:]
+    return {'type': 'profits', 'rows': [line(r['product'], top.loc[[i]]) for i, r in top.iterrows()]
+            + [line(OTHER, rest, len(rest))]}
+
+
 def _is_new_comparison(kind, item):
     """17 Aralık kalıbıyla yazılan kıyas: satış, sipariş, adet; iadeler düşülmeden."""
     return kind == 'comparison' and item['metric'] in DAY_METRICS
@@ -409,7 +433,7 @@ def _comparison(kind, item, frame, period, figures, file):
         return _change(item, frame, period)
     if period['start'] == period['end']:
         return _typical_range(item['metric'], frame, period['start'])
-    if _is_new_total(kind, item):
+    if _is_new_total(kind, item) or _is_new_profit(kind, item, frame):
         return _period_change(item, frame, period, file)
     return None
 
@@ -668,6 +692,8 @@ def select(item, v2_result, frame):
         **({'table': _rank_table(_ranked(item, frame, period)),
             'other_leader': _other_leader(item, frame, period, figures[0]['label'])}
            if state == 'ok' and _is_new_ranking(kind, item, frame) else {}),
+        **({'table': _profit_table(frame, period)}
+           if state == 'ok' and _is_new_profit(kind, item, frame) else {}),
         **({'table': _return_table(frame, period), 'returned': _returned(frame, period)}
            if state == 'ok' and kind == 'ratio' else {}),
         **({'table': _month_table(frame, period, item['metric']),

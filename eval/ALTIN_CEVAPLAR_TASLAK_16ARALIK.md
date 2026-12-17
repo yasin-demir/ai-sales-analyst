@@ -301,10 +301,13 @@ Düğme: `Ürün maliyetlerini gir`, `Kasımda hesabıma ne geçti`
 **b) Maliyet girilmişse (eval dosyasındaki kâr sütunuyla):**
 
 ```text
-Kasım'da 11.855 TL kâr ettiniz; Ekim'de 8.215 TL'ydi.
+Kasım'da 11.855 TL kâr ettiniz; Ekim'de 8.215 TL kâr etmiştiniz.
 Ürün maliyeti, iadeler ve Trendyol kesintileri düşüldü; kira, maaş gibi giderleriniz dahil değil.
 İki ürün zarar ettiriyor: Çaydanlık her satışta 40 TL, Duvar Saati 25 TL.
 ```
+Kod bugün 2. satırı yazmaz: eval dosyasındaki kâr sütununa neyin düşüldüğünü bilmiyoruz ve 12 Aralık kararıyla
+"kâr sütunundan" notu cevapta değil, ayrıntıdadır. Bu satır maliyet girişiyle (Faz 4) gelir.
+Tablo sonunda kâr toplamı: Toplam · 177 adet · 11.855 TL.
 Görsel: ürün başına kâr, zarar edenler üstte
 
 | Ürün | Adet | Kâr |

@@ -440,6 +440,27 @@ class ReturnTable(ContractModel):
         return self
 
 
+class ProfitRow(ContractModel):
+    """Kâr tablosunda bir ürün: iadeler düşüldükten sonra elde kalan adet ve kâr (eksi = zarar)."""
+    label: Text
+    units: int
+    profit: Number
+    products: Annotated[int, Field(ge=1)] = 1
+
+
+class ProfitTable(ContractModel):
+    """Kâr cevabının tablosu (17 Aralık 2026 kalıbı): zarar edenler üstte (büyük zarar önce), sonra kâra göre;
+    ilk 5 + Diğer."""
+    type: Literal['profits']
+    rows: Annotated[list[ProfitRow], Field(min_length=1, max_length=MAX_TABLE_ROWS)]
+
+    @model_validator(mode='after')
+    def other_last(self):
+        if any(row.products > 1 for row in self.rows[:-1]):
+            raise ValueError('Only the last row gathers other products.')
+        return self
+
+
 class ChangeRow(ContractModel):
     """Kıyasta bir ürün: iki dönemde iadeler düşülmeden adet ve tutar."""
     label: Text
@@ -478,7 +499,7 @@ class Selection(ContractModel):
     note: Note | None = None
     hidden_notes: list[Note] = []
     chart: Chart | None = None
-    table: ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | None = None
+    table: ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | ProfitTable | None = None
     returned: Returned | None = None
     standing: Literal['best', 'worst'] | None = None
     unfinished_month: Month | None = None  # trendde sorulan dönemin içinde olup henüz bitmediği için listede olmayan ay
@@ -493,7 +514,7 @@ class Selection(ContractModel):
         if self.returned is not None and not (state == 'ok' and kind in ('count', 'total', 'ratio')):
             raise ValueError('Returns belong to a count, total or return rate answer.')
         table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
-                      'returns': ('ratio',)}.get(
+                      'returns': ('ratio',), 'profits': ('total',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None
         if self.table is not None and not (state == 'ok' and kind in table_kind):
             raise ValueError('A product table belongs to a count or total answer, a change table to a comparison, '
