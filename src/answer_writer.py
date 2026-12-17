@@ -377,7 +377,7 @@ def _named(span, today, case):
     word = _relative(span, today)
     if word is None:
         return suffix(period_name(span, today), case)
-    return word + {'loc': '', 'abl': 'dan', 'ins': 'la', 'dat': 'a'}[case]
+    return word + {'loc': '', 'abl': 'dan', 'ins': 'la', 'dat': 'a', 'gen': 'ın'}[case]
 
 
 def _did_count(metric, value, unit, more, thing='ürün'):
@@ -748,6 +748,125 @@ def _money_lines(sel, today, unit):
     return lines + rows
 
 
+# --- kâr marjı ve ortalama sipariş tutarı (17 Aralık kalıbı) -------------------------------------------------------
+
+MARGIN_SAME = 1.0  # puan; bundan küçük marj farkı "hemen hemen aynı"
+MARGIN_BASIS = ('Kâr iadeler düşülerek hesaplanıyor; kâr marjı da iadelerden sonra kalan satışa göre, bu yüzden '
+                'satış rakamı "ne kadar sattım" cevabındakinden düşük.')
+
+
+def is_ratio_answer(sel):
+    return sel.state == 'ok' and sel.basis is not None
+
+
+def _points(value):
+    return f'{abs(value):.1f}'.replace('.', ',').removesuffix(',0')
+
+
+def _lira_round(value, unit):
+    return _amount('sales', round(value), unit)
+
+
+def _margin_side(head, basis, unit, past=False):
+    """'Kasım'da 80.070 TL satıştan 11.855 TL kâr ettiniz.' · geçmiş dönem: '… etmiştiniz.'"""
+    return (f'{head} {_amount("sales", basis.sales, unit)} satıştan {_profit_amount(basis.profit, unit)} '
+            f'{"etmiştiniz" if past else "ettiniz"}.')
+
+
+def _aov_side(head, basis, unit, past=False):
+    """'Kasım'da 105 siparişte 84.570 TL sattınız.' · geçmiş dönem: '… satmıştınız.'"""
+    return (f'{head} {_count(basis.orders)} siparişte {_amount("sales", basis.sales, unit)} '
+            f'{"satmıştınız" if past else "sattınız"}.')
+
+
+def margin_table_lines(table, unit):
+    """'Çaydanlık · 10.800 TL · −720 TL · −%6,7'; sonunda toplam (metindeki rakamlar)."""
+    def line(label, sales, profit):
+        pct = _percent(profit * 100 / sales) if sales else '—'
+        money = signed('profit', profit, unit).replace('-', '−').lstrip('+')
+        return f'{label} · {_amount("sales", sales, unit)} · {money} · {pct.replace("-", "−")}'
+    lines = [line(f'{row.label} {row.products} ürün' if row.products > 1 else row.label, row.sales, row.profit)
+             for row in table.rows]
+    if len(table.rows) > 1:
+        lines.append(line('Toplam', sum(r.sales for r in table.rows), sum(r.profit for r in table.rows)))
+    return lines
+
+
+def _ratio_change_line(sel, today, unit):
+    """Önceki eşit dönemle: 'Ekim'den 1,3 puan yüksek; Ekim'de marjınız %13,5 idi.' ·
+    'Ekim'le hemen hemen aynı; Ekim'de sipariş başına 834 TL idi.'"""
+    comp, metric = sel.comparison, sel.answer[0].metric
+    if comp is None:
+        return None
+    name = period_name(comp.before_period, today)
+    if metric == 'margin':
+        diff = round(comp.after, 1) - round(comp.before, 1)
+        tail = f'{suffix(name, "loc")} marjınız {_percent(comp.before)} idi'
+        if abs(diff) < MARGIN_SAME:
+            return f'{suffix(name, "ins")} hemen hemen aynı; {tail}.'
+        return f'{suffix(name, "abl")} {_points(diff)} puan {"yüksek" if diff > 0 else "düşük"}; {tail}.'
+    tail = f'{suffix(name, "loc")} sipariş başına {_lira_round(comp.before, unit)} idi'
+    if not significant(metric, comp.before, comp.after):
+        return f'{suffix(name, "ins")} hemen hemen aynı; {tail}.'
+    diff = round(comp.after) - round(comp.before)
+    return f'{suffix(name, "abl")} {_lira_round(abs(diff), unit)} {"fazla" if diff > 0 else "az"}; {tail}.'
+
+
+def _ratio_lines(sel, today, unit):
+    """Tek dönem: oran ve dayandığı rakamlar · önceki dönem · zarar edenler ya da iadelerden sonrası · tablo."""
+    metric, value, basis = sel.answer[0].metric, sel.answer[0].value, sel.basis
+    head = _scoped(_when(sel.period, today), sel)
+    if metric == 'margin':
+        first = (f'{head} kâr marjınız {_percent(value)}: {_amount("sales", basis.sales, unit)} satıştan '
+                 f'{_profit_amount(basis.profit, unit)} ettiniz.')
+        third = _loss_line(sel, unit) if sel.table is not None else None
+    else:
+        first = (f'{head} sipariş başına ortalama {_lira_round(value, unit)} sattınız: {_count(basis.orders)} '
+                 f'siparişte {_amount("sales", basis.sales, unit)}.')
+        third = (f'İadeler düşülünce sipariş başına {_lira_round((basis.sales - sel.returned.sales) / basis.orders, unit)} '
+                 'kalıyor.' if sel.returned is not None else None)
+    missing = sel.note if sel.note is not None and sel.note.type == 'missing_months' else None
+    lines = [first] + [line for line in (_ratio_change_line(sel, today, unit), third,
+                                         missing and note_line(missing, sel, today, unit)) if line]
+    return lines + (margin_table_lines(sel.table, unit) if sel.table is not None else [])
+
+
+def _ratio_comparison_lines(sel, today, unit):
+    """İki dönem: 'Kasım'da kâr marjınız %14,8; Ekim'e göre 1,3 puan yüksek (%13,5).' · 'Bu ay ilk 8 günde sipariş
+    başına ortalama 705 TL sattınız; geçen ayın aynı günleriyle hemen hemen aynı (733 TL).' · iki dönemin rakamları."""
+    comp, metric = sel.comparison, sel.answer[0].metric
+    asked = comp.asked_period or comp.before_period
+    relative = _relative(comp.after_period, today) and _relative(asked, today)
+    named = lambda span, case: _named(span, today, case) if relative else suffix(period_name(span, today), case)  # noqa: E731
+    after_loc = named(comp.after_period, 'loc')
+    lead = _scoped(after_loc[:1].upper() + after_loc[1:], sel)
+    days = _days(comp.after_period)
+    within = '' if comp.asked_period is None else 'ilk günde ' if days == 1 else f'ilk {days} günde '
+    # Kıyaslanan taraf: 'Ekim'e göre' / 'Ekim'le'; gün sayısı farklıysa 'geçen ayın aynı günlerine göre' / '…günleriyle'
+    if comp.asked_period is None:
+        to, same = f'{named(asked, "dat")} göre', named(asked, 'ins')
+    else:
+        to, same = f'{named(asked, "gen")} aynı günlerine göre', f'{named(asked, "gen")} aynı günleriyle'
+    if metric == 'margin':
+        diff = round(comp.after, 1) - round(comp.before, 1)
+        move = (f'{same} hemen hemen aynı' if abs(diff) < MARGIN_SAME else
+                f'{to} {_points(diff)} puan {"yüksek" if diff > 0 else "düşük"}')
+        first = f'{lead} {within}kâr marjınız {_percent(comp.after)}; {move} ({_percent(comp.before)}).'
+        side = _margin_side
+    else:
+        diff = round(comp.after) - round(comp.before)
+        move = (f'{same} hemen hemen aynı' if not significant(metric, comp.before, comp.after) else
+                f'{to} {_lira_round(abs(diff), unit)} {"fazla" if diff > 0 else "az"}')
+        first = (f'{lead} {within}sipariş başına ortalama {_lira_round(comp.after, unit)} sattınız; {move} '
+                 f'({_lira_round(comp.before, unit)}).')
+        side = _aov_side
+    lines = [first, side(suffix(period_name(comp.after_period, today), 'loc'), sel.basis, unit),
+             side(suffix(period_name(comp.before_period, today), 'loc'), sel.before_basis, unit, past=True)]
+    if sel.note is not None and sel.note.type == 'missing_months':
+        lines.append(note_line(sel.note, sel, today, unit))
+    return lines
+
+
 # --- iade oranı (17 Aralık kalıbı) ------------------------------------------------------------------------------
 
 RATE_SAME = 0.5  # puan; bundan küçük oran farkı "aynı kaldı"
@@ -960,6 +1079,8 @@ def write(sel, item, today, unit='TL'):
         lines = _day_lines(sel, today, unit)
     elif is_new_total(sel):
         lines = _period_lines(sel, today, unit)
+    elif is_ratio_answer(sel):
+        lines = (_ratio_comparison_lines if sel.kind == 'comparison' else _ratio_lines)(sel, today, unit)
     elif is_changes(sel):
         lines = _changes_lines(sel, today, unit)
     elif is_money(sel):
@@ -978,10 +1099,13 @@ def write(sel, item, today, unit='TL'):
         lines = _answer_lines(sel, item['request'], today, unit)
         lines += [line for line in (_comparison_line(sel, today, unit),
                                     sel.note and note_line(sel.note, sel, today, unit)) if line]
+    margin = is_ratio_answer(sel) and sel.answer[0].metric == 'margin'
     hidden = [note_line(note, sel, today, unit) for note in sel.hidden_notes
-              if not (is_new_profit(sel) and note.type == 'loss')]  # kâr cevabı zararları metinde yazdı
-    if is_new_profit(sel):
+              if not ((is_new_profit(sel) or margin) and note.type == 'loss')]  # kâr cevabı zararları metinde yazdı
+    if is_new_profit(sel) or margin:
         hidden.append(PROFIT_SOURCE)
+    if margin:
+        hidden.append(MARGIN_BASIS)
     if sel.state == 'ok' and sel.answer and sel.answer[0].metric in MONEY_METRICS:
         hidden.append(BASIS_LINE)
     return {'text': '\n'.join(lines), 'buttons': [button_text(b, sel, today) for b in sel.buttons],

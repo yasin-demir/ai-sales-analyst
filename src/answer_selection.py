@@ -25,6 +25,10 @@ süzülmüş gelir (çağıran süzülmüş config'le load_frame); file dosyanı
 "dosyada kayıt yok" değildir: eksik ay notu yazılmaz; en iyi / en zayıf ay da söylenmez. Tek gün, boş ya da dosya dışı
 sonuç ve diğer türler eski yolda.
 
+Kâr marjı ve ortalama sipariş tutarı (17 Aralık 2026): tek dönem ve kıyas (süzgeçli de). Marj = kâr ÷ iadelerden sonra
+kalan satış (kâr iadeler düşülmüş olduğu için aynı taban); ortalama sipariş tutarı iadeler düşülmeden (satış ÷ sipariş),
+iadelerden sonrası ayrı cümlede. Sıralama, trend ve eksik veriyle kıyas eski yolda.
+
 Kapsam: ayrıştırmasız, sales/orders/units/profit; sıralamalı kıyas, oranlar, "yalnızca zarardakiler"
 (only) sıralamaları, boş sıralamalar ve sipariş biçimi ayarlı dosyalar henüz yok. Kapsam dışında None döner: çağıran eski yolu kullanır.
 """
@@ -40,7 +44,9 @@ from .importing import order_options, prepare, read_input
 
 BASELINE_DAYS = 28
 MIN_BASELINE_DAYS = 7
-METRICS = {'sales', 'orders', 'units', 'profit', 'return_rate'}
+METRICS = {'sales', 'orders', 'units', 'profit', 'return_rate', 'margin', 'avg_order_value'}
+RATIO_METRICS = ('margin', 'avg_order_value')
+MARGIN_SAME_POINTS = 1.0  # kâr marjında bundan küçük fark "hemen hemen aynı"
 COLUMN = {'sales': 'sales', 'units': 'quantity', 'profit': 'profit'}
 DAY_METRICS = {'sales', 'orders', 'units'}
 OTHER = 'Diğer'
@@ -67,7 +73,9 @@ def _round_money(value):
 
 
 def _number(value):
-    """Tam sayı olan değerler int (sözleşme katı tip ister; 1410.0 yerine 1410)."""
+    """Tam sayı olan değerler int (sözleşme katı tip ister; 1410.0 yerine 1410). None (hesaplanamayan oran) aynen."""
+    if value is None:
+        return None
     value = float(value)
     return int(value) if value.is_integer() else value
 
@@ -353,13 +361,15 @@ def _kind(request):
         return 'trend'
     if request.get('group_by'):
         return 'ranking'
-    if request['metric'] == 'return_rate':
+    if request['metric'] in ('return_rate', *RATIO_METRICS):
         return 'ratio'
     return 'count' if request['metric'] in ('orders', 'units') else 'total'
 
 
 def _filtered_ok(kind, item, frame, state):
     """Süzgeçli soru yeni kalıpta mı: cevaplanmış tek dönem toplamı (birden uzun dönem) ya da kıyas."""
+    if item['metric'] in RATIO_METRICS:
+        return True  # _select_ratio kendi denetler
     if state != 'ok' or item['period']['start'] == item['period']['end']:
         return False
     if kind == 'total' and item['metric'] == 'profit':
@@ -383,7 +393,8 @@ def _one_product(frame):
 def _supported(request, frame):
     if request.get('breakdown') or request['metric'] not in METRICS:
         return False
-    if request.get('filters') and (request.get('group_by') or _kind(request) not in ('count', 'total', 'comparison')):
+    if request.get('filters') and (request.get('group_by') or _kind(request) not in ('count', 'total', 'comparison')
+                                   and request['metric'] not in RATIO_METRICS):
         return False
     if _is_changes(request):
         return frame is not None and {'date', 'product', 'quantity', 'sales'} <= set(frame.columns)
@@ -394,6 +405,9 @@ def _supported(request, frame):
     if request['metric'] == 'return_rate':  # 17 Aralık: yalnızca tek dönemin oranı; kıyas ve döküm eski yolda
         return (not request.get('group_by') and 'compare_to' not in request and frame is not None
                 and {'date', 'quantity', 'sales', 'product'} <= set(frame.columns))
+    if request['metric'] in RATIO_METRICS:  # 17 Aralık: tek dönem ve kıyas; sıralama ve trend eski yolda
+        needed = {'date', 'sales', 'profit'} if request['metric'] == 'margin' else {'date', 'sales', 'order_id'}
+        return not request.get('group_by') and frame is not None and needed <= set(frame.columns)
     needed = 'order_id' if request['metric'] == 'orders' else COLUMN[request['metric']]
     return frame is not None and 'date' in frame and needed in frame
 
@@ -574,6 +588,106 @@ def _select_changes(item, v2_result, frame, state, file):
                         change)})
 
 
+# --- kâr marjı ve ortalama sipariş tutarı (17 Aralık kalıbı) -------------------------------------------------------
+
+def _basis(rows, metric):
+    """Oranın dayandığı rakamlar ya da (payda sıfırsa) None. Marj: kâr ve iadelerden sonra kalan satış; ortalama
+    sipariş tutarı: iadeler düşülmeden satış ve sipariş."""
+    if metric == 'margin':
+        sales = rows.sales.sum()
+        return {'sales': _number(sales), 'profit': _number(rows.profit.sum())} if sales > 0 else None
+    sold = _sold(rows)
+    orders = sold.order_id.nunique()
+    return {'sales': _number(sold.sales.sum()), 'orders': int(orders)} if orders else None
+
+
+def _ratio(rows, metric):
+    basis = _basis(rows, metric)
+    if basis is None:
+        return None
+    if metric == 'margin':
+        return _number(round(basis['profit'] * 100 / basis['sales'], 2))
+    return _number(round(basis['sales'] / basis['orders'], 2))
+
+
+def _margin_table(frame, period):
+    """Ürün başına satış ve kâr (iadeler düşülmüş): zarar edenler üstte, ilk 5 + "Diğer"."""
+    if 'product' not in frame or 'quantity' not in frame:
+        return None
+    rows = _in(frame, period['start'], period['end'])
+    by = rows.groupby('product').agg(units=('quantity', 'sum'), sales=('sales', 'sum'),
+                                     profit=('profit', 'sum')).rename_axis('product').reset_index()
+    if by.empty:
+        return None
+    losses = by.loc[by.profit < 0].sort_values(['profit', 'product'])
+    gains = by.loc[by.profit >= 0].sort_values(['profit', 'product'], ascending=[False, True])
+    ordered = pd.concat([losses, gains])
+    line = lambda label, part, products=1: {  # noqa: E731
+        'label': label, 'units': int(part.units.sum()), 'sales': _number(part.sales.sum()),
+        'profit': _number(part.profit.sum()), 'products': products}
+    if len(ordered) <= MAX_TABLE_ROWS:
+        return {'type': 'margins', 'rows': [line(r['product'], ordered.loc[[i]]) for i, r in ordered.iterrows()]}
+    top, rest = ordered.iloc[:MAX_TABLE_ROWS - 1], ordered.iloc[MAX_TABLE_ROWS - 1:]
+    return {'type': 'margins', 'rows': [line(r['product'], top.loc[[i]]) for i, r in top.iterrows()]
+            + [line(OTHER, rest, len(rest))]}
+
+
+def _missing_note(item, v2_result, period):
+    """Eksik ay ya da dosya dışı kalan aylar notu (süzgeçte kayıtsız ay dosyanın eksiği değil)."""
+    missing = set(v2_result['coverage']['months_without_records'])
+    if v2_result.get('compare_coverage'):
+        missing |= set(v2_result['compare_coverage']['months_without_records'])
+    if item.get('filters'):
+        missing = set()
+    outside = sorted(set(v2_result['coverage']['months_outside_file']) - set(_months(period['start'], period['end'])))
+    return {'type': 'missing_months', 'months': sorted(missing), 'outside_file': outside} if (
+        missing or outside) else None
+
+
+def _select_ratio(item, v2_result, frame, state, file):
+    """Kâr marjı ve ortalama sipariş tutarı: tek dönem (önceki eşit dönemle) ya da iki dönem kıyası."""
+    if state != 'ok':
+        return None  # dosya dışı, kayıt yok, eksik veriyle kıyas: eski yol nedenini söyler
+    metric = item['metric']
+    period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
+    rows = _in(frame, period['start'], period['end'])
+    basis, value = _basis(rows, metric), _ratio(rows, metric)
+    if basis is None:
+        return None
+    answer = [{'metric': metric, 'value': value}]
+    note = _missing_note(item, v2_result, period)
+    fields = {'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']), 'answer': answer,
+              'basis': basis, 'scope': _scope(item)}
+    if 'compare_to' in item:
+        change = _change(item, frame, period, value=lambda part: _ratio(part, metric))
+        if change is None or change['before'] is None:
+            return None
+        before = change['before_period']
+        fields.update(before_basis=_basis(_in(frame, before['start'], before['end']), metric))
+        return Selection.model_validate({
+            **fields, 'kind': 'comparison', 'comparison': change, 'note': note,
+            'chart': _chart('comparison', 'ok', item, frame, answer, change),
+            'buttons': [{'action': 'show_changed_products' if metric == 'margin' else 'show_orders'}]})
+    comparison = None
+    before = _previous(period, file)
+    if before is not None:
+        old = _ratio(_in(frame, before['start'], before['end']), metric)
+        if old is not None:
+            comparison = {'type': 'change', 'metric': metric, 'before': old, 'after': value,
+                          'before_period': before, 'after_period': period}
+    # Notlar: eksik ay önce, sonra zarar edenler (marjda metin hepsini yazar, ayrıntıya gitmez).
+    candidates = ([note] if note else []) + (sorted(_loss_notes(frame, period), key=note_rank)
+                                             if metric == 'margin' else [])
+    losses = [n for n in candidates if n['type'] == 'loss']
+    return Selection.model_validate({
+        **fields, 'kind': 'ratio', 'comparison': comparison, 'note': candidates[0] if candidates else None,
+        'hidden_notes': candidates[1:],
+        'table': _margin_table(frame, period) if metric == 'margin' else None,
+        'returned': _returned(frame, period) if metric == 'avg_order_value' else None,
+        'buttons': ([{'action': 'show_products'}] + ([{'action': 'show_loss_products'}] if losses else [])
+                    if metric == 'margin' else [{'action': 'show_orders'}])})
+
+
 def _returned(frame, period):
     """Dönemde iade edilenler: adet, tutar (artı) ve tek ürünse adı."""
     back = _returned_rows(_in(frame, period['start'], period['end']))
@@ -593,16 +707,18 @@ def _complete_month(span):
         and span['start'][:7] == span['end'][:7]
 
 
-def _change(item, frame, period):
+def _change(item, frame, period, value=None):
     """Eski → yeni. Gün sayısı farklıysa (iki tam ay hariç) kıyas, sorulan dönemin aynı uzunluktaki başıyla yapılır:
-    8 günlük Aralık 30 günlük Kasım'la değil, 1–8 Kasım'la. Şimdiki dönem daha uzunsa None (seçim yok)."""
+    8 günlük Aralık 30 günlük Kasım'la değil, 1–8 Kasım'la. Şimdiki dönem daha uzunsa None (seçim yok).
+    value: dönemin satırlarından rakam (oranlarda _ratio); verilmezse ölçünün kendi toplamı."""
     before = _span(item['compare_to']['start'], item['compare_to']['end'])
-    new = _is_new_comparison('comparison', item)
+    new = value is not None or _is_new_comparison('comparison', item)
     row = {'previous': 0, 'current': 0} if new else item['comparison']['rows'][0]  # yeni kalıp kendisi toplar
     change = {'type': 'change', 'metric': item['metric'], 'before': _number(row['previous']),
               'after': _number(row['current']), 'before_period': before, 'after_period': period}
-    value = (lambda rows: _before_returns(rows, item['metric'])) if new else (  # noqa: E731
-        lambda rows: _value(rows, item['metric']))
+    if value is None:
+        value = (lambda rows: _before_returns(rows, item['metric'])) if new else (  # noqa: E731
+            lambda rows: _value(rows, item['metric']))
     if new:
         change.update(before=_number(value(_in(frame, before['start'], before['end']))),
                       after=_number(value(_in(frame, period['start'], period['end']))))
@@ -759,6 +875,8 @@ def select(item, v2_result, frame):
     file = v2_result['coverage']['file']
     if _is_changes(request):
         return _select_changes(item, v2_result, frame, state, file)
+    if item['metric'] in RATIO_METRICS:
+        return _select_ratio(item, v2_result, frame, state, file)
     if state in ('outside_file', 'no_records'):
         period = v2_result['coverage']['requested']
         figures, comparison = [], None

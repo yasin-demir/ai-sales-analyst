@@ -485,6 +485,35 @@ class MoneyTable(ContractModel):
         return self
 
 
+class MarginRow(ContractModel):
+    """Kâr marjı tablosunda bir ürün: iadeler düşüldükten sonra elde kalan adet, satış ve kâr (eksi = zarar)."""
+    label: Text
+    units: int
+    sales: Number
+    profit: Number
+    products: Annotated[int, Field(ge=1)] = 1
+
+
+class MarginTable(ContractModel):
+    """Kâr marjı cevabının tablosu (17 Aralık 2026 kalıbı): zarar edenler üstte, sonra kâra göre; ilk 5 + Diğer."""
+    type: Literal['margins']
+    rows: Annotated[list[MarginRow], Field(min_length=1, max_length=MAX_TABLE_ROWS)]
+
+    @model_validator(mode='after')
+    def other_last(self):
+        if any(row.products > 1 for row in self.rows[:-1]):
+            raise ValueError('Only the last row groups other products.')
+        return self
+
+
+class RatioBasis(ContractModel):
+    """Oranın dayandığı rakamlar (17 Aralık 2026). Kâr marjı: kâr ve iadelerden sonra kalan satış. Ortalama sipariş
+    tutarı: iadeler düşülmeden satış ve sipariş sayısı."""
+    sales: Number
+    profit: Number | None = None
+    orders: Annotated[int, Field(ge=1)] | None = None
+
+
 class RatePair(ContractModel):
     """Komisyonun satışa oranı (yüzde, bir ondalık): önceki ve şimdiki dönem."""
     before: Number
@@ -535,7 +564,8 @@ class Selection(ContractModel):
     note: Note | None = None
     hidden_notes: list[Note] = []
     chart: Chart | None = None
-    table: ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | ProfitTable | MoneyTable | None = None
+    table: (ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | ProfitTable | MoneyTable | MarginTable
+            | None) = None
     commission_rate: RatePair | None = None
     returned: Returned | None = None
     standing: Literal['best', 'worst'] | None = None
@@ -546,6 +576,9 @@ class Selection(ContractModel):
     movers: Annotated[int, Field(ge=0)] | None = None
     # Süzgeçli soru (17 Aralık): bölge, kategori, ürün; cevabın ilk satırı süzgeci söyler.
     scope: list[ScopeFilter] = []
+    # Kâr marjı ve ortalama sipariş tutarı (17 Aralık): oranın dayandığı rakamlar; kıyasta önceki dönemin de.
+    basis: RatioBasis | None = None
+    before_basis: RatioBasis | None = None
     buttons: Annotated[list[Button], Field(min_length=1, max_length=MAX_BUTTONS)]
 
     @model_validator(mode='after')
@@ -556,7 +589,7 @@ class Selection(ContractModel):
         if self.returned is not None and not (state == 'ok' and kind in ('count', 'total', 'ratio')):
             raise ValueError('Returns belong to a count, total or return rate answer.')
         table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
-                      'returns': ('ratio',), 'profits': ('total',), 'receipt': ('total',),
+                      'returns': ('ratio',), 'margins': ('ratio',), 'profits': ('total',), 'receipt': ('total',),
                       'money_products': ('total',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None
         if self.table is not None and not (state == 'ok' and kind in table_kind):
@@ -565,7 +598,13 @@ class Selection(ContractModel):
         if (self.direction is None) != (self.movers is None) or (
                 self.direction is not None and not (state == 'ok' and kind == 'comparison')):
             raise ValueError('Direction and movers come together, in a comparison.')
-        if self.scope and not (state == 'ok' and kind in ('count', 'total', 'comparison')):
+        ratio = answer[0].metric if answer and answer[0].metric in ('margin', 'avg_order_value') else None
+        if (self.basis is not None or self.before_basis is not None) and not (
+                state == 'ok' and ratio and kind in ('ratio', 'comparison') and self.basis is not None):
+            raise ValueError('A ratio basis belongs to an answered margin or average order value.')
+        if (self.before_basis is None) != (kind != 'comparison') and self.basis is not None:
+            raise ValueError('A ratio comparison carries both bases; a single ratio only its own.')
+        if self.scope and not (state == 'ok' and kind in ('count', 'total', 'comparison', 'ratio')):
             raise ValueError('A filter scope belongs to an answered count, total or comparison.')
         if self.other_leader is not None and not (state == 'ok' and kind == 'ranking' and self.other_leader.label
                                                   and self.other_leader.label != answer[0].label):

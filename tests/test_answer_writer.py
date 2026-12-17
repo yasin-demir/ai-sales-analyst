@@ -323,6 +323,41 @@ class SlotAnswerTests(unittest.TestCase):
                 self.assertLessEqual(len(text), 4)
                 self.assertNotIn(' net ', f' {result["text"]} ')
 
+    def test_margin_and_average_order_value_answers(self):
+        """17 Aralık kalıbı: oran ve dayandığı rakamlar ilk satırda; ortalama sipariş tutarı iadeler düşülmeden."""
+        month, october = {'type': 'month', 'month': 11}, {'type': 'month', 'month': 10}
+        cases = [
+            ({'metric': 'margin', 'period': month},
+             ["Kasım'da kâr marjınız %14,8: 80.070 TL satıştan 11.855 TL kâr ettiniz.",
+              "Ekim'den 1,3 puan yüksek; Ekim'de marjınız %13,5 idi.",
+              'İki ürün zarar ettiriyor: Çaydanlık her satışta 40 TL, Duvar Saati 25 TL.',
+              'Çaydanlık · 10.800 TL · −720 TL · −%6,7']),
+            ({'metric': 'avg_order_value', 'period': month},
+             ["Kasım'da sipariş başına ortalama 805 TL sattınız: 105 siparişte 84.570 TL.",
+              "Ekim'le hemen hemen aynı; Ekim'de sipariş başına 834 TL idi.",
+              'İadeler düşülünce sipariş başına 763 TL kalıyor.']),
+            ({'metric': 'avg_order_value', 'period': month, 'filters': {'region': ['Ankara']}},
+             ["Kasım'da Ankara'da sipariş başına ortalama 768 TL sattınız: 17 siparişte 13.050 TL."]),
+            ({'metric': 'margin', 'period': month, 'compare_to': october},
+             ["Kasım'da kâr marjınız %14,8; Ekim'e göre 1,3 puan yüksek (%13,5).",
+              "Kasım'da 80.070 TL satıştan 11.855 TL kâr ettiniz.",
+              "Ekim'de 61.030 TL satıştan 8.215 TL kâr etmiştiniz."]),
+            ({'metric': 'avg_order_value', 'period': _month(0), 'compare_to': _month(1)},
+             ['Bu ay ilk 8 günde sipariş başına ortalama 705 TL sattınız; geçen ayın aynı günleriyle hemen hemen '
+              'aynı (733 TL).',
+              "1–8 Aralık'ta 24 siparişte 16.930 TL sattınız.", "1–8 Kasım'da 31 siparişte 22.720 TL satmıştınız."]),
+        ]
+        for call, lines in cases:
+            with self.subTest(call=call):
+                result = self.answer(call, present=True)
+                self.assertIn('selection', result)
+                self.assertEqual(result['text'].splitlines()[:len(lines)], lines)
+                text = [l for l in result['text'].splitlines() if not LIST_LINE.search(l)]
+                self.assertLessEqual(len(text), 4)
+        details = self.answer({'metric': 'margin', 'period': month}, present=True)['details']
+        self.assertIn('iadelerden sonra kalan satışa göre', details)
+        self.assertNotIn('zarar ettirdi', details.split('\n\n')[0])  # zararlar metinde, ayrıntıda tekrar yok
+
     def test_without_present_nothing_changes(self):
         result = self.answer(CALLS[20][0])
         self.assertNotIn('selection', result)

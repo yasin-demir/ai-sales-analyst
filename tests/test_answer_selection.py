@@ -143,9 +143,8 @@ class SelectorTests(unittest.TestCase):
         self.assertIsNone(got.returned)
 
     def test_shapes_outside_scope_return_none(self):
-        for call in ({'metric': 'margin', 'period': _month(1)},
-                     # süzgeçli sıralama ve süzgeçli tek gün henüz eski yolda
-                     {'metric': 'sales', 'period': _month(1), 'group_by': 'product', 'order': 'desc', 'limit': 3,
+        # süzgeçli sıralama ve süzgeçli tek gün henüz eski yolda
+        for call in ({'metric': 'sales', 'period': _month(1), 'group_by': 'product', 'order': 'desc', 'limit': 3,
                       'filters': {'region': ['İstanbul']}},
                      {'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 1},
                       'filters': {'category': ['Mutfak']}},
@@ -158,8 +157,8 @@ class SelectorTests(unittest.TestCase):
                 self.assertIsNone(self.selection(call))
 
 
-class FilteredSelectorTests(unittest.TestCase):
-    """Süzgeçli sorular (17 Aralık kalıbı): seçici süzülmüş satırlarla çalışır, scope süzgeci taşır."""
+class _ScopedCase(unittest.TestCase):
+    """Seçiciyi uygulamadaki gibi çağırır: süzgeç varsa süzülmüş satırlarla."""
     @classmethod
     def setUpClass(cls):
         cls.folder = tempfile.TemporaryDirectory()
@@ -176,6 +175,10 @@ class FilteredSelectorTests(unittest.TestCase):
                                    returns_rule=data.RETURN_RULE)
         scoped = resolve_filters(self.path, self.config, call.get('filters'))[0]
         return select(result['results'][0], result['v2']['results'][0], load_frame(self.path, scoped))
+
+
+class FilteredSelectorTests(_ScopedCase):
+    """Süzgeçli sorular (17 Aralık kalıbı): seçici süzülmüş satırlarla çalışır, scope süzgeci taşır."""
 
     def test_region_total_is_computed_from_the_filtered_rows(self):
         """Eval #36: Ankara'da Kasım; satış iadeler düşülmeden, önceki ay da Ankara."""
@@ -205,6 +208,46 @@ class FilteredSelectorTests(unittest.TestCase):
         got = self.selection({'metric': 'profit', 'period': _month(1), 'filters': {'category': ['Mutfak']}})
         self.assertEqual((got.answer[0].value, got.comparison.before), (2055, 2470))
         self.assertEqual([r.label for r in got.table.rows], ['Çaydanlık', 'Döküm Tava', 'Kahve Fincanı'])
+
+
+class RatioSelectorTests(_ScopedCase):
+    """Kâr marjı ve ortalama sipariş tutarı (17 Aralık kalıbı)."""
+    def test_margin_uses_sales_after_returns_and_lists_losses(self):
+        """Eval #45: marj = kâr ÷ iadelerden sonra kalan satış; önceki ay; zarar edenler not ve tabloda."""
+        got = self.selection({'metric': 'margin', 'period': _month(1)})
+        self.assertEqual((got.kind, got.answer[0].value, got.comparison.before), ('ratio', 14.81, 13.46))
+        self.assertEqual((got.basis.sales, got.basis.profit), (80070, 11855))
+        self.assertEqual([(n.type, n.label) for n in [got.note, *got.hidden_notes]],
+                         [('loss', 'Çaydanlık'), ('loss', 'Duvar Saati')])
+        self.assertEqual([r.label for r in got.table.rows[:2]], ['Çaydanlık', 'Duvar Saati'])
+        self.assertEqual([b.action for b in got.buttons], ['show_products', 'show_loss_products'])
+
+    def test_average_order_value_is_before_returns(self):
+        """Eval #47: 84.570 TL ÷ 105 sipariş (iadeler düşülmeden); iade ayrı yuvada."""
+        got = self.selection({'metric': 'avg_order_value', 'period': _month(1)})
+        self.assertEqual((got.answer[0].value, got.basis.sales, got.basis.orders), (805.43, 84570, 105))
+        self.assertEqual((got.comparison.before, got.returned.sales), (834.05, 4500))
+        self.assertIsNone(got.table)
+        self.assertEqual([b.action for b in got.buttons], ['show_orders'])
+
+    def test_ratio_comparison_carries_both_bases_and_the_same_days(self):
+        """Eval #48: 8 günlük Aralık, 1–8 Kasım'la."""
+        got = self.selection({'metric': 'avg_order_value', 'period': _month(0), 'compare_to': _month(1)})
+        self.assertEqual((got.kind, got.comparison.before_period.end), ('comparison', '2026-11-08'))
+        self.assertEqual((got.basis.orders, got.before_basis.orders), (24, 31))
+        self.assertEqual(got.chart.type, 'pair')
+
+    def test_filtered_average_order_value(self):
+        got = self.selection({'metric': 'avg_order_value', 'period': _month(1), 'filters': {'region': ['Ankara']}})
+        self.assertEqual((got.basis.sales, got.basis.orders), (13050, 17))
+        self.assertEqual(got.scope[0].labels, ['Ankara'])
+
+    def test_ratio_rankings_and_trends_keep_the_old_path(self):
+        for call in ({'metric': 'margin', 'period': _month(1), 'group_by': 'month'},
+                     {'metric': 'avg_order_value', 'period': _month(1), 'group_by': 'region', 'order': 'desc',
+                      'limit': 10}):
+            with self.subTest(call=call):
+                self.assertIsNone(self.selection(call))
 
 
 class AlternativeCompareTests(unittest.TestCase):
