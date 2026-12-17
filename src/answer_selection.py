@@ -348,10 +348,15 @@ def _standing(item, frame, period, file):
     return 'worst' if values[month] == min(values.values()) else None
 
 
+GROUPS = ('product', 'category', 'region')
+
+
 def _is_changes(request):
-    """'Düşen / artan ürünler' (17 Aralık kalıbı): ürün bazında iki dönem, farka göre, tek yön."""
-    return ('compare_to' in request and request.get('group_by') == 'product' and request.get('sort_by') == 'change'
-            and request.get('only') in ('negative', 'positive') and request['metric'] in ('sales', 'units'))
+    """Gruplu kıyas (17 Aralık kalıbı): ürün, kategori ya da şehir bazında iki dönem; tek yön ('düşen / artan
+    ürünler', only) ya da iki yön birden. Satış, adet; sipariş sayısı kategori ve şehirde."""
+    metric, group = request['metric'], request.get('group_by')
+    return ('compare_to' in request and group in GROUPS and request.get('only') in (None, 'negative', 'positive')
+            and (metric in ('sales', 'units') or (metric == 'orders' and group != 'product')))
 
 
 def _kind(request):
@@ -397,7 +402,9 @@ def _supported(request, frame):
                                    and request['metric'] not in RATIO_METRICS):
         return False
     if _is_changes(request):
-        return frame is not None and {'date', 'product', 'quantity', 'sales'} <= set(frame.columns)
+        needed = {'date', request['group_by'], 'quantity', 'sales'} | ({'order_id'} if request['metric'] == 'orders'
+                                                                        else set())
+        return frame is not None and needed <= set(frame.columns)
     if request.get('only'):  # "yalnızca zarardakiler": başlığı ve boş sonucu şablon henüz yazmıyor
         return False
     if request.get('group_by') and request.get('group_by') != 'month' and request['metric'] == 'orders':
@@ -537,55 +544,90 @@ def _change_table(frame, change):
         for _, row in both.head(MAX_TABLE_ROWS - 1).iterrows()], 'total': total}
 
 
-def _movers(item, frame, change):
-    """Düşen (ya da artan) ürünler, iadeler düşülmeden: (tablo, kaç ürün, karşı yöndeki en büyük katkı notu).
-    Not yalnızca toplam listenin tersine anlamlı değiştiyse: 'Yine de toplam arttı; en çok artan …'."""
-    metric, drop = item['metric'], item['request']['only'] == 'negative'
-    column = 'quantity' if metric == 'units' else 'sales'
+def _group_values(frame, span, group):
+    """Grup başına iadeler düşülmeden adet, tutar ve (varsa) sipariş sayısı."""
+    rows = _sold(_in(frame, span['start'], span['end']))
+    by = rows.groupby(group)
+    values = by.agg(units=('quantity', 'sum'), sales=('sales', 'sum'))
+    return values.assign(orders=by.order_id.nunique()) if 'order_id' in rows else values
 
-    def by_product(span):
+
+def _change_row(label, before, after, orders):
+    return {'label': label, 'before_units': int(before['units']), 'before_sales': _number(before['sales']),
+            'after_units': int(after['units']), 'after_sales': _number(after['sales']),
+            **({'before_orders': int(before['orders']), 'after_orders': int(after['orders'])} if orders else {})}
+
+
+def _movers(item, frame, change):
+    """Gruplu kıyasın tablosu ve sayıları, iadeler düşülmeden. Tek yönde (only): o yönde değişen gruplar farka göre,
+    karşı yöndeki en büyük katkı notu yalnızca toplam listenin tersine anlamlı değiştiyse ('Yine de toplam arttı').
+    İki yönde: farkın büyüklüğüne göre ilk 5, en çok artan ve en çok düşen mutlaka içinde.
+    Döner: (tablo, bu yönde kaç grup, karşı yönde kaç grup, not)."""
+    metric, group, only = item['metric'], item['request']['group_by'], item['request'].get('only')
+    orders = metric == 'orders'
+    before = _group_values(frame, change['before_period'], group)
+    after = _group_values(frame, change['after_period'], group)
+    both = before.join(after, how='outer', lsuffix='_before', rsuffix='_after').fillna(0)
+    both = both.assign(diff=both[f'{metric}_after'] - both[f'{metric}_before']).rename_axis('label').reset_index()
+    side = lambda row, when: {k: row[f'{k}_{when}'] for k in ('units', 'sales', 'orders') if f'{k}_{when}' in row}  # noqa: E731
+
+    def total(span):
         rows = _sold(_in(frame, span['start'], span['end']))
-        return rows.groupby('product').agg(units=('quantity', 'sum'), sales=('sales', 'sum'))
-    both = by_product(change['before_period']).join(by_product(change['after_period']), how='outer',
-                                                     lsuffix='_before', rsuffix='_after').fillna(0)
-    key = 'units' if column == 'quantity' else 'sales'
-    both = both.assign(diff=both[f'{key}_after'] - both[f'{key}_before']).rename_axis('product').reset_index()
-    total = {'label': 'Toplam', 'before_units': int(both.units_before.sum()),
-             'before_sales': _number(both.sales_before.sum()), 'after_units': int(both.units_after.sum()),
-             'after_sales': _number(both.sales_after.sum())}
-    moved = both.loc[both['diff'] < 0] if drop else both.loc[both['diff'] > 0]
-    moved = moved.sort_values(['diff', 'product'], ascending=[drop, True])
-    shown = moved.head(min(item['request'].get('limit', MAX_TABLE_ROWS - 1), MAX_TABLE_ROWS - 1))
-    table = {'type': 'product_changes', 'total': total, 'rows': [
-        {'label': row['product'], 'before_units': int(row.units_before), 'before_sales': _number(row.sales_before),
-         'after_units': int(row.units_after), 'after_sales': _number(row.sales_after)}
+        return {'units': rows.quantity.sum(), 'sales': rows.sales.sum(),
+                'orders': rows.order_id.nunique() if 'order_id' in rows else 0}
+    table_total = _change_row('Toplam', total(change['before_period']), total(change['after_period']), orders)
+    rises, drops = both.loc[both['diff'] > 0], both.loc[both['diff'] < 0]
+    note, up = None, change['after'] > change['before']
+    if only is not None:
+        drop = only == 'negative'
+        moved = (drops if drop else rises).sort_values(['diff', 'label'], ascending=[drop, True])
+        shown = moved.head(min(item['request'].get('limit', MAX_TABLE_ROWS - 1), MAX_TABLE_ROWS - 1))
+        if significant(metric, change['before'], change['after']) and up == drop:
+            other = rises if up else drops
+            if not other.empty:
+                top = other.sort_values(['diff', 'label'], ascending=[not up, True]).iloc[0]
+                note = {'type': 'change_cause', 'label': top['label'], 'value': _number(top['diff'])}
+        count, other_count = len(moved), None
+    else:
+        moved = both.loc[both['diff'] != 0].assign(size=lambda part: part['diff'].abs())
+        moved = moved.sort_values(['size', 'label'], ascending=[False, True])
+        shown = moved.head(MAX_TABLE_ROWS - 1)
+        for extreme in (rises.sort_values(['diff', 'label'], ascending=[False, True]).head(1),
+                        drops.sort_values(['diff', 'label']).head(1)):
+            if not extreme.empty and extreme.label.iloc[0] not in set(shown.label):
+                shown = pd.concat([shown.iloc[:-1], moved.loc[moved.label == extreme.label.iloc[0]]])
+        shown = shown.sort_values(['size', 'label'], ascending=[False, True])
+        count, other_count = (len(rises), len(drops)) if up or change['after'] == change['before'] else (
+            len(drops), len(rises))
+    table = {'type': 'product_changes', 'total': table_total, 'rows': [
+        _change_row(row['label'], side(row, 'before'), side(row, 'after'), orders)
         for _, row in shown.iterrows()]} if not shown.empty else None
-    note = None
-    up = change['after'] > change['before']
-    if significant(metric, change['before'], change['after']) and up == drop:
-        other = both.loc[both['diff'] > 0] if up else both.loc[both['diff'] < 0]
-        if not other.empty:
-            top = other.sort_values(['diff', 'product'], ascending=[not up, True]).iloc[0]
-            note = {'type': 'change_cause', 'label': top['product'], 'value': _number(top['diff'])}
-    return table, len(moved), note
+    return table, count, other_count, note
 
 
 def _select_changes(item, v2_result, frame, state, file):
-    """'Ekim'e göre Kasım'da satışı düşen ürünler': toplam kıyas + o yönde değişen ürünler."""
+    """'Kasım'da ürünlerin satışı Ekim'e göre nasıl değişti', 'düşen ürünler', 'şehirlere göre sipariş, bu ay geçen
+    aya göre': toplam kıyas + değişen gruplar; grafik grup başına fark (yatay çubuk)."""
     period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
     if state != 'ok':
         return None  # eksik veri ve dosya dışı: eski yol nedenini söyler
     change = _change(item, frame, period)
     if change is None:
         return None
-    table, movers, note = _movers(item, frame, change)
+    table, movers, others, note = _movers(item, frame, change)
+    only = item['request'].get('only')
+    up = change['after'] >= change['before']
+    metric = item['metric']
+    chart = {'type': 'hbar', 'figures': [
+        {'metric': metric, 'value': _number(row[f'after_{metric}'] - row[f'before_{metric}']), 'label': row['label']}
+        for row in table['rows']]} if table else None
     return Selection.model_validate({
         'kind': 'comparison', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
-        'answer': [{'metric': item['metric'], 'value': change['after']}], 'comparison': change, 'note': note,
-        'table': table, 'direction': 'drop' if item['request']['only'] == 'negative' else 'rise',
-        'movers': movers, 'buttons': [{'action': 'show_products'}],
-        'chart': _chart('comparison', 'ok', item, frame, [{'metric': item['metric'], 'value': change['after']}],
-                        change)})
+        'answer': [{'metric': metric, 'value': change['after']}], 'comparison': change, 'note': note,
+        'table': table, 'chart': chart, 'group': item['request']['group_by'],
+        'direction': ('drop' if only == 'negative' else 'rise') if only else ('rise' if up else 'drop'),
+        'movers': movers, 'others': others, 'scope': _scope(item),
+        'buttons': [{'action': 'show_products' if item['request']['group_by'] == 'product' else 'show_changed_products'}]})
 
 
 # --- kâr marjı ve ortalama sipariş tutarı (17 Aralık kalıbı) -------------------------------------------------------

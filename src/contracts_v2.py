@@ -527,10 +527,14 @@ class ChangeRow(ContractModel):
     before_sales: Number
     after_units: Annotated[int, Field(ge=0)]
     after_sales: Number
+    # Sipariş sayısı kıyasında (şehir ya da kategori bazında) iki dönemin sipariş sayısı.
+    before_orders: Annotated[int, Field(ge=0)] | None = None
+    after_orders: Annotated[int, Field(ge=0)] | None = None
 
 
 class ChangeTable(ContractModel):
-    """Kıyas cevabının altındaki tablo (17 Aralık 2026 kalıbı): farkı en çok yapan ürünler, tutar farkına göre.
+    """Kıyas cevabının altındaki tablo (17 Aralık 2026 kalıbı): farkı en çok yapan ürünler (gruplu kıyasta
+    kategoriler ya da şehirler), farka göre.
     total: iki dönemin tüm ürünleriyle toplamı (metin "48 ürün sattınız: 16.930 TL" bunu yazar)."""
     type: Literal['product_changes']
     rows: Annotated[list[ChangeRow], Field(min_length=1, max_length=MAX_TABLE_ROWS - 1)]
@@ -571,9 +575,13 @@ class Selection(ContractModel):
     standing: Literal['best', 'worst'] | None = None
     unfinished_month: Month | None = None  # trendde sorulan dönemin içinde olup henüz bitmediği için listede olmayan ay
     other_leader: Figure | None = None  # sıralamada öbür ölçüde (tutar ↔ adet) ilk olan, listedeki ilkten farklıysa
-    # "Düşen / artan ürünler" kıyası: yön ve bu yönde değişen ürün sayısı (tablo en fazla 5'ini gösterir).
+    # Gruplu kıyas ("düşen / artan ürünler", "kategorilere göre Ekim'e göre"): grup, yön ve bu yönde değişen grup
+    # sayısı (tablo en fazla 5'ini gösterir). İki yön birden sorulduysa yön toplamın yönüdür, others karşı yöndeki
+    # grup sayısıdır; tek yönde others yok.
+    group: Literal['product', 'category', 'region'] | None = None
     direction: Literal['drop', 'rise'] | None = None
     movers: Annotated[int, Field(ge=0)] | None = None
+    others: Annotated[int, Field(ge=0)] | None = None
     # Süzgeçli soru (17 Aralık): bölge, kategori, ürün; cevabın ilk satırı süzgeci söyler.
     scope: list[ScopeFilter] = []
     # Kâr marjı ve ortalama sipariş tutarı (17 Aralık): oranın dayandığı rakamlar; kıyasta önceki dönemin de.
@@ -595,6 +603,9 @@ class Selection(ContractModel):
         if self.table is not None and not (state == 'ok' and kind in table_kind):
             raise ValueError('A product table belongs to a count or total answer, a change table to a comparison, '
                              'a rank table to a ranking.')
+        if (self.direction is None) != (self.group is None) or (
+                self.others is not None and self.direction is None):
+            raise ValueError('A grouped comparison names its group and direction.')
         if (self.direction is None) != (self.movers is None) or (
                 self.direction is not None and not (state == 'ok' and kind == 'comparison')):
             raise ValueError('Direction and movers come together, in a comparison.')
@@ -666,6 +677,8 @@ class Selection(ContractModel):
         expected = None
         if state == 'ok':
             expected = CHART_FOR.get(kind)
+            if kind == 'comparison' and self.direction is not None:  # gruplu kıyas: grup başına fark çubukları
+                expected = 'hbar' if self.table is not None else None
         elif state == 'insufficient_data':
             expected = 'bars'  # kıyas yok; aylık seride eksik ay görünsün
         if (self.chart.type if self.chart else None) != expected:

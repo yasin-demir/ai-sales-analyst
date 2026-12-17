@@ -148,7 +148,8 @@ class SelectorTests(unittest.TestCase):
                       'filters': {'region': ['İstanbul']}},
                      {'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 1},
                       'filters': {'category': ['Mutfak']}},
-                     {'metric': 'sales', 'period': _month(1), 'compare_to': _month(2), 'group_by': 'product',
+                     # gruplu kıyas oranlarda (kategorilerin kâr marjı Ekim'e göre) henüz eski yolda
+                     {'metric': 'margin', 'period': _month(1), 'compare_to': _month(2), 'group_by': 'category',
                       'order': 'desc', 'limit': 5},
                      # Eval #73: zararda kategori yok (boş sıralama) ve "yalnızca zarardakiler" başlığı yok
                      {'metric': 'profit', 'period': _month(1), 'group_by': 'category', 'order': 'desc', 'limit': 10,
