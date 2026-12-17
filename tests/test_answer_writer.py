@@ -358,6 +358,44 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertIn('iadelerden sonra kalan satışa göre', details)
         self.assertNotIn('zarar ettirdi', details.split('\n\n')[0])  # zararlar metinde, ayrıntıda tekrar yok
 
+    def test_two_metrics_in_one_question_make_one_answer(self):
+        """Eval #2 ve #55: aynı dönemin iki ölçüsü tek cevapta; sıra çağrı sırasından bağımsız."""
+        month = _month(1)
+        cases = [
+            ([{'metric': 'sales', 'period': _month(0)}, {'metric': 'profit', 'period': _month(0)}],
+             ["1–8 Aralık'ta 48 ürün sattınız: 16.930 TL; 2.860 TL kâr ettiniz.",
+              '1–8 Kasım\'a göre satışınız 5.790 TL az, kârınız 635 TL fazla.',
+              '2 Kahve Fincanı iade edildi; elinizde 16.690 TL kaldı.',
+              'Bir ürün zarar ettiriyor: Çaydanlık her satışta 40 TL.',
+              'Döküm Tava · 4 adet · 3.800 TL'],
+             ['Ürünlere göre göster', 'Zarar eden ürünleri göster']),
+            ([{'metric': 'margin', 'period': month}, {'metric': 'profit', 'period': month}],
+             ["Kasım'da 11.855 TL kâr ettiniz; kâr marjınız %14,8 (80.070 TL satıştan).",
+              "Ekim'de 8.215 TL kâr etmiştiniz; marjınız %13,5 idi.",
+              'İki ürün zarar ettiriyor: Çaydanlık her satışta 40 TL, Duvar Saati 25 TL.',
+              'Çaydanlık · 10.800 TL · −720 TL · −%6,7'],
+             ['Ürünlere göre göster', 'Zarar eden ürünleri göster']),
+            ([{'metric': 'profit', 'period': month, 'filters': {'region': ['Ankara']}},
+              {'metric': 'sales', 'period': month, 'filters': {'region': ['Ankara']}}],
+             ["Kasım'da Ankara'da 30 ürün sattınız: 13.050 TL; 2.090 TL kâr ettiniz.",
+              "Ekim'e göre satışınız 3.300 TL fazla, kârınız hemen hemen aynı."],
+             ['Ürünlere göre göster']),
+        ]
+        for calls, lines, buttons in cases:
+            with self.subTest(calls=calls):
+                result = answer_with_tools('q', self.path, self.config, data.TODAY, transport=_transport(calls),
+                                           returns_rule=data.RETURN_RULE, present=True)
+                self.assertEqual(result['text'].splitlines()[:len(lines)], lines)
+                self.assertEqual(result['buttons'], buttons)
+                self.assertEqual(len(result['selections']), 2)
+                self.assertIn('kâr sütunundan', result['details'])
+
+    def test_two_metrics_of_different_periods_stay_apart(self):
+        calls = [{'metric': 'sales', 'period': _month(1)}, {'metric': 'profit', 'period': _month(2)}]
+        result = answer_with_tools('q', self.path, self.config, data.TODAY, transport=_transport(calls),
+                                   returns_rule=data.RETURN_RULE, present=True)
+        self.assertNotIn('selections', result)
+
     def test_without_present_nothing_changes(self):
         result = self.answer(CALLS[20][0])
         self.assertNotIn('selection', result)

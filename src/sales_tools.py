@@ -15,7 +15,7 @@ from .answer_selection import load_frame, select as select_slots
 from .money_selection import select_money
 from .answer_v2 import build as build_v2
 from .answer_v2_text import coverage_notes, insufficient_text, no_records_text, outside_text
-from .answer_writer import write as write_slots
+from .answer_writer import pair_order, write as write_slots, write_pair
 from .contracts_v2 import parse_query_call
 from .insights import build_insights, insight_lines
 from .llm_openrouter import build_payload as _openrouter_payload, send
@@ -838,6 +838,8 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
 def _slot_answer(results, v2, path, config, reference_date, details, money_path=None):
     """Yuvalı cevap (answer_selection + answer_writer): model metin yazmaz. (alanlar, hata) — kapsam dışıysa alanlar None
     ve çağıran kısa sunuma ya da şablona döner. Seçilmeyen notlar ayrıntının başına yazılır: kaybolmaz."""
+    if len(results) == 2 and v2 and len(v2['results']) == 2:
+        return _pair_answer(results, v2, path, config, reference_date, details)
     if len(results) != 1 or not v2 or len(v2['results']) != 1:
         return None, None
     try:
@@ -861,6 +863,40 @@ def _slot_answer(results, v2, path, config, reference_date, details, money_path=
             'chart': selection.chart.model_dump(mode='json') if selection.chart else None,
             'table': selection.table.model_dump(mode='json') if selection.table else None,
             'selection': selection.model_dump(mode='json'), 'next_analysis': 'answer_details',
+            'followup_details': {'text': details, 'phrases': list(DETAIL_PHRASES), 'kind': None}}, None
+
+
+def _pair_answer(results, v2, path, config, reference_date, details):
+    """Tek soruda iki ölçü (satış + kâr, kâr + kâr marjı), aynı dönem ve süzgeçle: tek cevap. Değilse (None, None)."""
+    order = pair_order([item['metric'] for item in results])
+    plain = all(not item['request'].get(key) for item in results
+                for key in ('compare_to', 'group_by', 'breakdown'))
+    same = (results[0]['period']['start'], results[0]['period']['end'], results[0]['request'].get('filters')) == (
+        results[1]['period']['start'], results[1]['period']['end'], results[1]['request'].get('filters'))
+    if order is None or not plain or not same:
+        return None, None
+    ranked = sorted(zip(results, v2['results']), key=lambda pair: order.index(pair[0]['metric']))
+    scoped = (resolve_filters(path, config, results[0]['request']['filters'])[0]
+              if results[0].get('filters') else config)
+    frame = load_frame(path, scoped)
+    try:
+        selections = [select_slots(item, v2_item, frame) for item, v2_item in ranked]
+    except ValueError as exc:
+        return None, str(exc)
+    if any(sel is None or sel.state != 'ok' for sel in selections):
+        return None, None
+    unit = 'TL' if (config.currency or 'TRY') == 'TRY' else config.currency
+    written = write_pair(*selections, reference_date, unit)
+    if written is None:
+        return None, None
+    main = selections[1] if order == ('profit', 'margin') else selections[0]  # tablosu cevapta olan
+    if written['hidden']:
+        details = 'Diğer notlar:\n' + '\n'.join(f'- {line}' for line in written['hidden']) + '\n\n' + details
+    return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
+            'chart': main.chart.model_dump(mode='json') if main.chart else None,
+            'table': main.table.model_dump(mode='json') if main.table else None,
+            'selection': main.model_dump(mode='json'),
+            'selections': [sel.model_dump(mode='json') for sel in selections], 'next_analysis': 'answer_details',
             'followup_details': {'text': details, 'phrases': list(DETAIL_PHRASES), 'kind': None}}, None
 
 

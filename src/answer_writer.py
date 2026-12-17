@@ -1069,6 +1069,74 @@ def button_text(button, sel, today):
     return BUTTON_TEXT[button.action]
 
 
+# --- tek soruda iki ölçü (17 Aralık kalıbı) -----------------------------------------------------------------------
+
+PAIRS = (('sales', 'profit'), ('profit', 'margin'))  # birleştirilen çiftler, cevaptaki sırasıyla
+
+
+def pair_order(metrics):
+    """İki ölçü birlikte yazılabiliyorsa cevaptaki sırası ('sales', 'profit'), yoksa None."""
+    return next((pair for pair in PAIRS if set(pair) == set(metrics)), None)
+
+
+def _moved(word, comp, unit):
+    """'satışınız 5.790 TL az' · 'kârınız 635 TL fazla' · 'satışınız hemen hemen aynı'."""
+    if not significant(comp.metric, comp.before, comp.after):
+        return f'{word} hemen hemen aynı'
+    return f'{word} {_amount(comp.metric, abs(comp.after - comp.before), unit)} {"fazla" if comp.after > comp.before else "az"}'
+
+
+def _pair_buttons(first, second):
+    """İki seçimin düğmeleri, aynı eylem bir kez, en fazla 2."""
+    chosen = {}
+    for button in [*first.buttons, *second.buttons]:
+        chosen.setdefault(button.action, button)
+    return list(chosen.values())[:2]
+
+
+def write_pair(first, second, today, unit='TL'):
+    """İki ölçü tek cevapta. first/second: pair_order sırasıyla iki seçim (aynı dönem ve süzgeç).
+    Satış + kâr: '1–8 Aralık'ta 48 ürün sattınız: 16.930 TL; 2.860 TL kâr ettiniz.' · iki ölçünün değişimi · iade ·
+    zarar edenler · satışın ürün tablosu. Kâr + marj: 'Kasım'da 11.855 TL kâr ettiniz; kâr marjınız %14,8 (80.070 TL
+    satıştan).' · önceki dönem · zarar edenler · marj tablosu. {'text', 'buttons', 'hidden'} ya da yazılamıyorsa None."""
+    if first.answer[0].metric == 'sales':
+        sales, profit = first, second
+        if not (is_new_total(sales) and not is_day_answer(sales) and is_new_profit(profit)):
+            return None
+        lines = [_first_line(_when(sales.period, today), sales, unit)
+                 + f'; {_profit_amount(profit.answer[0].value, unit)} ettiniz.']
+        a, b = sales.comparison, profit.comparison
+        if a is not None and b is not None and a.type == b.type == 'change' and a.before_period == b.before_period:
+            lines.append(f'{suffix(period_name(a.before_period, today), "dat")} göre {_moved("satışınız", a, unit)}, '
+                         f'{_moved("kârınız", b, unit)}.')
+        lines += [line for line in (_returns_line(sales, unit), _loss_line(profit, unit)) if line]
+        hidden = [note_line(n, sales, today, unit) for n in sales.hidden_notes if n.type != 'loss'] + [PROFIT_SOURCE]
+        missing = sales.note if sales.note is not None and sales.note.type == 'missing_months' else None
+        if missing is not None:  # metin en fazla 4 satır: sığmazsa ayrıntının başına
+            (lines if len(lines) < 4 else hidden).insert(len(lines) if len(lines) < 4 else 0,
+                                                         note_line(missing, sales, today, unit))
+        lines += table_lines(sales.table, unit, sales.returned) if sales.table else []
+        return {'text': '\n'.join(lines), 'buttons': [button_text(b, sales, today) for b in _pair_buttons(sales, profit)],
+                'hidden': hidden}
+    profit, margin = first, second
+    if not (is_new_profit(profit) and is_ratio_answer(margin) and margin.kind == 'ratio'):
+        return None
+    basis, comp = margin.basis, margin.comparison
+    lines = [f'{_scoped(_when(margin.period, today), margin)} {_profit_amount(profit.answer[0].value, unit)} ettiniz; '
+             f'kâr marjınız {_percent(margin.answer[0].value)} ({_amount("sales", basis.sales, unit)} satıştan).']
+    old = profit.comparison
+    if comp is not None and old is not None and old.type == 'change' and old.before_period == comp.before_period:
+        lines.append(f'{suffix(period_name(comp.before_period, today), "loc")} {_profit_amount(old.before, unit)} '
+                     f'etmiştiniz; marjınız {_percent(comp.before)} idi.')
+    lines += [line for line in (_loss_line(margin, unit),) if line]
+    missing = margin.note if margin.note is not None and margin.note.type == 'missing_months' else None
+    if missing is not None:
+        lines.append(note_line(missing, margin, today, unit))
+    lines += margin_table_lines(margin.table, unit) if margin.table is not None else []
+    return {'text': '\n'.join(lines), 'buttons': [button_text(b, margin, today) for b in margin.buttons],
+            'hidden': [PROFIT_SOURCE, MARGIN_BASIS]}
+
+
 def write(sel, item, today, unit='TL'):
     """{'text', 'buttons', 'hidden'}: kullanıcının gördüğü metin, düğme yazıları, ayrıntıya giden not satırları."""
     if sel.state in ('outside_file', 'no_records'):
