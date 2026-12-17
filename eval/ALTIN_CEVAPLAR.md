@@ -75,17 +75,21 @@ Düğme: Siparişleri göster
 ## 2. Geçen ay en çok satan 5 ürün hangisi? (#20)
 **Niyet:** isimler
 
+17 Aralık 2026 kalıbı (TASLAK #5): tutar iadeler düşülmeden, adet tabloda; soru iki türlü anlaşılabildiği için adette
+önde olan da yazılır. Zarar notu (Çaydanlık 720 TL) soru satış olduğu için ayrıntıda; "Zarar eden ürünleri göster"
+düğmesi duruyor.
+
 ```text
-Kasım'da en çok satan 5 ürününüz:
-1. Nevresim Takımı 19.500 TL
-2. Masa Lambası 12.600 TL
-3. Çaydanlık 10.800 TL
-4. Döküm Tava 10.450 TL
-5. Avize 6.600 TL
-Çaydanlık 3. sırada ama Kasım'da size 720 TL zarar ettirdi.
+Kasım'da en çok para getiren ürün Nevresim Takımı oldu: 15 tane, 19.500 TL.
+Adette ise Kahve Fincanı önde: 31 tane; tutarda ilk 5'te değil.
+1. Nevresim Takımı · 15 adet · 19.500 TL
+2. Masa Lambası · 29 adet, 1'i iade · 13.050 TL
+3. Döküm Tava · 13 adet, 2'si iade · 12.350 TL
+4. Çaydanlık · 19 adet, 1'i iade · 11.400 TL
+5. Avize · 3 adet · 6.600 TL
 ```
 
-Olmazsa olmaz: `Nevresim Takımı` · `Masa Lambası` · `Çaydanlık` · `Döküm Tava` · `Avize` · `19.500 TL` · `6.600 TL` · `720 TL`
+Olmazsa olmaz: `Nevresim Takımı` · `Masa Lambası` · `Çaydanlık` · `Döküm Tava` · `Avize` · `19.500 TL` · `6.600 TL` · `Kahve Fincanı`
 
 Yasak: `sıradan`
 

@@ -7,7 +7,8 @@ hesaplanıp doğrulandı (13 Aralık 2026).
 Tanımlar:
   #13 normal aralık  önceki 28 günün (9 Kasım – 6 Aralık) günlük sipariş sayısının çeyrekleri (2,75 → 3, 4).
   #13 gün            (17 Aralık) satış iadeler düşülmeden 1.530 TL / 9 adet; Kahve Fincanı 1 iade (120 TL) ayrı yuvada.
-  #20 notlar         Kasım'da 100 TL üstü zarar eden iki ürün: Çaydanlık (−720) seçilir, Duvar Saati (−300) ayrıntıda.
+  #20 notlar         Kasım'da 100 TL üstü zarar eden iki ürün (Çaydanlık −720, Duvar Saati −300): 17 Aralık'tan beri
+                     ikisi de ayrıntıda (soru satış); adette önde olan Kahve Fincanı (31) ayrı yuvada.
   #31 dönem          tam aylar: Aralık 8 günlük olduğu için seride yok (file.end > period.end'den okunur).
   #31, #84 notlar    not eksik ay (Ağustos); cevabın dönemindeki zararlar (Çaydanlık, Duvar Saati) ayrıntıda.
 """
@@ -24,8 +25,8 @@ def _months(metric, values):
 MONTHLY_SALES = _months('sales', [('2026-06', 67990), ('2026-07', 70200), ('2026-08', None), ('2026-09', 81460),
                                   ('2026-10', 61030), ('2026-11', 80070)])
 NOVEMBER_TOP5 = [{'metric': 'sales', 'value': value, 'label': name} for name, value in [
-    ('Nevresim Takımı', 19500), ('Masa Lambası', 12600), ('Çaydanlık', 10800), ('Döküm Tava', 10450),
-    ('Avize', 6600)]]
+    ('Nevresim Takımı', 19500), ('Masa Lambası', 13050), ('Döküm Tava', 12350), ('Çaydanlık', 11400),
+    ('Avize', 6600)]]  # 17 Aralık: iadeler düşülmeden
 AUGUST_MISSING = {'type': 'missing_months', 'months': ['2026-08']}
 # 17 Aralık: kıyasta satış iadeler düşülmeden (#84); trend (#31) henüz eski kalıpta, iadeler düşülmüş.
 MONTHLY_SALES_BEFORE_RETURNS = _months('sales', [('2026-06', 70790), ('2026-07', 71150), ('2026-08', None),
@@ -47,9 +48,16 @@ EXPECTED = {
     20: {  # Geçen ay en çok satan 5 ürün hangisi?
         'kind': 'ranking', 'state': 'ok', 'period': NOVEMBER, 'file': FILE,
         'answer': NOVEMBER_TOP5,
-        'note': {'type': 'loss', 'label': 'Çaydanlık', 'value': -720},
-        'hidden_notes': [{'type': 'loss', 'label': 'Duvar Saati', 'value': -300}],
+        'hidden_notes': [{'type': 'loss', 'label': 'Çaydanlık', 'value': -720},
+                         {'type': 'loss', 'label': 'Duvar Saati', 'value': -300}],
         'chart': {'type': 'hbar', 'figures': NOVEMBER_TOP5},
+        'table': {'type': 'ranking', 'rows': [
+            {'label': 'Nevresim Takımı', 'units': 15, 'sales': 19500},
+            {'label': 'Masa Lambası', 'units': 29, 'sales': 13050, 'returned_units': 1},
+            {'label': 'Döküm Tava', 'units': 13, 'sales': 12350, 'returned_units': 2},
+            {'label': 'Çaydanlık', 'units': 19, 'sales': 11400, 'returned_units': 1},
+            {'label': 'Avize', 'units': 3, 'sales': 6600}]},
+        'other_leader': {'metric': 'units', 'value': 31, 'label': 'Kahve Fincanı'},
         'buttons': [{'action': 'show_products'}, {'action': 'show_loss_products'}],
     },
     31: {  # Aylık satış trendimi göster

@@ -81,11 +81,18 @@ class SelectionRuleTests(unittest.TestCase):
         self.assert_rejected(self.variant(31, note=loss), 'are the note')
 
     def test_note_is_the_highest_priority_candidate(self):
-        swapped = self.variant(20, note={'type': 'loss', 'label': 'Duvar Saati', 'value': -300},
-                               hidden_notes=[{'type': 'loss', 'label': 'Çaydanlık', 'value': -720}])
+        # #84 (eksik veriyle kıyas): eksik ay notu zararlardan, büyük zarar küçükten önce gelir
+        swapped = self.variant(84, note={'type': 'loss', 'label': 'Duvar Saati', 'value': -1275},
+                               hidden_notes=[{'type': 'missing_months', 'months': ['2026-08']},
+                                             {'type': 'loss', 'label': 'Çaydanlık', 'value': -1960}])
         self.assert_rejected(swapped, 'highest-priority')
-        cause_first = self.variant(20, note={'type': 'change_cause', 'label': 'Avize', 'value': 2200})
+        cause_first = self.variant(84, note={'type': 'change_cause', 'label': 'Avize', 'value': 2200})
         self.assert_rejected(cause_first, 'highest-priority')
+
+    def test_sales_answers_keep_losses_in_the_details(self):
+        loss_first = self.variant(20, note={'type': 'loss', 'label': 'Çaydanlık', 'value': -720},
+                                  hidden_notes=[{'type': 'loss', 'label': 'Duvar Saati', 'value': -300}])
+        self.assert_rejected(loss_first, 'keeps loss notes in the details')
 
     def test_small_loss_is_not_a_note(self):
         self.assert_rejected(self.variant(20, note={'type': 'loss', 'label': 'Vazo', 'value': -50}, hidden_notes=[]),

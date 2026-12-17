@@ -124,6 +124,49 @@ def _is_new_total(kind, item):
     return kind in ('count', 'total') and item['metric'] in DAY_METRICS
 
 
+def _is_new_ranking(kind, item, frame):
+    """17 Aralık kalıbıyla yazılan sıralama: satış ya da adet, ürün/kategori/bölgeye göre; iadeler düşülmeden.
+    Adet sütunu yoksa eski yol (tabloda adet yazılamaz)."""
+    request = item['request']
+    return (kind == 'ranking' and item['metric'] in ('sales', 'units') and 'quantity' in frame
+            and request.get('group_by') in ('product', 'category', 'region'))
+
+
+def _group_totals(frame, period, group):
+    """Grup başına iadeler düşülmeden adet ve tutar, dönemde iade edilen adet."""
+    rows = _in(frame, period['start'], period['end'])
+    sold = _sold(rows).groupby(group).agg(units=('quantity', 'sum'), sales=('sales', 'sum'))
+    back = _returned_rows(rows).groupby(group).quantity.sum().abs()
+    return sold.assign(returned=back.reindex(sold.index, fill_value=0)).rename_axis('label').reset_index()
+
+
+def _ranked(item, frame, period):
+    """Sıralama satırları (aracın verdiği kadar), iadeler düşülmeden; eşitlikte ada göre."""
+    count = len(item['answer']['rankings'][0]['rows'])
+    totals = _group_totals(frame, period, item['request']['group_by'])
+    column = item['metric']  # _group_totals sütunları: units, sales
+    ascending = item['request'].get('order', 'desc') == 'asc'
+    return totals.sort_values([column, 'label'], ascending=[ascending, True]).head(count)
+
+
+def _rank_table(ranked):
+    return {'type': 'ranking', 'rows': [
+        {'label': row['label'], 'units': int(row['units']), 'sales': _number(row['sales']),
+         'returned_units': int(row['returned'])} for _, row in ranked.iterrows()]}
+
+
+def _other_leader(item, frame, period, first):
+    """Öbür ölçüde (tutar ↔ adet) en çok olan grup, listedeki ilkten farklıysa ("Adette ise Kahve Fincanı önde")."""
+    if item['request'].get('order', 'desc') != 'desc':
+        return None
+    other = 'units' if item['metric'] == 'sales' else 'sales'
+    totals = _group_totals(frame, period, item['request']['group_by'])
+    top = totals.sort_values([other, 'label'], ascending=[False, True]).iloc[0]
+    if top['label'] == first:
+        return None
+    return {'metric': other, 'value': _number(top[other]), 'label': top['label']}
+
+
 def _is_new_comparison(kind, item):
     """17 Aralık kalıbıyla yazılan kıyas: satış, sipariş, adet; iadeler düşülmeden."""
     return kind == 'comparison' and item['metric'] in DAY_METRICS
@@ -219,6 +262,9 @@ def _supported(request, frame):
 
 def _answer(kind, item, frame, period):
     metric, answer = item['metric'], item['answer']
+    if _is_new_ranking(kind, item, frame):
+        return [{'metric': metric, 'value': _number(row[metric]), 'label': row['label']}
+                for _, row in _ranked(item, frame, period).iterrows()]
     if kind == 'ranking':
         rows = answer['rankings'][0]['rows']
         return [{'metric': metric, 'value': _number(row['value']), 'label': row['label']} for row in rows]
@@ -406,7 +452,8 @@ def _notes(kind, state, item, v2_result, frame, period, figures, comparison=None
     # Kârı cevapta zaten yazan ürünün zarar notu aynı rakamı tekrar eder: aday olmaz.
     shown = {f['label'] for f in figures if f['metric'] == 'profit' and f.get('label')}
     losses = [note for note in _loss_notes(frame, period) if note['label'] not in shown]
-    if _is_new_total(kind, item) or (_is_new_comparison(kind, item) and state == 'ok'):
+    if _is_new_total(kind, item) or (state == 'ok' and (_is_new_comparison(kind, item)
+                                                         or _is_new_ranking(kind, item, frame))):
         losses.sort(key=note_rank)  # soru satış: zarar notu ayrıntıya gider, metinde değişimin nedeni yazılır
         if comparison is not None and comparison['type'] == 'change':
             candidates += _period_cause(comparison, frame)
@@ -529,6 +576,9 @@ def select(item, v2_result, frame):
         **({'table': _product_table(frame, period), 'returned': _returned(frame, period),
             'standing': _standing(item, frame, period, file)}
            if state == 'ok' and _is_new_total(kind, item) else {}),
+        **({'table': _rank_table(_ranked(item, frame, period)),
+            'other_leader': _other_leader(item, frame, period, figures[0]['label'])}
+           if state == 'ok' and _is_new_ranking(kind, item, frame) else {}),
         **({'table': _change_table(frame, comparison)}
            if state == 'ok' and _is_new_comparison(kind, item) else {}),
         'buttons': _buttons(kind, state, item, v2_result, note, hidden, figures),

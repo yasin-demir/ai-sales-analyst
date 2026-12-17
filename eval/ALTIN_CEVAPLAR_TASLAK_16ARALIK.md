@@ -190,7 +190,7 @@ Düğme: `Çaydanlık'ın aylık satışı`
 
 ```text
 Kasım'da en çok para getiren ürün Nevresim Takımı oldu: 15 tane, 19.500 TL.
-Adette ise Kahve Fincanı önde, 31 tane; ucuz olduğu için tutarda ilk 5'e giremiyor.
+Adette ise Kahve Fincanı önde: 31 tane; tutarda ilk 5'te değil.
 ```
 Görsel: sıralı tablo
 

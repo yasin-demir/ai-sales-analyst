@@ -403,6 +403,50 @@ def _days(span):
     return (date.fromisoformat(span.end) - date.fromisoformat(span.start)).days + 1
 
 
+# --- sıralama (17 Aralık kalıbı) --------------------------------------------------------------------------------
+
+GROUP_WORD = {'product': 'ürün', 'category': 'kategori', 'region': 'şehir'}
+LEAD_VERB = {('sales', 'desc'): 'en çok para getiren', ('sales', 'asc'): 'en az para getiren',
+             ('units', 'desc'): 'en çok satan', ('units', 'asc'): 'en az satan'}
+
+
+def is_new_ranking(sel):
+    return sel.state == 'ok' and sel.kind == 'ranking' and sel.table is not None and sel.table.type == 'ranking'
+
+
+def rank_table_lines(table, unit):
+    """'1. Nevresim Takımı · 15 adet · 19.500 TL'; iade varsa adette."""
+    def units(row):
+        return f'{_count(row.units)} adet' + (f", {possessive(row.returned_units)} iade" if row.returned_units else '')
+    return [f'{i}. {row.label} · {units(row)} · {_amount("sales", row.sales, unit)}'
+            for i, row in enumerate(table.rows, 1)]
+
+
+def _ranking_lines(sel, request, today, unit):
+    """'Kasım'da en çok para getiren ürün Nevresim Takımı oldu: 15 tane, 19.500 TL.' · öbür ölçüde ilk olan."""
+    metric, order = sel.answer[0].metric, request.get('order', 'desc')
+    group = GROUP_WORD.get(request.get('group_by'), 'ürün')
+    top = sel.table.rows[0]
+    piece = 'tane' if group == 'ürün' else 'ürün'  # "Nevresim Takımı: 15 tane" · "Bursa: 46 ürün"
+    lines = [f'{_when(sel.period, today)} {LEAD_VERB[(metric, order)]} {group} {top.label} oldu: '
+             f'{_count(top.units)} {piece}, {_amount("sales", top.sales, unit)}.']
+    leader = sel.other_leader
+    if leader is not None:
+        shown = {row.label for row in sel.table.rows}
+        if leader.metric == 'units':
+            line = f'Adette ise {leader.label} önde: {_count(leader.value)} {piece}'
+            where = 'tutarda'
+        else:
+            line = f'Tutarda ise {leader.label} önde: {_amount("sales", leader.value, unit)}'
+            where = 'adette'
+        if leader.label not in shown:
+            line += f'; {where} ilk {suffix(str(len(sel.table.rows)), "loc")} değil'
+        lines.append(line + '.')
+    if sel.note is not None:
+        lines.append(note_line(sel.note, sel, today, unit))
+    return lines + rank_table_lines(sel.table, unit)
+
+
 # --- satırlar ----------------------------------------------------------------------------------------------------
 
 def _answer_lines(sel, request, today, unit):
@@ -564,6 +608,8 @@ def write(sel, item, today, unit='TL'):
         lines = _day_lines(sel, today, unit)
     elif is_new_total(sel):
         lines = _period_lines(sel, today, unit)
+    elif is_new_ranking(sel):
+        lines = _ranking_lines(sel, item['request'], today, unit)
     elif is_new_comparison(sel):
         lines = _comparison_lines(sel, today, unit)
     else:

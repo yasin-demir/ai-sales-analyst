@@ -71,7 +71,8 @@ class GoldenTemplateTests(unittest.TestCase):
 
     def test_hidden_notes_are_written_for_details(self):
         written = write(expected_selection(20), _item(CALLS[20][0]), TODAY)
-        self.assertEqual(written['hidden'], ["Duvar Saati Kasım'da size 300 TL zarar ettirdi."])
+        self.assertEqual(written['hidden'], ["Çaydanlık 4. sırada ama Kasım'da size 720 TL zarar ettirdi.",
+                                             "Duvar Saati Kasım'da size 300 TL zarar ettirdi."])
 
 
 class OtherShapeTests(unittest.TestCase):
@@ -224,7 +225,7 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertEqual((result['text'], result['buttons']), (case['answer'], case['buttons']))
         self.assertEqual(result['chart']['type'], 'hbar')
         self.assertEqual(result['selection'], expected_selection(20).model_dump(mode='json'))
-        self.assertTrue(result['details'].startswith("Diğer notlar:\n- Duvar Saati Kasım'da size 300 TL zarar"))
+        self.assertTrue(result['details'].startswith("Diğer notlar:\n- Çaydanlık 4. sırada ama Kasım'da size 720 TL zarar"))
         self.assertEqual(result['next_analysis'], 'answer_details')
 
     def test_model_does_not_write_slot_answers_even_with_summary_on(self):
