@@ -143,10 +143,8 @@ class SelectorTests(unittest.TestCase):
         self.assertIsNone(got.returned)
 
     def test_shapes_outside_scope_return_none(self):
-        # süzgeçli sıralama ve süzgeçli tek gün henüz eski yolda
-        for call in ({'metric': 'sales', 'period': _month(1), 'group_by': 'product', 'order': 'desc', 'limit': 3,
-                      'filters': {'region': ['İstanbul']}},
-                     {'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 1},
+        # süzgeçli tek gün henüz eski yolda (süzgeçli sıralama 18 Aralık'ta yeni kalıba geçti)
+        for call in ({'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 1},
                       'filters': {'category': ['Mutfak']}},
                      # gruplu kıyas oranlarda (kategorilerin kâr marjı Ekim'e göre) henüz eski yolda
                      {'metric': 'margin', 'period': _month(1), 'compare_to': _month(2), 'group_by': 'category',

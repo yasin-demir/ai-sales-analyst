@@ -145,14 +145,16 @@ def _is_new_ranking(kind, item, frame):
     """17 Aralık kalıbıyla yazılan sıralama: satış ya da adet, ürün/kategori/bölgeye göre; iadeler düşülmeden.
     Adet sütunu yoksa eski yol (tabloda adet yazılamaz)."""
     request = item['request']
-    return (kind == 'ranking' and item['metric'] in ('sales', 'units') and 'quantity' in frame
-            and request.get('group_by') in ('product', 'category', 'region'))
+    return (kind == 'ranking' and 'quantity' in frame and request.get('group_by') in ('product', 'category', 'region')
+            and (item['metric'] in ('sales', 'units') or (item['metric'] == 'orders' and 'order_id' in frame)))
 
 
 def _group_totals(frame, period, group):
     """Grup başına iadeler düşülmeden adet ve tutar, dönemde iade edilen adet."""
     rows = _in(frame, period['start'], period['end'])
     sold = _sold(rows).groupby(group).agg(units=('quantity', 'sum'), sales=('sales', 'sum'))
+    if 'order_id' in rows:
+        sold = sold.assign(orders=_sold(rows).groupby(group).order_id.nunique())
     back = _returned_rows(rows).groupby(group).agg(units=('quantity', 'sum'), sales=('sales', 'sum')).abs()
     return sold.assign(returned=back.units.reindex(sold.index, fill_value=0),
                        returned_sales=back.sales.reindex(sold.index, fill_value=0)).rename_axis('label').reset_index()
@@ -167,16 +169,17 @@ def _ranked(item, frame, period):
     return totals.sort_values([column, 'label'], ascending=[ascending, True]).head(count)
 
 
-def _rank_table(ranked):
+def _rank_table(ranked, metric):
     return {'type': 'ranking', 'rows': [
         {'label': row['label'], 'units': int(row['units']), 'sales': _number(row['sales']),
-         'returned_units': int(row['returned']), 'returned_sales': _number(row['returned_sales'])}
+         'returned_units': int(row['returned']), 'returned_sales': _number(row['returned_sales']),
+         **({'orders': int(row['orders'])} if metric == 'orders' else {})}
         for _, row in ranked.iterrows()]}
 
 
 def _other_leader(item, frame, period, first):
     """Öbür ölçüde (tutar ↔ adet) en çok olan grup, listedeki ilkten farklıysa ("Adette ise Kahve Fincanı önde")."""
-    if item['request'].get('order', 'desc') != 'desc':
+    if item['request'].get('order', 'desc') != 'desc' or item['metric'] not in ('sales', 'units'):
         return None
     other = 'units' if item['metric'] == 'sales' else 'sales'
     totals = _group_totals(frame, period, item['request']['group_by'])
@@ -281,6 +284,29 @@ def _profit_table(frame, period, limit=MAX_TABLE_ROWS):
     top, rest = ordered.iloc[:limit - 1], ordered.iloc[limit - 1:]
     return {'type': 'profits', 'rows': [line(r['product'], top.loc[[i]]) for i, r in top.iterrows()]
             + [line(OTHER, rest, len(rest))]}
+
+
+def _is_profit_ranking(kind, item, frame):
+    return (kind == 'ranking' and item['metric'] == 'profit' and item['request'].get('group_by') == 'product'
+            and {'profit', 'product', 'quantity'} <= set(frame.columns))
+
+
+def _profit_rank_table(frame, period, figures):
+    """Kâr sıralamasının ürünleri (sıradaki gibi), elde kalan adetle; 6'dan çoksa ilk 5 + "Diğer"."""
+    rows = _in(frame, period['start'], period['end'])
+    by = rows.groupby('product').agg(units=('quantity', 'sum'), profit=('profit', 'sum'))
+    labels = [f['label'] for f in figures if f['label'] in by.index]
+    if not labels:
+        return None
+    if all(by.loc[label, 'profit'] < 0 for label in labels):  # zarar listesi: en büyük zarar önce
+        labels = sorted(labels, key=lambda label: (by.loc[label, 'profit'], label))
+    line = lambda label, part, products=1: {  # noqa: E731
+        'label': label, 'units': int(part.units.sum()), 'profit': _number(part.profit.sum()), 'products': products}
+    if len(labels) <= MAX_TABLE_ROWS:
+        return {'type': 'profits', 'rows': [line(label, by.loc[[label]]) for label in labels]}
+    top, rest = labels[:MAX_TABLE_ROWS - 1], labels[MAX_TABLE_ROWS - 1:]
+    return {'type': 'profits', 'rows': [line(label, by.loc[[label]]) for label in top]
+            + [line(OTHER, by.loc[rest], len(rest))]}
 
 
 def _is_new_comparison(kind, item):
@@ -393,6 +419,8 @@ def _filtered_ok(kind, item, frame, state):
     """Süzgeçli soru yeni kalıpta mı: cevaplanmış tek dönem toplamı (birden uzun dönem), kıyas ya da kırılım."""
     if kind == 'breakdown':
         return state == 'ok'
+    if kind == 'ranking':
+        return state == 'ok' and _is_new_ranking(kind, item, frame)
     if item['metric'] in RATIO_METRICS:
         return True  # _select_ratio kendi denetler
     if state != 'ok' or item['period']['start'] == item['period']['end']:
@@ -422,17 +450,20 @@ def _supported(request, frame):
         return frame is not None and needed <= set(frame.columns)
     if request.get('breakdown') or request['metric'] not in METRICS:
         return False
-    if request.get('filters') and (request.get('group_by') or _kind(request) not in ('count', 'total', 'comparison')
-                                   and request['metric'] not in RATIO_METRICS):
+    ranked = _kind(request) == 'ranking' and request.get('group_by') in GROUPS  # süzgeçli sıralama (18 Aralık)
+    if request.get('filters') and not ranked and (
+            request.get('group_by') or _kind(request) not in ('count', 'total', 'comparison')
+            and request['metric'] not in RATIO_METRICS):
         return False
     if _is_changes(request):
         needed = {'date', request['group_by'], 'quantity', 'sales'} | ({'order_id'} if request['metric'] == 'orders'
                                                                         else set())
         return frame is not None and needed <= set(frame.columns)
-    if request.get('only'):  # "yalnızca zarardakiler": başlığı ve boş sonucu şablon henüz yazmıyor
-        return False
+    if request.get('only'):  # "yalnızca zarar edenler" (18 Aralık): ürün bazında kâr; boş sonuç eski yolda
+        return (request['metric'] == 'profit' and request.get('group_by') == 'product' and frame is not None
+                and {'date', 'profit', 'product', 'quantity'} <= set(frame.columns))
     if request.get('group_by') and request.get('group_by') != 'month' and request['metric'] == 'orders':
-        return False
+        return frame is not None and {'order_id', 'quantity', request['group_by']} <= set(frame.columns)
     if request['metric'] == 'return_rate':  # 17 Aralık: yalnızca tek dönemin oranı; kıyas ve döküm eski yolda
         return (not request.get('group_by') and 'compare_to' not in request and frame is not None
                 and {'date', 'quantity', 'sales', 'product'} <= set(frame.columns))
@@ -998,6 +1029,8 @@ def _buttons(kind, state, item, v2_result, note, hidden, figures, frame=None):
         return [{'action': 'monthly_rate'}] if item['metric'] == 'return_rate' else [{'action': 'show_products'}]
     if kind == 'total':
         return loss_or_orders
+    if kind == 'ranking' and item['request'].get('only'):
+        return [{'action': 'show_products'}]  # zarar edenler listesi zaten zararları gösteriyor
     if kind == 'ranking':
         return [{'action': 'show_products'}] + ([{'action': 'show_loss_products'}] if losses else [])
     if kind == 'trend':
@@ -1051,11 +1084,13 @@ def select(item, v2_result, frame):
         **({'table': _product_table(frame, period), 'returned': _returned(frame, period),
             'standing': _standing(item, frame, period, file)}
            if state == 'ok' and _is_new_total(kind, item) else {}),
-        **({'table': _rank_table(_ranked(item, frame, period)),
+        **({'table': _rank_table(_ranked(item, frame, period), item['metric']),
             'other_leader': _other_leader(item, frame, period, figures[0]['label'])}
            if state == 'ok' and _is_new_ranking(kind, item, frame) else {}),
         **({'table': _profit_table(frame, period)}
            if state == 'ok' and _is_new_profit(kind, item, frame) else {}),
+        **({'table': _profit_rank_table(frame, period, figures)}
+           if state == 'ok' and _is_profit_ranking(kind, item, frame) else {}),
         **({'table': _return_table(frame, period), 'returned': _returned(frame, period)}
            if state == 'ok' and kind == 'ratio' else {}),
         **({'table': _month_table(frame, period, item['metric']),

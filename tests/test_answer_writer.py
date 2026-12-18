@@ -282,10 +282,25 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertEqual(result['text'].splitlines()[0], "Kasım'da 188 ürün sattınız: 84.570 TL; dosyanızdaki en iyi ay.")
         self.assertNotIn('summary', result)
 
-    def test_shapes_outside_scope_keep_the_old_path(self):
+    def test_filtered_ranking_names_the_filter(self):
         result = self.answer({'metric': 'sales', 'period': _month(1), 'group_by': 'product', 'order': 'desc',
                               'limit': 3, 'filters': {'region': ['İstanbul']}}, present=True)
-        self.assertNotIn('selection', result)
+        self.assertEqual(result['text'].split('\n')[0],
+                         "Kasım'da İstanbul'da en çok para getiren ürün Nevresim Takımı oldu: 5 tane, 6.500 TL.")
+
+    def test_order_ranking_by_city_gives_order_counts(self):
+        result = self.answer({'metric': 'orders', 'period': _month(1), 'group_by': 'region'}, present=True)
+        lines = result['text'].split('\n')
+        self.assertEqual(lines[0], "Kasım'da en çok sipariş gelen şehir Bursa oldu: 27 sipariş, 46 ürün, 24.460 TL.")
+        self.assertEqual(lines[1], "1. Bursa · 27 sipariş · 46 adet, 2'si iade · 24.460 TL")
+
+    def test_loss_only_list_puts_the_biggest_loss_first(self):
+        result = self.answer({'metric': 'profit', 'period': _month(1), 'group_by': 'product', 'only': 'negative'},
+                             present=True)
+        self.assertEqual(result['text'].split('\n')[:3],
+                         ["Kasım'da 2 ürün zarar ettirdi: toplam 1.020 TL.",
+                          'En çok zarar ettiren Çaydanlık: 18 tanede 720 TL.', 'Çaydanlık · 18 adet · −720 TL'])
+        self.assertEqual(result['buttons'], ['Tüm ürünleri göster'])
 
     def test_filtered_answers_name_the_filter_in_the_first_line(self):
         """17 Aralık kalıbı: süzgeç dönemden sonra; ürün adına ek yok ("Masa Lambası ürününden")."""

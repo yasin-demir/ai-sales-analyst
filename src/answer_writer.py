@@ -28,7 +28,8 @@ NOUN = {'sales': 'satışınız', 'profit': 'kârınız', 'units': 'sattığın�
 GROUP_NOUN = {'product': 'ürününüz', 'category': 'kategoriniz', 'region': 'bölgeniz'}
 RANK_VERB = {('sales', 'desc'): 'en çok satan', ('sales', 'asc'): 'en az satan',
              ('units', 'desc'): 'en çok adet satan', ('units', 'asc'): 'en az adet satan',
-             ('profit', 'desc'): 'en çok kâr getiren', ('profit', 'asc'): 'en az kâr getiren'}
+             ('profit', 'desc'): 'en çok kâr getiren', ('profit', 'asc'): 'en az kâr getiren',
+             ('orders', 'desc'): 'en çok sipariş gelen', ('orders', 'asc'): 'en az sipariş gelen'}
 BUTTON_TEXT = {'show_orders': 'Siparişleri göster', 'show_loss_products': 'Zarar eden ürünleri göster',
                'show_changed_products': 'Hangi ürünler değişti', 'pick_month': 'Bir ayı ayrıntılı göster',
                'upload_file': 'Dosya yükle', 'monthly_rate': 'Ay ay iade oranı'}
@@ -580,7 +581,34 @@ def _days(span):
 
 GROUP_WORD = {'product': 'ürün', 'category': 'kategori', 'region': 'şehir'}
 LEAD_VERB = {('sales', 'desc'): 'en çok para getiren', ('sales', 'asc'): 'en az para getiren',
-             ('units', 'desc'): 'en çok satan', ('units', 'asc'): 'en az satan'}
+             ('units', 'desc'): 'en çok satan', ('units', 'asc'): 'en az satan',
+             ('orders', 'desc'): 'en çok sipariş gelen', ('orders', 'asc'): 'en az sipariş gelen'}
+
+
+def is_profit_ranking(sel):
+    return sel.state == 'ok' and sel.kind == 'ranking' and sel.table is not None and sel.table.type == 'profits'
+
+
+def _profit_ranking_lines(sel, request, today, unit):
+    """'Kasım'da 2 ürün zarar ettirdi: toplam 1.020 TL.' · 'En çok zarar ettiren Çaydanlık: 19 tanede 720 TL.'
+    Sıralama ("en çok kâr getiren 3 ürün"): 'Kasım'da en çok kâr getiren ürün Masa Lambası oldu: 2.520 TL.'"""
+    rows = [row for row in sel.table.rows if row.products == 1]
+    top, when = rows[0], _when(sel.period, today)
+    loss = top.profit < 0
+    if request.get('only'):
+        total = sum(f.value for f in sel.answer)
+        verb = 'zarar ettirdi' if loss else 'kâr getirdi'
+        lines = [f'{when} {_count(len(sel.answer))} ürün {verb}: toplam {_amount('profit', abs(total), unit)}.']
+        if len(sel.answer) > 1:
+            lines.append(f'En çok {"zarar ettiren" if loss else "kâr getiren"} {top.label}: '
+                         f'{_count(top.units)} tanede {_amount('profit', abs(top.profit), unit)}.')
+    else:
+        verb = RANK_VERB.get(('profit', request.get('order', 'desc')), 'en çok kâr getiren')
+        lines = [f'{when} {verb} ürün {top.label} oldu: {_count(top.units)} tanede '
+                 f'{_amount('profit', abs(top.profit), unit)} {"zarar" if loss else "kâr"}.']
+    if sel.note is not None and sel.note.type != 'loss':
+        lines.append(note_line(sel.note, sel, today, unit))
+    return lines + profit_table_lines(sel.table, unit)
 
 
 def is_new_ranking(sel):
@@ -591,8 +619,8 @@ def rank_table_lines(table, unit):
     """'1. Nevresim Takımı · 15 adet · 19.500 TL'; iade varsa adette."""
     def units(row):
         return f'{_count(row.units)} adet' + (f", {possessive(row.returned_units)} iade" if row.returned_units else '')
-    return [f'{i}. {row.label} · {units(row)} · {_amount("sales", row.sales, unit)}'
-            for i, row in enumerate(table.rows, 1)]
+    return [f'{i}. {row.label} · ' + (f'{_count(row.orders)} sipariş · ' if row.orders is not None else '')
+            + f'{units(row)} · {_amount("sales", row.sales, unit)}' for i, row in enumerate(table.rows, 1)]
 
 
 def _ranking_lines(sel, request, today, unit):
@@ -601,8 +629,10 @@ def _ranking_lines(sel, request, today, unit):
     group = GROUP_WORD.get(request.get('group_by'), 'ürün')
     top = sel.table.rows[0]
     piece = 'tane' if group == 'ürün' else 'ürün'  # "Nevresim Takımı: 15 tane" · "Bursa: 46 ürün"
-    lines = [f'{_when(sel.period, today)} {LEAD_VERB[(metric, order)]} {group} {top.label} oldu: '
-             f'{_count(top.units)} {piece}, {_amount("sales", top.sales, unit)}.']
+    head = _scoped(_when(sel.period, today), sel)  # "Kasım'da İstanbul'da en çok …" (süzgeçli, 18 Aralık)
+    orders = f'{_count(top.orders)} sipariş, ' if metric == 'orders' and top.orders is not None else ''
+    lines = [f'{head} {LEAD_VERB[(metric, order)]} {group} {top.label} oldu: '
+             f'{orders}{_count(top.units)} {piece}, {_amount("sales", top.sales, unit)}.']
     leader = sel.other_leader
     if leader is not None:
         shown = {row.label for row in sel.table.rows}
@@ -1316,6 +1346,8 @@ def write(sel, item, today, unit='TL'):
         lines = _breakdown_lines(sel, today, unit)
     elif is_new_ranking(sel):
         lines = _ranking_lines(sel, item['request'], today, unit)
+    elif is_profit_ranking(sel):
+        lines = _profit_ranking_lines(sel, item['request'], today, unit)
     elif is_new_comparison(sel):
         lines = _comparison_lines(sel, today, unit)
     else:

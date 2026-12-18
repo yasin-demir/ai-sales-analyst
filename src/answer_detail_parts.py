@@ -96,6 +96,10 @@ def _list(sel, item, frame, unit, money):
             f"{i}. " + _product_line({'label': r['label'], 'units': r['units'], 'sales': r['sales'],
                                       'returned_units': r['returned'], 'returned_sales': r['returned_sales']}, unit)
             for i, (_, r) in enumerate(totals.iterrows(), shown + 1)])
+    if kind == 'profits' and sel.kind == 'ranking':
+        shown = len(table.rows) - 1 if table.rows[-1].products > 1 else len(table.rows)
+        rest = [f for f in sel.answer[shown:shown + DETAIL_ROWS]] if table.rows[-1].products > 1 else []
+        return bool(rest) and (title, [f'{f.label} · {_tl(f.value, unit)}' for f in rest])
     if kind == 'profits':
         rest = _rest(table, lambda n: _profit_table(frame, period, n), DETAIL_ROWS)
         return rest and (title, [f"{_name(r)} · {_count(r['units'])} satıldı · {_tl(r['profit'], unit)}"
@@ -209,7 +213,8 @@ def _calculation(sel, item, unit):
                 'değiştirmesin diye. Her ayın iadesi ve kalanı yukarıdaki listede.') if metric in (
             'sales', 'units', 'orders') else None
     if sel.kind == 'ranking':
-        return 'Sıralama iadeler düşülmeden yapıldı.'
+        return ('Kâr iadeler düşülerek hesaplandı.' if metric == 'profit'
+                else 'Sıralama iadeler düşülmeden yapıldı.')
     if metric == 'sales' and sel.returned is not None:
         return (f'Satış iadeler düşülmeden {_tl(value, unit)}; iade edilen {_tl(sel.returned.sales, unit)} '
                 f'düşülünce {_tl(value - sel.returned.sales, unit)}.')
