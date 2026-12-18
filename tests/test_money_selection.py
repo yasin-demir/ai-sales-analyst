@@ -49,5 +49,24 @@ class MoneyAnswerTests(unittest.TestCase):
             'Stopaj yıl sonunda vergiden düşülür; kârınızdan gider olarak düşülmez.'])
 
 
+    def test_commission_against_an_asked_month_ranking_and_months(self):
+        """18 Aralık: para kıyası sorulan dönemle, ürünlere göre sıralama ve ay ay seyir yeni kalıpta."""
+        compared = self.answer({'metric': 'commission', 'period': _month(1), 'compare_to': _month(3)})
+        self.assertEqual(compared['text'].splitlines()[0],
+                         "Kasım'da Trendyol 12.010,50 TL komisyon kesti; Eylül'de 12.219,00 TL kesmişti.")
+        ranked = self.answer({'metric': 'commission', 'period': _month(1), 'group_by': 'product', 'limit': 3})
+        self.assertEqual(ranked['text'].splitlines(), [
+            "Kasım'da en çok komisyon kesilen ürününüz Nevresim Takımı: 2.925,00 TL.",
+            'Nevresim Takımı · 2.925,00 TL', 'Masa Lambası · 1.890,00 TL', 'Çaydanlık · 1.620,00 TL'])
+        self.assertNotIn('iadeler düşülmeden', ranked['details'])
+        monthly = self.answer({'metric': 'commission', 'period': {'type': 'last_n', 'n': 6, 'unit': 'month'},
+                               'group_by': 'month'})
+        lines = monthly['text'].splitlines()
+        self.assertEqual(lines[:2], ["Haziran–Kasım'da kesilen komisyon en çok Eylül'de: 12.219,00 TL; en az "
+                                     "Ekim'de: 9.154,50 TL.", "Kasım'da Ekim'den 2.856,00 TL fazla."])
+        self.assertIn('Ağustos · kayıt yok', lines)
+        self.assertEqual(monthly['selection']['kind'], 'trend')
+
+
 if __name__ == '__main__':
     unittest.main()

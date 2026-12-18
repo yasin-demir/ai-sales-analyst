@@ -11,7 +11,7 @@ import pandas as pd
 
 from .answer_package import fmt
 from .answer_selection import (_change_table, _group_totals, _in, _margin_table, _product_table, _profit_table,
-                               _returned_rows, _return_table, _sold)
+                               _rate_rows, _returned_rows, _return_table, _sold)
 from .money_selection import _product_table as _money_product_table
 from .query_money import ITEM_LABELS, SPECS, _rows
 from .query_trend import MONTH_NAMES
@@ -42,7 +42,7 @@ def _name(row, noun='ürün'):
 
 
 def _percent(value):
-    return ('−' if value < 0 else '') + '%' + f'{abs(value):.1f}'.replace('.', ',')
+    return ('−' if value < 0 else '') + '%' + f'{abs(value):.1f}'.replace('.', ',').removesuffix(',0')
 
 
 # --- tam liste ---------------------------------------------------------------------------------------------------
@@ -100,6 +100,19 @@ def _list(sel, item, frame, unit, money):
         shown = len(table.rows) - 1 if table.rows[-1].products > 1 else len(table.rows)
         rest = [f for f in sel.answer[shown:shown + DETAIL_ROWS]] if table.rows[-1].products > 1 else []
         return bool(rest) and (title, [f'{f.label} · {_tl(f.value, unit)}' for f in rest])
+    if kind in ('margins', 'returns') and sel.kind == 'ranking':  # oran sıralaması (18 Aralık): sıranın devamı
+        by = _rate_rows(_in(frame, period['start'], period['end']), item['metric'])
+        visible = {row.label for row in table.rows if row.products == 1}
+        rest = [f for f in sel.answer if f.label not in visible and f.label in by.index][:DETAIL_ROWS]
+        def basis(label):
+            r = by.loc[label]
+            if kind == 'margins':
+                return (f"{_tl(r['sales'], unit)} satıştan {_tl(abs(r['profit']), unit)} "
+                        f"{'zarar' if r['profit'] < 0 else 'kâr'}")
+            back = int(r['units'])
+            return f"{_count(int(r['sold']))} satılandan " + (f'{_count(back)} iade' if back else 'iade yok')
+        return bool(rest) and ('Sıranın devamı', [f'{f.label} · {_percent(f.value)} · {basis(f.label)}'
+                                                  for f in rest])
     if kind == 'profits':
         rest = _rest(table, lambda n: _profit_table(frame, period, n), DETAIL_ROWS)
         return rest and (title, [f"{_name(r)} · {_count(r['units'])} satıldı · {_tl(r['profit'], unit)}"
@@ -208,11 +221,17 @@ def _calculation(sel, item, unit):
     if metric == 'return_rate' and len(sel.answer) > 1 and sel.returned is not None:
         return (f'İade oranı = iade edilen adet ÷ satılan adet: {_count(sel.returned.units)} ÷ '
                 f'{_count(sel.answer[1].value)} = {_percent(value)}.')
+    if sel.kind in ('ranking', 'trend') and metric in ('margin', 'return_rate'):
+        each = 'her ürün kendi satışına göre' if sel.kind == 'ranking' else 'her ay kendi satışına göre'
+        if metric == 'margin':
+            return f'Kâr marjı = kâr ÷ iadelerden sonra kalan satış; {each}.'
+        return (f'İade oranı = iade edilen adet ÷ satılan adet (iadeler düşülmeden); {each}. Bir satışın iadesi '
+                f'sonraki ayda gelmiş olabilir.')
     if sel.kind == 'trend':
         return ('Aylık rakamlar iadeler düşülmeden: geç gelen bir iade geçmiş bir ayın rakamını sonradan '
                 'değiştirmesin diye. Her ayın iadesi ve kalanı yukarıdaki listede.') if metric in (
             'sales', 'units', 'orders') else None
-    if sel.kind == 'ranking':
+    if sel.kind == 'ranking' and metric in ('sales', 'units', 'orders', 'profit'):
         return ('Kâr iadeler düşülerek hesaplandı.' if metric == 'profit'
                 else 'Sıralama iadeler düşülmeden yapıldı.')
     if metric == 'sales' and sel.returned is not None:

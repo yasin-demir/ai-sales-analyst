@@ -278,10 +278,16 @@ def _is_new_profit(kind, item, frame):
     return kind == 'total' and item['metric'] == 'profit' and {'profit', 'product', 'quantity'} <= set(frame.columns)
 
 
+def _profit_sums(rows):
+    """Kâr tablosunun toplamları; satış sütunu varsa satırın satışı da (iadeler düşülmüş, 18 Aralık)."""
+    sums = {'units': ('quantity', 'sum'), 'profit': ('profit', 'sum')}
+    return {**sums, 'sales': ('sales', 'sum')} if 'sales' in rows.columns else sums
+
+
 def _profit_table(frame, period, limit=MAX_TABLE_ROWS):
     """Ürün başına kâr ve elde kalan adet (iadeler düşülmüş): zarar edenler üstte, ilk 5 + "Diğer"."""
     rows = _in(frame, period['start'], period['end'])
-    by = rows.groupby('product').agg(units=('quantity', 'sum'), profit=('profit', 'sum')).rename_axis(
+    by = rows.groupby('product').agg(**_profit_sums(rows)).rename_axis(
         'product').reset_index()
     if by.empty:
         return None
@@ -289,7 +295,8 @@ def _profit_table(frame, period, limit=MAX_TABLE_ROWS):
     gains = by.loc[by.profit >= 0].sort_values(['profit', 'product'], ascending=[False, True])
     ordered = pd.concat([losses, gains])
     line = lambda label, part, products=1: {  # noqa: E731
-        'label': label, 'units': int(part.units.sum()), 'profit': _number(part.profit.sum()), 'products': products}
+        'label': label, 'units': int(part.units.sum()), 'profit': _number(part.profit.sum()), 'products': products,
+        **({'sales': _number(part.sales.sum())} if 'sales' in part else {})}
     if len(ordered) <= limit:
         return {'type': 'profits', 'rows': [line(r['product'], ordered.loc[[i]]) for i, r in ordered.iterrows()]}
     top, rest = ordered.iloc[:limit - 1], ordered.iloc[limit - 1:]
@@ -305,14 +312,15 @@ def _is_profit_ranking(kind, item, frame):
 def _profit_rank_table(frame, period, figures):
     """Kâr sıralamasının ürünleri (sıradaki gibi), elde kalan adetle; 6'dan çoksa ilk 5 + "Diğer"."""
     rows = _in(frame, period['start'], period['end'])
-    by = rows.groupby('product').agg(units=('quantity', 'sum'), profit=('profit', 'sum'))
+    by = rows.groupby('product').agg(**_profit_sums(rows))
     labels = [f['label'] for f in figures if f['label'] in by.index]
     if not labels:
         return None
     if all(by.loc[label, 'profit'] < 0 for label in labels):  # zarar listesi: en büyük zarar önce
         labels = sorted(labels, key=lambda label: (by.loc[label, 'profit'], label))
     line = lambda label, part, products=1: {  # noqa: E731
-        'label': label, 'units': int(part.units.sum()), 'profit': _number(part.profit.sum()), 'products': products}
+        'label': label, 'units': int(part.units.sum()), 'profit': _number(part.profit.sum()), 'products': products,
+        **({'sales': _number(part.sales.sum())} if 'sales' in part else {})}
     if len(labels) <= MAX_TABLE_ROWS:
         return {'type': 'profits', 'rows': [line(label, by.loc[[label]]) for label in labels]}
     top, rest = labels[:MAX_TABLE_ROWS - 1], labels[MAX_TABLE_ROWS - 1:]
@@ -463,6 +471,8 @@ def _supported(request, frame):
         return frame is not None and needed <= set(frame.columns)
     if request.get('breakdown') or request['metric'] not in METRICS:
         return False
+    if _is_rate_series(request, frame):
+        return True
     ranked = (_kind(request) == 'ranking' and request.get('group_by') in GROUPS  # süzgeçli sıralama (18 Aralık)
               or _kind(request) == 'trend' and request['metric'] in DAY_METRICS)  # tek ürünün aylık seyri
     if request.get('filters') and not ranked and (
@@ -831,6 +841,113 @@ def _missing_note(item, v2_result, period):
         missing or outside) else None
 
 
+def _file_gaps(frame, file):
+    """Dosyanın ilk ve son ayı arasında hiç kaydı olmayan aylar."""
+    if frame is None or 'date' not in frame:
+        return []
+    seen = set(pd.to_datetime(frame['date']).dt.strftime('%Y-%m'))
+    return [month for month in _months(file['start'], file['end']) if month not in seen]
+
+
+RATE_SERIES = ('margin', 'return_rate')
+
+
+def _is_rate_series(request, frame):
+    """Ürünlere göre oran sıralaması ya da ay ay oran (18 Aralık): kâr marjı ve iade oranı, süzgeçsiz."""
+    metric = request['metric']
+    if (metric not in RATE_SERIES or request.get('group_by') not in ('product', 'month') or request.get('filters')
+            or 'compare_to' in request or request.get('breakdown') or request.get('only') or frame is None):
+        return False
+    return {'date', 'product', 'quantity', 'sales'} | ({'profit'} if metric == 'margin' else set()) <= set(frame.columns)
+
+
+def _rate_value(rows, metric):
+    """Satırların oranı (bir ondalık) ya da payda sıfırsa None. Marj: kâr / iadelerden sonra kalan satış; iade oranı:
+    iade adedi / iadeler düşülmeden satılan adet."""
+    if metric == 'margin':
+        sales = rows.sales.sum()
+        return _number(round(rows.profit.sum() * 100 / sales, 1)) if sales > 0 else None
+    sold = _sold(rows).quantity.sum()
+    return _number(round(abs(_returned_rows(rows).quantity.sum()) * 100 / sold, 1)) if sold > 0 else None
+
+
+def _rate_rows(rows, metric):
+    """Ürün başına oran ve dayanağı: marjda adet, satış, kâr; iade oranında satılan ve iade adedi, iade tutarı."""
+    if metric == 'margin':
+        by = rows.groupby('product').agg(units=('quantity', 'sum'), sales=('sales', 'sum'), profit=('profit', 'sum'))
+        by = by.loc[by.sales > 0]
+        return by.assign(rate=(by.profit * 100 / by.sales).round(1))
+    sold = _sold(rows).groupby('product').quantity.sum()
+    back = _returned_rows(rows).groupby('product').agg(units=('quantity', 'sum'), back=('sales', 'sum')).abs()
+    by = pd.DataFrame({'sold': sold}).join(back).fillna(0)
+    by = by.loc[by.sold > 0]
+    return by.assign(rate=(by.units * 100 / by.sold).round(1))
+
+
+def _rate_table(by, metric, labels):
+    """Sıradaki ürünlerin tablosu, sıra korunur; 6'dan çoksa ilk 5 + "Diğer". İade oranında iadesi olmayan ürün
+    tabloya girmez (iade tablosu iade gelen ürünleri listeler)."""
+    if metric == 'margin':
+        line = lambda label, part, products=1: {  # noqa: E731
+            'label': label, 'units': int(part.units.sum()), 'sales': _number(part.sales.sum()),
+            'profit': _number(part.profit.sum()), 'products': products}
+        kind = 'margins'
+    else:
+        labels = [label for label in labels if by.loc[label, 'units'] >= 1]
+        line = lambda label, part, products=1: {  # noqa: E731
+            'label': label, 'sold_units': int(part.sold.sum()), 'returned_units': int(part.units.sum()),
+            'returned_sales': _number(part.back.sum()), 'products': products}
+        kind = 'returns'
+    if not labels:
+        return None
+    if len(labels) <= MAX_TABLE_ROWS:
+        return {'type': kind, 'rows': [line(label, by.loc[[label]]) for label in labels]}
+    top, rest = labels[:MAX_TABLE_ROWS - 1], labels[MAX_TABLE_ROWS - 1:]
+    return {'type': kind, 'rows': [line(label, by.loc[[label]]) for label in top] + [line(OTHER, by.loc[rest], len(rest))]}
+
+
+def _select_rate_series(item, v2_result, frame, state, file):
+    """Oran sıralaması: ürünler orana göre, tablo marj ya da iade kartı. Ay ay oran: tam aylar, kaydı olmayan ay boş."""
+    if state != 'ok':
+        return None
+    metric, request = item['metric'], item['request']
+    period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
+    fields = {'state': 'ok', 'file': _span(file['start'], file['end'])}
+    if request['group_by'] == 'month':
+        full = _full_months(period['start'], period['end'])
+        if len(full) < 2:
+            return None
+        period = _span(f'{full[0]}-01', _month_end(full[-1]).isoformat())
+        gaps = set(v2_result['coverage']['months_without_records'])
+        figures = []
+        for month in full:
+            value = None if month in gaps else _rate_value(_in(frame, f'{month}-01', _month_end(month).isoformat()),
+                                                           metric)
+            figures.append({'metric': metric, 'label': month, 'value': 0 if value is None and month not in gaps
+                            else value})
+        if sum(f['value'] is not None for f in figures) < 2:
+            return None
+        note = _missing_note(item, v2_result, period)
+        return Selection.model_validate({
+            **fields, 'kind': 'trend', 'period': period, 'answer': figures, 'comparison': _extremes(figures),
+            'note': note, 'chart': {'type': 'line', 'figures': figures}, 'buttons': [{'action': 'show_products'}]})
+    by = _rate_rows(_in(frame, period['start'], period['end']), metric)
+    if by.empty:
+        return None
+    ascending = request.get('order') == 'asc'
+    by = by.rename_axis('product').reset_index().sort_values(['rate', 'product'], ascending=[ascending, True])
+    by = by.set_index('product')
+    labels = list(by.index[:request.get('limit') or len(by)])
+    figures = [{'metric': metric, 'label': label, 'value': _number(by.loc[label, 'rate'])} for label in labels]
+    losses = metric == 'margin' and (by.profit < 0).any() and not all(
+        label in labels for label in by.index[by.profit < 0])
+    return Selection.model_validate({
+        **fields, 'kind': 'ranking', 'period': period, 'answer': figures, 'table': _rate_table(by, metric, labels),
+        'chart': {'type': 'hbar', 'figures': figures},
+        'buttons': [{'action': 'monthly_rate'}] if metric == 'return_rate' else
+        [{'action': 'show_loss_products' if losses else 'pick_month'}]})
+
+
 def _select_ratio(item, v2_result, frame, state, file):
     """Kâr marjı ve ortalama sipariş tutarı: tek dönem (önceki eşit dönemle) ya da iki dönem kıyası."""
     if state != 'ok':
@@ -1094,12 +1211,16 @@ def select(item, v2_result, frame):
         return _select_changes(item, v2_result, frame, state, file)
     if kind == 'breakdown':
         return _select_breakdown(item, v2_result, frame, state, file)
+    if _is_rate_series(request, frame):
+        return _select_rate_series(item, v2_result, frame, state, file)
     if item['metric'] in RATIO_METRICS:
         return _select_ratio(item, v2_result, frame, state, file)
     if state in ('outside_file', 'no_records'):
         period = v2_result['coverage']['requested']
         figures, comparison = [], None
-        note, hidden = None, []
+        hidden = []
+        gaps = _file_gaps(frame, file)  # kartın ay şeridi dosyanın boş aylarını da gösterir (18 Aralık)
+        note = {'type': 'missing_months', 'months': gaps, 'outside_file': []} if gaps else None
     else:
         period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
         if kind == 'trend':

@@ -485,6 +485,7 @@ class ProfitRow(ContractModel):
     units: int
     profit: Number
     products: Annotated[int, Field(ge=1)] = 1
+    sales: Number | None = None  # satırın satışı, iadeler düşülmüş (18 Aralık); dosyada satış yoksa None
 
 
 class ProfitTable(ContractModel):
@@ -636,8 +637,8 @@ class Selection(ContractModel):
         if self.returned is not None and not (state == 'ok' and kind in ('count', 'total', 'ratio')):
             raise ValueError('Returns belong to a count, total or return rate answer.')
         table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
-                      'returns': ('ratio', 'total'), 'margins': ('ratio',), 'profits': ('total', 'ranking'), 'receipt': ('total',),
-                      'money_products': ('total',), 'breakdown': ('breakdown',)}.get(
+                      'returns': ('ratio', 'total', 'ranking'), 'margins': ('ratio', 'ranking'), 'profits': ('total', 'ranking'), 'receipt': ('total',),
+                      'money_products': ('total', 'ranking'), 'breakdown': ('breakdown',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None
         if self.table is not None and not (state == 'ok' and kind in table_kind):
             raise ValueError('A product table belongs to a count or total answer, a change table to a comparison, '

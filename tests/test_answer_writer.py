@@ -391,6 +391,28 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertIn('iadelerden sonra kalan satışa göre', details)
         self.assertNotIn('zarar ettirdi', details.split('\n\n')[0])  # zararlar metinde, ayrıntıda tekrar yok
 
+    def test_margin_and_return_rate_rankings_and_months(self):
+        """18 Aralık: oran sıralaması ve ay ay oran yeni kalıpta; sıranın devamı ayrıntıda, hesabıyla."""
+        month, six = _month(1), {'type': 'last_n', 'n': 6, 'unit': 'month'}
+        margin = self.answer({'metric': 'margin', 'period': month, 'group_by': 'product'}, present=True)
+        self.assertEqual(margin['text'].splitlines()[:3], [
+            "Kasım'da kâr marjı en yüksek ürününüz Kahve Fincanı: %29,2 (3.480 TL satıştan 1.015 TL kâr).",
+            'Duvar Saati ve Çaydanlık zarar ediyor: marjları eksi.',
+            'Kahve Fincanı · 3.480 TL · 1.015 TL · %29,2'])
+        self.assertIn('- Çaydanlık · −%6,7 · 10.800 TL satıştan 720 TL zarar', margin['details'])
+        self.assertNotIn('- Kırlent', margin['details'])  # kartta görünen satır ayrıntıda tekrar edilmez
+        rate = self.answer({'metric': 'return_rate', 'period': month, 'group_by': 'product'}, present=True)
+        self.assertEqual(rate['text'].splitlines()[0],
+                         "Kasım'da iade oranı en yüksek ürününüz Döküm Tava: 13 taneden 2'si geri geldi (%15,4).")
+        self.assertIn('- Kırlent · %0 · 28 satılandan iade yok', rate['details'])
+        self.assertEqual(rate['buttons'], ['Ay ay iade oranı'])
+        monthly = self.answer({'metric': 'return_rate', 'period': six, 'group_by': 'month'}, present=True)
+        self.assertEqual(monthly['text'].splitlines()[:2], [
+            "İade oranınız Haziran–Kasım'da %2,4 ile %6,8 arasında; en yüksek Haziran, en düşük Temmuz.",
+            "Kasım'da %5,9; Ekim'de %4,3 idi, yükseldi."])
+        self.assertIn('Ağustos · kayıt yok', monthly['text'])
+        self.assertIn('İade oranı = iade edilen adet ÷ satılan adet', monthly['details'])
+
     def test_two_metrics_in_one_question_make_one_answer(self):
         """Eval #2 ve #55: aynı dönemin iki ölçüsü tek cevapta; sıra çağrı sırasından bağımsız."""
         month = _month(1)
@@ -413,13 +435,28 @@ class SlotAnswerTests(unittest.TestCase):
              ["Kasım'da Ankara'da 30 ürün sattınız: 13.050 TL; 2.090 TL kâr ettiniz.",
               "Ekim'e göre satışınız 3.300 TL fazla, kârınız hemen hemen aynı."],
              ['Siparişleri göster']),
+            ([{'metric': 'sales', 'period': month, 'group_by': 'product', 'limit': 5},
+              {'metric': 'profit', 'period': month, 'group_by': 'product', 'limit': 5}],
+             ["Kasım'da en çok satan ürününüz Nevresim Takımı: 19.500 TL; en çok kâr getiren de o: 3.150 TL.",
+              'Çaydanlık satışta 4. sırada ama size 720 TL zarar ettirdi.',
+              'Nevresim Takımı · 15 adet · 19.500 TL satış · 3.150 TL kâr'],
+             ['Zarar eden ürünleri göster']),
+            ([{'metric': 'units', 'period': month}, {'metric': 'profit', 'period': month}],
+             ["Kasım'da 188 ürün sattınız: 84.570 TL; 11.855 TL kâr ettiniz.",
+              "Ekim'e göre 26 adet fazla sattınız, kârınız 3.640 TL fazla."],
+             ['Zarar eden ürünleri göster']),
+            ([{'metric': 'orders', 'period': month}, {'metric': 'profit', 'period': month}],
+             ["Kasım'da 105 sipariş aldınız: 188 ürün, 84.570 TL; 11.855 TL kâr ettiniz.",
+              "Ekim'e göre 26 sipariş fazla aldınız, kârınız 3.640 TL fazla."],
+             None),
         ]
         for calls, lines, buttons in cases:
             with self.subTest(calls=calls):
                 result = answer_with_tools('q', self.path, self.config, data.TODAY, transport=_transport(calls),
                                            returns_rule=data.RETURN_RULE, present=True)
                 self.assertEqual(result['text'].splitlines()[:len(lines)], lines)
-                self.assertEqual(result['buttons'], buttons)
+                if buttons is not None:
+                    self.assertEqual(result['buttons'], buttons)
                 self.assertEqual(len(result['selections']), 2)
                 self.assertIn('kâr sütunundan', result['details'])
 

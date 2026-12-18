@@ -50,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
             STATE['history'] = result.get('conversation', STATE['history'])
             body = {'text': result.get('text', ''), 'buttons': result.get('buttons') or [],
                     'details': result.get('details'), 'calls': result.get('tool_calls'),
-                    'selection': result.get('selection')}
+                    'selection': result.get('selection'), 'period_options': result.get('period_options')}
         except Exception as exc:  # deneme sayfası: hatayı göster, sunucu düşmesin
             body = {'text': f'Hata: {type(exc).__name__}: {exc}', 'buttons': [], 'details': None, 'calls': None,
                     'selection': None}

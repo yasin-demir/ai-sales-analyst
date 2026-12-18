@@ -76,6 +76,7 @@ EXPECTED = {
     3: {  # Ocak ayında ne sattım?
         'kind': 'total', 'state': 'outside_file', 'period': {'start': '2026-01-01', 'end': '2026-01-31'},
         'file': FILE, 'answer': [],
+        'note': {'type': 'missing_months', 'months': ['2026-08'], 'outside_file': []},  # kartın ay şeridi (18 Aralık)
         'buttons': [{'action': 'upload_file'}, {'action': 'show_period', 'period': NOVEMBER}],
     },
     84: {  # Eylül-Kasım satışımı Haziran-Ağustos ile karşılaştır

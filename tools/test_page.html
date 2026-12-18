@@ -48,6 +48,10 @@ h1{color:#fff;font-size:18px;margin:0}.sub{color:#b9c8da;font-size:12px;margin:0
 .r.total{border:0;border-top:2px solid var(--ink);font-weight:800;font-size:16px}
 .months{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin:8px 0 4px}
 .months span{height:24px;border-radius:5px;background:var(--chip);font-size:10px;display:flex;align-items:center;justify-content:center;color:var(--soft)}
+.months span.gap{background:transparent;border:1px dashed var(--soft);text-decoration:line-through}
+.gaplegend{font-size:11px;color:var(--soft)}
+button.opt{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;padding:10px 12px;margin:6px 0;border:1px solid var(--line,#ddd);border-radius:10px;background:var(--card,#fff);color:inherit;font:inherit;cursor:pointer}
+button.opt small{display:block;color:var(--soft);font-size:12px}
 .months .on{background:var(--barstrong);color:var(--ink);font-weight:600}.months .gap{background:transparent;border:1px dashed #b9c8da}
 .asked{display:inline-block;font-size:12px;font-weight:600;border:2px solid #ff5c8a;color:var(--downink);border-radius:6px;padding:1px 8px}
 .btns{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px}
@@ -79,7 +83,8 @@ const badge=(m,fallback)=>{const [t,c]=BADGE[m]||[fallback||'Para','b-money'];re
 const LOC={Ocak:"'ta",Şubat:"'ta",Mart:"'ta",Nisan:"'da",Mayıs:"'ta",Haziran:"'da",Temmuz:"'da",Ağustos:"'ta",Eylül:"'de",Ekim:"'de",Kasım:"'da",Aralık:"'ta"};
 const DAT={Ocak:"'a",Şubat:"'a",Mart:"'a",Nisan:"'a",Mayıs:"'a",Haziran:"'a",Temmuz:"'a",Ağustos:"'a",Eylül:"'e",Ekim:"'e",Kasım:"'a",Aralık:"'a"};
 const GROUP={product:'Ürünlere',category:'Kategorilere',region:'Şehirlere'};
-const WORD={sales:'satış',units:'satılan adet',orders:'sipariş',profit:'kâr'};
+const WORD={sales:'satış',units:'satılan adet',orders:'sipariş',profit:'kâr',margin:'kâr marjı',return_rate:'iade oranı'};
+const MONEYWORD={payout:'hesaba geçen',commission:'komisyon',shipping:'kargo',discounts:'indirim',tax:'stopaj',store_fees:'mağaza kesintisi'};
 
 function plainList(rows,valueOf,subOf,opts={}){
   const vals=rows.filter(r=>(r.products||1)===1).map(r=>Math.abs(valueOf(r)));const top=Math.max(...vals,1);
@@ -106,10 +111,15 @@ function card(sel){
   if(!sel)return '';const t=sel.table, m=(sel.answer[0]||{}).metric, p=span(sel.period);
   if(sel.state==='outside_file'||sel.state==='no_records'){
     const fy=sel.file.start.slice(0,4),fs=sel.file.start.slice(0,7),fe=sel.file.end.slice(0,7);
-    const cells=MONTHS.map((n,i)=>{const k=`${fy}-${String(i+1).padStart(2,'0')}`;return `<span class="${k>=fs&&k<=fe?'on':''}">${n.slice(0,3)}</span>`}).join('');
-    return `<div class="card"><h2>Dosyanızdaki aylar · ${fy}</h2><div class="months">${cells}</div><span class="asked">Sorduğunuz: ${esc(p)} ${sel.period.start.slice(0,4)}</span></div>`}
+    const gaps=(sel.note&&sel.note.type==='missing_months')?sel.note.months:[];
+    const cells=MONTHS.map((n,i)=>{const k=`${fy}-${String(i+1).padStart(2,'0')}`;return `<span class="${gaps.includes(k)?'gap':k>=fs&&k<=fe?'on':''}" title="${gaps.includes(k)?'kayıt yok':''}">${n.slice(0,3)}</span>`}).join('');
+    return `<div class="card"><h2>Dosyanızdaki aylar · ${fy}</h2><div class="months">${cells}</div>${gaps.length?`<div class="gaplegend">Çizili aylar: dosyada kayıt yok</div>`:''}<span class="asked">Sorduğunuz: ${esc(p)} ${sel.period.start.slice(0,4)}</span></div>`}
   const head=(b,title)=>`<div class="card">${b}<h2>${title}</h2>`;
-  if(sel.kind==='trend')return head(badge(m),`Aylık ${WORD[m]||''}${m==='sales'||m==='profit'?' · TL':''}`)+columns(sel.answer,m==='sales'||m==='profit'?short:(v=>num(v)))+'</div>';
+  if(sel.kind==='trend'){
+    const pct=m==='margin'||m==='return_rate', money=!(m in WORD)&&!pct;
+    const fmt=pct?(v=>(v<0?'−':'')+'%'+num(v,1)):(m==='sales'||m==='profit'||money)?short:(v=>num(v));
+    const title=`Aylık ${WORD[m]||MONEYWORD[m]||''}${m==='sales'||m==='profit'||money?' · TL':''}`;
+    return head(badge(m),title)+columns(sel.answer,fmt)+'</div>'}
   if(!t)return '';
   if(t.type==='products'||t.type==='ranking'){
     const val=r=>m==='units'?r.units:r.sales;const total=(sel.answer[0]||{}).value;
@@ -119,7 +129,7 @@ function card(sel){
     const sub=r=>`${num(r.units)} satıldı${(r.products||1)===1&&r.units?`, tanesi ${tl(r.sales/r.units)}`:''}${r.returned_units?` · <span class="pill">${r.returned_units} iade</span>`:''}`;
     const note=m==='units'?'':`<div class="small" style="margin:-4px 0 4px">Tutarlar iadeler düşülmüş: elinizde kalan.</div>`;
     return head(badge(m),title)+note+plainList(t.rows,net,sub,{fmt})+'</div>'}
-  if(t.type==='profits')return head(badge('profit'),`Ürünlere göre kâr · ${p}`)+zeroList(t.rows,r=>r.profit,v=>tl(v),r=>`${r.units} satıldı`)+'</div>';
+  if(t.type==='profits')return head(badge('profit'),`Ürünlere göre kâr · ${p}`)+zeroList(t.rows,r=>r.profit,v=>tl(v),r=>`${r.units} satıldı${r.sales!=null?' · '+tl(r.sales)+' satış':''}`)+'</div>';
   if(t.type==='margins')return head(badge('margin'),`Ürünlerin kâr marjı · ${p}`)+zeroList(t.rows,r=>r.sales?r.profit/r.sales*100:0,
     v=>(v<0?'−':'')+'%'+num(v,1),r=>`${tl(r.sales)} satıştan ${tl(Math.abs(r.profit))} ${r.profit<0?'zarar':'kâr'}`)+'</div>';
   if(t.type==='returns')return head(badge('returns'),`İade gelen ürünler · ${p}`)+plainList(t.rows,r=>r.returned_sales,r=>`${r.sold_units} satılandan${(r.products||1)===1?` · tanesi ${tl(r.returned_sales/r.returned_units)}`:''}`,
@@ -165,15 +175,21 @@ function card(sel){
     return head(badge('', 'Para'),`Ürünlere göre ${NAMES[m]||'kesinti'} · ${p}`)+plainList(t.rows,r=>r.amount,()=>'',{fmt:v=>tl(v,2)})+'</div>'}
   return ''}
 
+const OPT_FMT={sales:v=>tl(v),profit:v=>tl(v),units:v=>num(v)+' adet',orders:v=>num(v)+' sipariş'};
+function optionsCard(opts){
+  if(!opts||!opts.length)return '';
+  return `<div class="card"><h2>Hangi dönem?</h2>${opts.map(o=>`<button class="opt" data-ask="${esc(o.label)} ${esc(o.metric==='profit'?'ne kadar kâr ettim':o.metric==='orders'?'kaç sipariş aldım':o.metric==='units'?'kaç ürün sattım':'ne kadar sattım')}"><span><b>${esc(o.label)}</b><small>${esc(span(o.span))}</small></span><span class="amt">${OPT_FMT[o.metric](o.value)}</span></button>`).join('')}</div>`}
+
 async function ask(text){
   const box=document.createElement('div');box.className='turn';
   box.innerHTML=`<div class="q">${esc(text)}</div><div class="a wait">Düşünüyor…</div>`;
   log.appendChild(box);box.scrollIntoView({block:'end'});
   const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:text})});
   const d=await r.json();const a=box.querySelector('.a');a.classList.remove('wait');
-  let drawn='';try{drawn=card(d.selection)}catch(e){drawn=`<div class="small">Kart çizilemedi: ${esc(e.message)}</div>`}
+  let drawn='';try{drawn=card(d.selection)||optionsCard(d.period_options)}catch(e){drawn=`<div class="small">Kart çizilemedi: ${esc(e.message)}</div>`}
   const lines=(d.text||'').split('\n').filter(l=>l.trim()&&!(drawn&&/ · /.test(l)));
   a.innerHTML=`<div class="text">${lines.map(l=>`<p>${esc(l)}</p>`).join('')}</div>${drawn}`;
+  a.querySelectorAll('button.opt').forEach(x=>x.onclick=()=>ask(x.dataset.ask));
   if(d.buttons&&d.buttons.length){const b=document.createElement('div');b.className='btns';
     d.buttons.forEach(t=>{const x=document.createElement('button');x.textContent=t;x.onclick=()=>ask(t);b.appendChild(x)});a.appendChild(b)}
   if(d.details){const x=document.createElement('details');x.innerHTML=`<summary>Ayrıntı</summary><pre>${esc(d.details)}</pre>`;a.appendChild(x)}

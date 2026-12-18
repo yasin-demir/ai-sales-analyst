@@ -309,6 +309,16 @@ class AnswerWithToolsTests(unittest.TestCase):
                                   'conversation': [{'question': 'soru', 'calls': [],
                                                     'reply': 'Ürün filtresi desteklenmiyor.'}]})
 
+    def test_text_reply_that_lists_what_it_can_do_keeps_only_its_first_sentence(self):
+        """18 Aralık deneme sayfası: 'İptal oranım kaç?' cevabı kurala rağmen desteklenen ölçüleri sayıyordu."""
+        from src.sales_tools import _plain_refusal
+        long = ('İptal oranını hesaplayamıyorum: dosyanızda iptal edilen siparişler yok. Bunun yerine şunları '
+                'sorabilirsiniz:\n- satış\n- kâr\n- iade oranı')
+        self.assertEqual(_plain_refusal(long),
+                         'İptal oranını hesaplayamıyorum: dosyanızda iptal edilen siparişler yok.')
+        ask = 'Hangi ayı soruyorsunuz? Örneğin Kasım ya da Ekim yazabilirsiniz.'
+        self.assertEqual(_plain_refusal(ask), ask)
+
 
 class CliToolsTests(unittest.TestCase):
     def setUp(self):

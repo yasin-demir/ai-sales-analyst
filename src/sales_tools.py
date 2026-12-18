@@ -7,6 +7,7 @@ sayı üretmez, kod çalıştırmaz, kayıt dışı fonksiyon çağıramaz.
 from dataclasses import replace
 from datetime import date
 import json
+import re
 
 from .importing import order_options, parse_source_date, read_input
 from .answer_details import accepts_details, show_details
@@ -787,7 +788,7 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
         return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
                          'conversation': _turn(history, question, [], text)}, question, config, path, 'period')
     if not choice['calls']:
-        text = choice['text'] or 'Hangi dönemi ve hangi ölçüyü istediğinizi biraz daha açar mısınız?'
+        text = _plain_refusal(choice['text']) or 'Hangi dönemi ve hangi ölçüyü istediğinizi biraz daha açar mısınız?'
         return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
                          'conversation': _turn(history, question, [], text)}, question, config, path, 'other')
     try:
@@ -796,9 +797,14 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     except (PeriodError, FilterError) as exc:
         # Dönem yok, geçersiz veya gelecekte: başka bir dönemin rakamını göstermek yerine kullanıcıya sor.
         # Filtre mesajı dosyadaki adları içerebilir; modele yalnızca 'açıklama istendi' gider.
-        return _with_v2({'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc),
-                         'conversation': _turn(history, question, choice['calls'], RESULT_ASKED)}, question, config,
-                        path, 'filter' if isinstance(exc, FilterError) else 'period')
+        asked = _with_v2({'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc),
+                          'conversation': _turn(history, question, choice['calls'], RESULT_ASKED)}, question, config,
+                         path, 'filter' if isinstance(exc, FilterError) else 'period')
+        options = None if isinstance(exc, FilterError) else _period_options(choice['calls'], path, config,
+                                                                           reference_date)
+        if options:
+            asked['period_options'] = options
+        return asked
     statuses = {item['answer'].get('status') for item in results}
     status = 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable'
     # v2 zarfı metinden ÖNCE: cümleler sonucun durumuna göre yazılır (dosya dışı, kayıt yok, eksik ayla kıyas).
@@ -874,6 +880,11 @@ def _pair_answer(results, v2, path, config, reference_date, details):
     order = pair_order([item['metric'] for item in results])
     plain = all(not item['request'].get(key) for item in results
                 for key in ('compare_to', 'group_by', 'breakdown'))
+    requests = [item['request'] for item in results]
+    ranking = (order == ('sales', 'profit') and all(r.get('group_by') == 'product' for r in requests)
+               and not any(r.get(key) for r in requests for key in ('compare_to', 'breakdown', 'only'))
+               and len({(r.get('limit'), r.get('order', 'desc')) for r in requests}) == 1)  # iki sıralama (18 Aralık)
+    plain = plain or ranking
     same = (results[0]['period']['start'], results[0]['period']['end'], results[0]['request'].get('filters')) == (
         results[1]['period']['start'], results[1]['period']['end'], results[1]['request'].get('filters'))
     if order is None or not plain or not same:
@@ -893,7 +904,8 @@ def _pair_answer(results, v2, path, config, reference_date, details):
     if written is None:
         return None, None
     # tablosu cevapta olan: kâr + marjda marj; adet/sipariş + kârda kâr listesi (satırda adet var)
-    main = selections[1] if order in (('profit', 'margin'), ('units', 'profit'), ('orders', 'profit')) else selections[0]
+    main = (selections[1] if ranking or order in (('profit', 'margin'), ('units', 'profit'), ('orders', 'profit'))
+            else selections[0])
     details = _details(main, ranked[selections.index(main)][0], frame, unit,
                        written['hidden'], None, details)
     return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
@@ -902,6 +914,65 @@ def _pair_answer(results, v2, path, config, reference_date, details):
             'selection': main.model_dump(mode='json'),
             'selections': [sel.model_dump(mode='json') for sel in selections], 'next_analysis': 'answer_details',
             'followup_details': {'text': details, 'phrases': list(DETAIL_PHRASES), 'kind': None}}, None
+
+
+OPTION_PERIODS = (('Bu ay', {'type': 'relative_month', 'months_ago': 0}),
+                  ('Geçen ay', {'type': 'relative_month', 'months_ago': 1}),
+                  ('Son 3 ay', {'type': 'last_n', 'n': 3, 'unit': 'month'}),
+                  ('Bu yıl', {'type': 'year_to_date'}))
+
+
+def _period_options(calls, path, config, reference_date):
+    """Dönemsiz "Ne kadar sattım?" (18 Aralık): dört dönem ve rakamları, kullanıcı birini seçsin. Rakam yeni kalıbın
+    toplamıyla aynı (satış, adet, sipariş iadeler düşülmeden; kâr iadeler düşülmüş). Dosyada kaydı olmayan dönem
+    yazılmaz; tek sorulu, süzgeçsiz sayı ve tutar soruları dışında None."""
+    from .answer_selection import _before_returns, _in, _number
+    if len(calls) != 1:
+        return None
+    call = calls[0]
+    if ((call.get('period') or {}).get('type') != 'unspecified' or call.get('metric') not in ('sales', 'units',
+                                                                                               'orders', 'profit')
+            or any(call.get(key) for key in ('group_by', 'compare_to', 'filters', 'breakdown'))):
+        return None
+    try:
+        frame = load_frame(path, config)
+    except (ValueError, KeyError, OSError):
+        return None
+    if frame is None or 'date' not in frame or (call['metric'] == 'profit' and 'profit' not in frame):
+        return None
+    options, first = [], str(frame['date'].min())[:10]
+    for label, spec in OPTION_PERIODS:
+        span = resolve_period_spec(spec, reference_date)
+        start, end = max(span['start'].isoformat(), first), span['end'].isoformat()  # dosyanın başından önce yok
+        rows = _in(frame, start, end)
+        if rows.empty:
+            continue
+        options.append({'label': label, 'period': spec, 'span': {'start': start, 'end': end},
+                        'metric': call['metric'], 'value': _number(_before_returns(rows, call['metric']))})
+    return options or None
+
+
+_OFFER_WORDS = ('yardımcı olabil', 'sorabilirsiniz', 'hesaplayabilirim', 'bakabilirim', 'gösterebilirim',
+                'şunları', 'desteklenen', 'yapabileceklerim')
+_FIRST_SENTENCE = re.compile(r'^(.{20,}?[.!?])(?:\s|$)', re.S)
+
+
+def _plain_refusal(text):
+    """Araçsız cevap tek cümle (18 Aralık: model 'desteklenen ölçüleri sayma' kuralına her zaman uymuyor): metin
+    bir liste ya da 'şunları sorabilirsiniz' gibi bir teklifle devam ediyorsa yalnızca ilk cümle kalır. Soru soran
+    netleştirme metinleri (tek paragraf, liste yok) olduğu gibi kalır."""
+    if not text:
+        return text
+    text = text.strip()
+    lines = text.splitlines()
+    listed = any(re.match(r'\s*(?:[-•*]|\d+[.)])\s', line) for line in lines[1:])
+    first = _FIRST_SENTENCE.match(text)
+    if first is None:
+        return text
+    rest = text[first.end():].lower()
+    if listed or any(word in rest for word in _OFFER_WORDS):
+        return first.group(1).strip()
+    return text
 
 
 def _details(selection, item, frame, unit, hidden, money, old):
