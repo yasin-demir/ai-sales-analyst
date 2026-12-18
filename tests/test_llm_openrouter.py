@@ -73,6 +73,20 @@ class SendTests(unittest.TestCase):
         self.assertIn('no credits', str(caught.exception))
         self.assertNotIn('sk-or', str(caught.exception))
 
+    def test_a_hung_request_is_sent_once_more(self):
+        reply = {'choices': [{'finish_reason': 'stop', 'message': {'content': 'merhaba'}}]}
+        answers = [TimeoutError(), _Response(json.dumps(reply).encode())]
+        with patch('src.llm_openrouter.urlopen', side_effect=answers) as opened:
+            self.assertEqual(send({'model': 'm'}, api_key='sk-or-test'), reply)
+        self.assertEqual(opened.call_count, 2)
+
+    def test_two_hung_requests_give_the_connection_error(self):
+        with patch('src.llm_openrouter.urlopen', side_effect=[TimeoutError(), TimeoutError()]) as opened:
+            with self.assertRaises(RuntimeError) as caught:
+                send({'model': 'm'}, api_key='sk-or-test')
+        self.assertEqual(opened.call_count, 2)
+        self.assertIn('Cannot reach OpenRouter', str(caught.exception))
+
 
 class EnvFileTests(unittest.TestCase):
     def test_env_file_is_loaded_without_overriding_existing_values(self):
