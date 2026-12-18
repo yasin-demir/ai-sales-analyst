@@ -216,6 +216,17 @@ def _month_table(frame, period, metric):
         for month, rows in _month_rows(frame, period).items()]}
 
 
+def _filled(table, item, v2_result):
+    """Süzgeçli trend tablosunda satışı olmayan ay 0 (dosyada kaydı olmayan ay boş kalır)."""
+    if not item.get('filters'):
+        return table
+    gaps = set(v2_result['coverage']['months_without_records'])
+    for row in table['rows']:
+        if row['sales'] is None and row['label'] not in gaps:
+            row.update(units=0, sales=0, **({'orders': 0} if 'orders' in row else {}))
+    return table
+
+
 def _rate(frame, span):
     """(iade adedi, satılan adet) — iadeler eksi adetli satırlar, satılan iadeler düşülmeden."""
     rows = _in(frame, span['start'], span['end'])
@@ -421,6 +432,8 @@ def _filtered_ok(kind, item, frame, state):
         return state == 'ok'
     if kind == 'ranking':
         return state == 'ok' and _is_new_ranking(kind, item, frame)
+    if kind == 'trend':
+        return state == 'ok' and _is_new_trend(kind, item, frame)
     if item['metric'] in RATIO_METRICS:
         return True  # _select_ratio kendi denetler
     if state != 'ok' or item['period']['start'] == item['period']['end']:
@@ -450,7 +463,8 @@ def _supported(request, frame):
         return frame is not None and needed <= set(frame.columns)
     if request.get('breakdown') or request['metric'] not in METRICS:
         return False
-    ranked = _kind(request) == 'ranking' and request.get('group_by') in GROUPS  # süzgeçli sıralama (18 Aralık)
+    ranked = (_kind(request) == 'ranking' and request.get('group_by') in GROUPS  # süzgeçli sıralama (18 Aralık)
+              or _kind(request) == 'trend' and request['metric'] in DAY_METRICS)  # tek ürünün aylık seyri
     if request.get('filters') and not ranked and (
             request.get('group_by') or _kind(request) not in ('count', 'total', 'comparison')
             and request['metric'] not in RATIO_METRICS):
@@ -931,7 +945,7 @@ def _notes(kind, state, item, v2_result, frame, period, figures, comparison=None
     missing = set(v2_result['coverage']['months_without_records'])
     if v2_result.get('compare_coverage'):
         missing |= set(v2_result['compare_coverage']['months_without_records'])
-    if item.get('filters'):  # süzgeçte kaydı olmayan ay dosyanın eksiği değil
+    if item.get('filters') and kind != 'trend':  # süzgeçte kaydı olmayan ay dosyanın eksiği değil; trendde boş ay
         missing = set()
     if kind == 'trend':
         missing &= set(_full_months(period['start'], period['end']))
@@ -1041,12 +1055,36 @@ def _buttons(kind, state, item, v2_result, note, hidden, figures, frame=None):
     return [{'action': 'show_changed_products'}]
 
 
+def _select_returns(item, v2_result, frame):
+    """"Geçen ay kaç ürün iade edildi" (18 Aralık): iade adedi ve tutarı, önceki dönemin iade adedi, iade gelen
+    ürünler listesi. Dosyadaki eksi satırlar aracın iade kuralıyla aynı sonucu vermiyorsa eski yol."""
+    file = v2_result['coverage']['file']
+    period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
+    back, _ = _rate(frame, period)
+    if back != _number(item['answer'].get('total', {}).get('value', back)) and 'total' in item['answer']:
+        return None
+    returned = _returned(frame, period)
+    comparison = None
+    before = _previous(period, file)
+    if before is not None:
+        comparison = {'type': 'change', 'metric': 'returns', 'before': _rate(frame, before)[0], 'after': back,
+                      'before_period': before, 'after_period': period}
+    return Selection.model_validate({
+        'kind': 'total', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
+        'answer': [{'metric': 'returns', 'value': back}], 'comparison': comparison,
+        'table': _return_table(frame, period) if back else None, 'returned': returned,
+        'buttons': [{'action': 'monthly_rate'}]})
+
+
 def select(item, v2_result, frame):
     """Bir sonucun yuvaları (Selection) ya da kapsam dışıysa None. frame: load_frame'in döndürdüğü tablo."""
     if v2_result is None or v2_result['coverage'] is None or v2_result['state'] == 'unsupported':
         return None
     request, state = item['request'], v2_result['state']
     kind = _kind(request)
+    if (item['metric'] == 'returns' and kind == 'total' and state == 'ok' and not request.get('filters')
+            and frame is not None and {'date', 'quantity', 'sales', 'product'} <= set(frame.columns)):
+        return _select_returns(item, v2_result, frame)
     if kind is None or not _supported(request, frame):
         return None
     if request.get('filters') and not _filtered_ok(kind, item, frame, state):
@@ -1072,6 +1110,9 @@ def select(item, v2_result, frame):
         figures = _answer(kind, item, frame, period)
         if not figures:  # boş sıralama: eski yol nedenini söyler
             return None
+        if kind == 'trend' and item.get('filters'):  # süzgeçte satışı olmayan ay 0'dır; yalnız dosyada kaydı yoksa boş
+            gaps = set(v2_result['coverage']['months_without_records'])
+            figures = [{**f, 'value': 0} if f['value'] is None and f['label'] not in gaps else f for f in figures]
         comparison = None if state == 'insufficient_data' else _comparison(kind, item, frame, period, figures, file)
         if kind == 'comparison' and state == 'ok' and comparison is None:
             return None  # şimdiki dönem kıyas döneminden uzun: adil bir kıyas kurulamıyor, eski yol uyarır
@@ -1093,7 +1134,7 @@ def select(item, v2_result, frame):
            if state == 'ok' and _is_profit_ranking(kind, item, frame) else {}),
         **({'table': _return_table(frame, period), 'returned': _returned(frame, period)}
            if state == 'ok' and kind == 'ratio' else {}),
-        **({'table': _month_table(frame, period, item['metric']),
+        **({'table': _filled(_month_table(frame, period, item['metric']), item, v2_result),
             'unfinished_month': _unfinished_month(item, period, file)}
            if state == 'ok' and _is_new_trend(kind, item, frame) else {}),
         **({'table': _change_table(frame, comparison)}

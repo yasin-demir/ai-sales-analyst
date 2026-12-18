@@ -636,7 +636,7 @@ class Selection(ContractModel):
         if self.returned is not None and not (state == 'ok' and kind in ('count', 'total', 'ratio')):
             raise ValueError('Returns belong to a count, total or return rate answer.')
         table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
-                      'returns': ('ratio',), 'margins': ('ratio',), 'profits': ('total', 'ranking'), 'receipt': ('total',),
+                      'returns': ('ratio', 'total'), 'margins': ('ratio',), 'profits': ('total', 'ranking'), 'receipt': ('total',),
                       'money_products': ('total',), 'breakdown': ('breakdown',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None
         if self.table is not None and not (state == 'ok' and kind in table_kind):
@@ -657,7 +657,7 @@ class Selection(ContractModel):
         if (self.before_basis is None) != (kind != 'comparison') and self.basis is not None:
             raise ValueError('A ratio comparison carries both bases; a single ratio only its own.')
         if self.scope and not (state == 'ok' and kind in ('count', 'total', 'comparison', 'ratio', 'breakdown',
-                                                          'ranking')):
+                                                          'ranking', 'trend')):
             raise ValueError('A filter scope belongs to an answered count, total or comparison.')
         if self.other_leader is not None and not (state == 'ok' and kind == 'ranking' and self.other_leader.label
                                                   and self.other_leader.label != answer[0].label):

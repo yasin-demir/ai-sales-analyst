@@ -690,7 +690,10 @@ def _trend_lines(sel, today, unit):
             rank = f'{month_name(last.label, today)} {where} en zayıf {month} oldu'
         else:
             rank = f'en iyi ay {month_name(comp.highest, today)} oldu'
-    lines = [f'{TREND_NOUN[metric]} {way}' + (f'; {rank}.' if rank else '.')]
+    noun = TREND_NOUN[metric]
+    if sel.scope:  # "Çaydanlık ürününde satışınız …" (18 Aralık)
+        noun = f'{_cap(scope_words(sel))} {noun[0].lower()}{noun[1:]}'
+    lines = [f'{noun} {way}' + (f'; {rank}.' if rank else '.')]
     if len(known) > 1:
         before = known[-2]
         diff = abs(last.value - before.value)
@@ -1058,6 +1061,31 @@ def _ratio_comparison_lines(sel, today, unit):
 RATE_SAME = 0.5  # puan; bundan küçük oran farkı "aynı kaldı"
 
 
+def is_returns_count(sel):
+    return sel.state == 'ok' and sel.kind == 'total' and sel.answer and sel.answer[0].metric == 'returns'
+
+
+def _returns_count_lines(sel, today, unit):
+    """'Kasım'da 11 ürün iade edildi: 4.500 TL.' · önceki dönem · iade tutarı en büyük ürün (18 Aralık)."""
+    when, back = _when(sel.period, today), sel.answer[0].value
+    if not back:
+        return [f'{when} hiç iade gelmedi.']
+    lines = [f'{when} {_count(back)} ürün iade edildi: {_amount("sales", sel.returned.sales, unit)}.']
+    comp = sel.comparison
+    if comp is not None:
+        before = suffix(period_name(comp.before_period, today), 'loc')
+        diff = comp.after - comp.before
+        move = 'aynı' if diff == 0 else f'{_count(abs(diff))} {"fazla" if diff > 0 else "az"}'
+        now = suffix(period_name(comp.after_period, today), 'loc')
+        lines.append(f'{_cap(before)} {_count(comp.before)} iade vardı; {now} {move}.')
+    table = sel.table
+    if table is not None and table.rows[0].products == 1:
+        top = table.rows[0]
+        lines.append(f'En çok iade tutarı {top.label}: {_count(top.sold_units)} taneden '
+                     f'{possessive(top.returned_units)}, {_amount("sales", top.returned_sales, unit)}.')
+    return lines + (return_table_lines(table, unit) if table else [])
+
+
 def is_new_rate(sel):
     return sel.state == 'ok' and sel.kind == 'ratio' and sel.answer[0].metric == 'return_rate'
 
@@ -1338,6 +1366,8 @@ def write(sel, item, today, unit='TL'):
         lines = _money_lines(sel, today, unit)
     elif is_new_profit(sel):
         lines = _profit_lines(sel, today, unit)
+    elif is_returns_count(sel):
+        lines = _returns_count_lines(sel, today, unit)
     elif is_new_rate(sel):
         lines = _rate_lines(sel, today, unit)
     elif is_new_trend(sel):

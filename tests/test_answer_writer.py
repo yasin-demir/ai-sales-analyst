@@ -294,6 +294,21 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertEqual(lines[0], "Kasım'da en çok sipariş gelen şehir Bursa oldu: 27 sipariş, 46 ürün, 24.460 TL.")
         self.assertEqual(lines[1], "1. Bursa · 27 sipariş · 46 adet, 2'si iade · 24.460 TL")
 
+    def test_returns_count_gives_amount_previous_month_and_the_list(self):
+        result = self.answer({'metric': 'returns', 'period': _month(1)}, present=True)
+        self.assertEqual(result['text'].split('\n')[:3],
+                         ["Kasım'da 11 ürün iade edildi: 4.500 TL.", "Ekim'de 7 iade vardı; Kasım'da 4 fazla.",
+                          "En çok iade tutarı Döküm Tava: 13 taneden 2'si, 1.900 TL."])
+        self.assertEqual(result['selection']['table']['type'], 'returns')
+        self.assertEqual(result['buttons'], ['Ay ay iade oranı'])
+
+    def test_single_product_trend_names_the_product_and_keeps_file_gaps(self):
+        result = self.answer({'metric': 'sales', 'period': {'type': 'unspecified'}, 'group_by': 'month',
+                              'filters': {'product': ['Çaydanlık']}}, present=True)
+        lines = result['text'].split('\n')
+        self.assertTrue(lines[0].startswith('Çaydanlık ürününde satışınız'))
+        self.assertIn('Ağustos · kayıt yok', lines)
+
     def test_loss_only_list_puts_the_biggest_loss_first(self):
         result = self.answer({'metric': 'profit', 'period': _month(1), 'group_by': 'product', 'only': 'negative'},
                              present=True)
