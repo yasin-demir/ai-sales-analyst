@@ -91,5 +91,5 @@ def select_money(item, v2_result, frame):
         table = _product_table(_in(_rows(frame, spec, True), period['start'], period['end']), spec)
         if table:
             fields['table'] = table
-    fields['buttons'] = [{'action': 'show_products'}] if metric in PRODUCT_LINKED else [{'action': 'pick_month'}]
+    fields['buttons'] = [{'action': 'pick_month'}]  # ürün listesi cevapta çizildi (18 Aralık)
     return Selection.model_validate(fields)

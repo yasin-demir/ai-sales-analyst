@@ -31,7 +31,7 @@ RANK_VERB = {('sales', 'desc'): 'en çok satan', ('sales', 'asc'): 'en az satan'
              ('profit', 'desc'): 'en çok kâr getiren', ('profit', 'asc'): 'en az kâr getiren'}
 BUTTON_TEXT = {'show_orders': 'Siparişleri göster', 'show_loss_products': 'Zarar eden ürünleri göster',
                'show_changed_products': 'Hangi ürünler değişti', 'pick_month': 'Bir ayı ayrıntılı göster',
-               'upload_file': 'Dosya yükle'}
+               'upload_file': 'Dosya yükle', 'monthly_rate': 'Ay ay iade oranı'}
 
 
 # --- Türkçe ekler ------------------------------------------------------------------------------------------------

@@ -15,7 +15,7 @@ PERIOD_TYPES = (
     'range', 'last_n', 'same_days_last_month', 'unspecified',
 )
 UNITS = ('day', 'week', 'month')
-UNSPECIFIED_QUESTION = 'Hangi dönemi soruyorsun? Örneğin: bu ay, geçen ay, Mart 2025, son 7 gün.'
+UNSPECIFIED_QUESTION = 'Hangi dönemi soruyorsunuz? Örneğin: bu ay, geçen ay, Mart 2025, son 7 gün.'
 # Yıl söylenmeyen bir tarihin en son geçmişteki hâlini ararken geriye bakılacak en fazla yıl (29 Şubat için yeterli).
 _YEAR_SEARCH = 8
 

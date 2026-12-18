@@ -38,8 +38,9 @@ Gerisi grafikte ve düğmelerin açtığı ayrıntıda.
 **Grafik:** Kıyas → iki dönem yan yana çubuk; trend → çizgi (kaydı olmayan ay boşluk, 0 değil);
 ilk N / dağılım → yatay çubuk; tek sayı ve veri yok → grafik yok. Grafiğin rakamlarını Python verir.
 
-**Düğme:** Cevap türüne göre: sayı → "Siparişleri göster"; toplam → "Ürünlere göre göster";
-kıyas → "Hangi ürünler değişti"; zarar → "Zarar eden ürünleri göster"; veri yok → "Dosya yükle".
+**Düğme:** Cevap türüne göre: sayı → "Siparişleri göster"; toplam ve kıyas → zarar eden varsa "Zarar eden
+ürünleri göster", yoksa "Siparişleri göster" (ürün listesi cevapta çizildiği için "Ürünlere göre göster" yok,
+18 Aralık); iade oranı → "Ay ay iade oranı"; kâr marjı → "Zarar eden ürünleri göster"; veri yok → "Dosya yükle".
 
 **Geçerli eski kararlar (12 Aralık):** "göster yaz" satırı, "kâr sütunundan" notu ve "birebir tekrar eden kayıtlar"
 notu cevapta yok (ayrıntıda ve dosya yüklenirken bir kez). "İki katından fazla" yalnızca Python yazarsa serbest.

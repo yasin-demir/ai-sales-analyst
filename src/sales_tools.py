@@ -229,8 +229,9 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
   reklam, ceza → store_fees. Kazanç ve kâr açıkça soruluyorsa ('ne kadar kazandım', 'kârım', 'kâr ettim mi')
   profit seç. 'Elime ne geçti', 'bana ne kaldı' gibi kâr kelimesi geçmeyen sorular payout'tur; cevap bunun kâr
   olmadığını kendisi söyler.
-- Tahmin, iptal oranı, dönüşüm oranı gibi aracın kapsamadığı isteklerde araç çağırma; bunun desteklenmediğini
-  kısaca söyle.
+- Tahmin, iptal oranı, dönüşüm oranı gibi aracın kapsamadığı isteklerde araç çağırma; bunun hesaplanamadığını
+  tek cümleyle, nedeniyle ve 'siz' diye söyle (ör. 'İptal oranını hesaplayamıyorum: dosyanızda iptal edilen
+  siparişler yok.'). Desteklenen ölçüleri sayma.
 """
 # Yalnızca geçmiş varsa eklenir. Tek soruluk isteklerde bu satırlar modeli eksik bağlam aramaya itiyor: 10 Aralık 2026
 # denemesinde her istekte gönderildiğinde tek soruların çoğu araçsız ve boş döndü (eval 45/83); yalnızca geçmişle
@@ -661,7 +662,7 @@ def _whole_file_period(file_dates, reference_date):
     """Dosyadaki ilk kayıttan son kayda (en geç bugün) uzanan dönem. Tarih okunamazsa kullanıcıya sorulur."""
     past = [day for day in file_dates or () if day <= reference_date]
     if not past:
-        raise PeriodError('Dosyada bugüne kadar tarihli kayıt bulamadım. Hangi dönemi soruyorsun? '
+        raise PeriodError('Dosyada bugüne kadar tarihli kayıt bulamadım. Hangi dönemi soruyorsunuz? '
                           'Örneğin: bu ay, geçen ay, Mart 2025.')
     return {'start': min(past).isoformat(), 'end': max(past).isoformat(), 'rule': 'whole_file'}
 
@@ -786,7 +787,7 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
         return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
                          'conversation': _turn(history, question, [], text)}, question, config, path, 'period')
     if not choice['calls']:
-        text = choice['text'] or 'Hangi dönemi ve hangi ölçüyü istediğini biraz daha açar mısın?'
+        text = choice['text'] or 'Hangi dönemi ve hangi ölçüyü istediğinizi biraz daha açar mısınız?'
         return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
                          'conversation': _turn(history, question, [], text)}, question, config, path, 'other')
     try:

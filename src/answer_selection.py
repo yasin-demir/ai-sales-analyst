@@ -817,7 +817,7 @@ def _select_ratio(item, v2_result, frame, state, file):
         'hidden_notes': candidates[1:],
         'table': _margin_table(frame, period) if metric == 'margin' else None,
         'returned': _returned(frame, period) if metric == 'avg_order_value' else None,
-        'buttons': ([{'action': 'show_products'}] + ([{'action': 'show_loss_products'}] if losses else [])
+        'buttons': ([{'action': 'show_loss_products' if losses else 'show_products'}]
                     if metric == 'margin' else [{'action': 'show_orders'}])})
 
 
@@ -980,18 +980,22 @@ def _buttons(kind, state, item, v2_result, note, hidden, figures, frame=None):
         return [{'action': 'upload_file'}] + ([alternative] if alternative else [])
     losses = any(n['type'] == 'loss' for n in [note, *hidden] if n) or any(
         f['metric'] == 'profit' and f['value'] is not None and f['value'] < 0 for f in figures)
+    # Ürün listesi cevapta çizildiği için "Ürünlere göre göster" yok (18 Aralık kartları): zarar eden varsa onlar,
+    # yoksa siparişler.
+    loss_or_orders = [{'action': 'show_loss_products' if losses else 'show_orders'}]
     if kind == 'count':
-        return [{'action': 'show_orders' if item['metric'] == 'orders' else 'show_products'}]
+        return [{'action': 'show_orders'}] if item['metric'] == 'orders' else loss_or_orders
     if kind == 'ratio':
-        return [{'action': 'show_products'}]
+        return [{'action': 'monthly_rate'}] if item['metric'] == 'return_rate' else [{'action': 'show_products'}]
     if kind == 'total':
-        return [{'action': 'show_products'}] + ([{'action': 'show_loss_products'}] if note and
-                                                note['type'] == 'loss' else [])
+        return loss_or_orders
     if kind == 'ranking':
         return [{'action': 'show_products'}] + ([{'action': 'show_loss_products'}] if losses else [])
     if kind == 'trend':
         return [{'action': 'pick_month'}] + ([{'action': 'upload_file'}] if note and
                                              note['type'] == 'missing_months' else [])
+    if kind == 'comparison' and losses:
+        return [{'action': 'show_loss_products'}]  # farkı yapan ürünler cevapta listelendi
     return [{'action': 'show_changed_products'}]
 
 

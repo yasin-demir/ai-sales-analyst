@@ -249,7 +249,7 @@ def significant(metric, before, after):
 
 
 ButtonAction = Literal['show_orders', 'show_products', 'show_loss_products', 'show_changed_products',
-                       'pick_month', 'show_period', 'compare', 'upload_file']
+                       'pick_month', 'show_period', 'compare', 'upload_file', 'monthly_rate']
 MAX_BUTTONS = 2
 
 

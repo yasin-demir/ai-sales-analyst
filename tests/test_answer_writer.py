@@ -371,18 +371,18 @@ class SlotAnswerTests(unittest.TestCase):
               '2 Kahve Fincanı iade edildi; elinizde 16.690 TL kaldı.',
               'Bir ürün zarar ettiriyor: Çaydanlık her satışta 40 TL.',
               'Döküm Tava · 4 adet · 3.800 TL'],
-             ['Ürünlere göre göster', 'Zarar eden ürünleri göster']),
+             ['Zarar eden ürünleri göster']),
             ([{'metric': 'margin', 'period': month}, {'metric': 'profit', 'period': month}],
              ["Kasım'da 80.070 TL satıştan 11.855 TL kâr ettiniz; kâr marjınız %14,8.",
               "Ekim'de 8.215 TL kâr etmiştiniz; marjınız %13,5 idi.",
               'İki ürün zarar ettiriyor: Çaydanlık her satışta 40 TL, Duvar Saati 25 TL.',
               'Çaydanlık · 10.800 TL · −720 TL · −%6,7'],
-             ['Ürünlere göre göster', 'Zarar eden ürünleri göster']),
+             ['Zarar eden ürünleri göster']),
             ([{'metric': 'profit', 'period': month, 'filters': {'region': ['Ankara']}},
               {'metric': 'sales', 'period': month, 'filters': {'region': ['Ankara']}}],
              ["Kasım'da Ankara'da 30 ürün sattınız: 13.050 TL; 2.090 TL kâr ettiniz.",
               "Ekim'e göre satışınız 3.300 TL fazla, kârınız hemen hemen aynı."],
-             ['Ürünlere göre göster']),
+             ['Siparişleri göster']),
         ]
         for calls, lines, buttons in cases:
             with self.subTest(calls=calls):

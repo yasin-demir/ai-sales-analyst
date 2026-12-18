@@ -53,7 +53,7 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual([r.label for r in got.table.rows],
                          ['Nevresim Takımı', 'Avize', 'Masa Lambası', 'Döküm Tava', 'Kahve Fincanı'])
         self.assertEqual((got.table.total.before_units, got.table.total.after_units), (162, 188))
-        self.assertEqual([b.action for b in got.buttons], ['show_changed_products'])
+        self.assertEqual([b.action for b in got.buttons], ['show_loss_products'])
 
     def test_unequal_periods_compare_with_the_same_days(self):
         """Eval #14: 8 günlük Aralık 30 günlük Kasım'la değil, 1–8 Kasım'la kıyaslanır."""
@@ -83,7 +83,7 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual((got.note.type, got.note.label, got.note.value), ('change_cause', 'Nevresim Takımı', 15600))
         self.assertEqual([(n.label, n.value) for n in got.hidden_notes], [('Çaydanlık', -720), ('Duvar Saati', -300)])
         self.assertEqual((got.standing, got.returned.units, got.returned.sales), ('best', 11, 4500))
-        self.assertEqual([b.action for b in got.buttons], ['show_products'])
+        self.assertEqual([b.action for b in got.buttons], ['show_loss_products'])
 
     def test_month_to_date_compares_with_the_same_days_of_the_previous_month(self):
         got = self.selection({'metric': 'sales', 'period': _month(0)})
@@ -189,7 +189,7 @@ class FilteredSelectorTests(_ScopedCase):
         self.assertEqual((got.note.type, got.note.label), ('change_cause', 'Masa Lambası'))
         self.assertEqual((got.returned.units, got.returned.sales), (1, 450))
         self.assertIsNone(got.standing)  # süzgeçte "dosyanızdaki en iyi ay" söylenmez
-        self.assertEqual([b.action for b in got.buttons], ['show_products'])
+        self.assertEqual([b.action for b in got.buttons], ['show_orders'])
 
     def test_single_product_has_no_cause_note_and_offers_orders(self):
         got = self.selection({'metric': 'units', 'period': _month(1), 'filters': {'product': ['Kahve Fincanı']}})
@@ -221,7 +221,7 @@ class RatioSelectorTests(_ScopedCase):
         self.assertEqual([(n.type, n.label) for n in [got.note, *got.hidden_notes]],
                          [('loss', 'Çaydanlık'), ('loss', 'Duvar Saati')])
         self.assertEqual([r.label for r in got.table.rows[:2]], ['Çaydanlık', 'Duvar Saati'])
-        self.assertEqual([b.action for b in got.buttons], ['show_products', 'show_loss_products'])
+        self.assertEqual([b.action for b in got.buttons], ['show_loss_products'])
 
     def test_average_order_value_is_before_returns(self):
         """Eval #47: 84.570 TL ÷ 105 sipariş (iadeler düşülmeden); iade ayrı yuvada."""
