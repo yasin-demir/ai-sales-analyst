@@ -1282,7 +1282,7 @@ def button_text(button, sel, today):
 
 # --- tek soruda iki ölçü (17 Aralık kalıbı) -----------------------------------------------------------------------
 
-PAIRS = (('sales', 'profit'), ('profit', 'margin'))  # birleştirilen çiftler, cevaptaki sırasıyla
+PAIRS = (('sales', 'profit'), ('units', 'profit'), ('orders', 'profit'), ('profit', 'margin'))  # birleştirilen çiftler, cevaptaki sırasıyla
 
 
 def pair_order(metrics):
@@ -1310,15 +1310,16 @@ def write_pair(first, second, today, unit='TL'):
     Satış + kâr: '1–8 Aralık'ta 48 ürün sattınız: 16.930 TL; 2.860 TL kâr ettiniz.' · iki ölçünün değişimi · iade ·
     zarar edenler · satışın ürün tablosu. Kâr + marj: 'Kasım'da 11.855 TL kâr ettiniz; kâr marjınız %14,8 (80.070 TL
     satıştan).' · önceki dönem · zarar edenler · marj tablosu. {'text', 'buttons', 'hidden'} ya da yazılamıyorsa None."""
-    if first.answer[0].metric == 'sales':
+    if first.answer[0].metric in ('sales', 'units', 'orders'):
         sales, profit = first, second
+        metric = sales.answer[0].metric
         if not (is_new_total(sales) and not is_day_answer(sales) and is_new_profit(profit)):
             return None
         lines = [_first_line(_when(sales.period, today), sales, unit)
                  + f'; {_profit_amount(profit.answer[0].value, unit)} ettiniz.']
         a, b = sales.comparison, profit.comparison
         if a is not None and b is not None and a.type == b.type == 'change' and a.before_period == b.before_period:
-            lines.append(f'{suffix(period_name(a.before_period, today), "dat")} göre {_moved("satışınız", a, unit)}, '
+            lines.append(f'{suffix(period_name(a.before_period, today), "dat")} göre {_moved(NOUN[metric], a, unit)}, '
                          f'{_moved("kârınız", b, unit)}.')
         lines += [line for line in (_returns_line(sales, unit), _loss_line(profit, unit)) if line]
         hidden = [note_line(n, sales, today, unit) for n in sales.hidden_notes if n.type != 'loss'] + [PROFIT_SOURCE]
@@ -1326,7 +1327,10 @@ def write_pair(first, second, today, unit='TL'):
         if missing is not None:  # metin en fazla 4 satır: sığmazsa ayrıntının başına
             (lines if len(lines) < 4 else hidden).insert(len(lines) if len(lines) < 4 else 0,
                                                          note_line(missing, sales, today, unit))
-        lines += table_lines(sales.table, unit, sales.returned) if sales.table else []
+        if metric == 'sales':
+            lines += table_lines(sales.table, unit, sales.returned) if sales.table else []
+        else:  # adet ya da sipariş + kâr (18 Aralık): tek liste kâr listesi, satırda adet
+            lines += profit_table_lines(profit.table, unit) if profit.table else []
         return {'text': '\n'.join(lines), 'buttons': [button_text(b, sales, today) for b in _pair_buttons(sales, profit)],
                 'hidden': hidden}
     profit, margin = first, second

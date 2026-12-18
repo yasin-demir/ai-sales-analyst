@@ -892,7 +892,8 @@ def _pair_answer(results, v2, path, config, reference_date, details):
     written = write_pair(*selections, reference_date, unit)
     if written is None:
         return None, None
-    main = selections[1] if order == ('profit', 'margin') else selections[0]  # tablosu cevapta olan
+    # tablosu cevapta olan: kâr + marjda marj; adet/sipariş + kârda kâr listesi (satırda adet var)
+    main = selections[1] if order in (('profit', 'margin'), ('units', 'profit'), ('orders', 'profit')) else selections[0]
     details = _details(main, ranked[selections.index(main)][0], frame, unit,
                        written['hidden'], None, details)
     return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
