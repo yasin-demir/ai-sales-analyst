@@ -36,10 +36,11 @@ class DetailPartsTests(unittest.TestCase):
 
     def test_sales_total_lists_products_then_notes_then_calculation(self):
         text = self.details({'metric': 'sales', 'period': NOVEMBER})
-        rows = self.part(text, 'Bütün ürünler')
+        # Kartta ilk 5 ürün + "Diğer 5 ürün": ayrıntı yalnız Diğer'in içini verir, tanesi ve kalan tutarla.
+        rows = self.part(text, 'Diğer 5 ürün')
         self.assertLessEqual(len(rows), DETAIL_ROWS)
-        self.assertEqual(rows[0], '- Nevresim Takımı · 15 satıldı · 19.500 TL')
-        self.assertIn('- Döküm Tava · 13 satıldı · 2 iade · 12.350 TL', rows)
+        self.assertEqual(rows[0], '- Vazo · 22 satıldı, tanesi 260 TL · 3 iade · 4.940 TL')
+        self.assertNotIn('Nevresim', text)
         self.assertEqual(self.part(text, 'Hesap'),
                          ['Satış iadeler düşülmeden 84.570 TL; iade edilen 4.500 TL düşülünce 80.070 TL.'])
         self.assertNotIn('Analiz', text)
@@ -47,8 +48,9 @@ class DetailPartsTests(unittest.TestCase):
 
     def test_margin_details_explain_sales_after_returns(self):
         text = self.details({'metric': 'margin', 'period': NOVEMBER})
-        rows = self.part(text, 'Bütün ürünlerin kâr marjı')
-        self.assertEqual(rows[0], '- Çaydanlık · −%6,7 · 10.800 TL satıştan 720 TL zarar')
+        rows = self.part(text, 'Diğer 5 ürün')
+        self.assertEqual(len(rows), 5)
+        self.assertNotIn('Çaydanlık', '\n'.join(rows))  # kartta görünen zarar eden ürün tekrar edilmez
         self.assertIn('11.855 TL ÷ 80.070 TL = %14,8', self.part(text, 'Hesap')[0])
 
     def test_trend_details_give_each_month_with_returns_and_gaps(self):
@@ -67,8 +69,9 @@ class DetailPartsTests(unittest.TestCase):
 
     def test_comparison_details_list_both_periods_per_product(self):
         text = self.details({'metric': 'sales', 'period': NOVEMBER, 'compare_to': {'type': 'month', 'month': 10}})
-        rows = self.part(text, 'Ürün ürün fark (Ekim → Kasım)')
-        self.assertIn('- Nevresim Takımı · 3 tane, 3.900 TL → 15 tane, 19.500 TL', rows)
+        rows = self.part(text, 'Diğer değişen ürünler')
+        self.assertNotIn('Nevresim', '\n'.join(rows))  # kartta görünen ürün tekrar edilmez
+        self.assertIn('- Vazo · Ekim: 14 tane, 3.640 TL → Kasım: 22 tane, 5.720 TL', rows)
         self.assertEqual(self.part(text, 'Hesap'), ['Fark: 84.570 TL (Kasım) − 65.890 TL (Ekim) = +18.680 TL.'])
 
 

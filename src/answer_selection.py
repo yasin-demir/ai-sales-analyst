@@ -153,8 +153,9 @@ def _group_totals(frame, period, group):
     """Grup başına iadeler düşülmeden adet ve tutar, dönemde iade edilen adet."""
     rows = _in(frame, period['start'], period['end'])
     sold = _sold(rows).groupby(group).agg(units=('quantity', 'sum'), sales=('sales', 'sum'))
-    back = _returned_rows(rows).groupby(group).quantity.sum().abs()
-    return sold.assign(returned=back.reindex(sold.index, fill_value=0)).rename_axis('label').reset_index()
+    back = _returned_rows(rows).groupby(group).agg(units=('quantity', 'sum'), sales=('sales', 'sum')).abs()
+    return sold.assign(returned=back.units.reindex(sold.index, fill_value=0),
+                       returned_sales=back.sales.reindex(sold.index, fill_value=0)).rename_axis('label').reset_index()
 
 
 def _ranked(item, frame, period):
@@ -169,7 +170,8 @@ def _ranked(item, frame, period):
 def _rank_table(ranked):
     return {'type': 'ranking', 'rows': [
         {'label': row['label'], 'units': int(row['units']), 'sales': _number(row['sales']),
-         'returned_units': int(row['returned'])} for _, row in ranked.iterrows()]}
+         'returned_units': int(row['returned']), 'returned_sales': _number(row['returned_sales'])}
+        for _, row in ranked.iterrows()]}
 
 
 def _other_leader(item, frame, period, first):
@@ -526,12 +528,14 @@ def _product_table(frame, period, limit=MAX_TABLE_ROWS):
     sold = _sold(rows).groupby('product').agg(units=('quantity', 'sum'), sales=('sales', 'sum'))
     if sold.empty:
         return None
-    back = _returned_rows(rows).groupby('product').quantity.sum().abs()
-    sold = sold.assign(returned=back.reindex(sold.index, fill_value=0)).reset_index()
+    back = _returned_rows(rows).groupby('product').agg(units=('quantity', 'sum'), sales=('sales', 'sum')).abs()
+    sold = sold.assign(returned=back.units.reindex(sold.index, fill_value=0),
+                       returned_sales=back.sales.reindex(sold.index, fill_value=0)).reset_index()
     sold = sold.sort_values(['sales', 'product'], ascending=[False, True])
     line = lambda label, part, products=1: {  # noqa: E731
         'label': label, 'units': int(part.units.sum()), 'sales': _number(part.sales.sum()),
-        'returned_units': int(part.returned.sum()), 'products': products}
+        'returned_units': int(part.returned.sum()), 'returned_sales': _number(part.returned_sales.sum()),
+        'products': products}
     if len(sold) <= limit:
         table = [line(row['product'], sold.loc[[index]]) for index, row in sold.iterrows()]
     else:
@@ -704,6 +708,10 @@ def _select_breakdown(item, v2_result, frame, state, file):
         units = _month_values(frame, period, request['breakdown'], 'units', [last])
         answer.append({'metric': 'units', 'value': _number(units.get(leader, {}).get(last, 0)), 'label': leader})
     cell = lambda label, month: None if month in empty else _number(values[label][month])  # noqa: E731
+    counts = (_month_values(frame, period, request['breakdown'], 'units', full)
+              if metric == 'sales' and 'quantity' in frame else None)
+    units_of = lambda label: None if counts is None else [  # noqa: E731
+        None if m in empty else int(counts.get(label, {}).get(m, 0)) for m in full]
     move = lambda label: label and {'label': label, 'before': _number(values[label][first]),  # noqa: E731
                                     'after': _number(values[label][last])}
     outside = sorted(set(v2_result['coverage']['months_outside_file']) - set(_months(period['start'], period['end'])))
@@ -713,7 +721,8 @@ def _select_breakdown(item, v2_result, frame, state, file):
         'kind': 'breakdown', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
         'answer': answer, 'note': note,
         'table': {'type': 'breakdown', 'metric': metric, 'group': request['breakdown'], 'months': full,
-                  'rows': [{'label': label, 'values': [cell(label, m) for m in full]} for label in shown],
+                  'rows': [{'label': label, 'values': [cell(label, m) for m in full], 'units': units_of(label)}
+                           for label in shown],
                   'rise': move(riser), 'fall': move(faller), 'picked': picked},
         'chart': {'type': 'lines', 'figures': [{'metric': metric, 'value': cell(label, m), 'label': m, 'series': label}
                                                for label in shown for m in full]},

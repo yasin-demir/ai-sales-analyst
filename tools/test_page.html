@@ -35,6 +35,10 @@ h1{color:#fff;font-size:18px;margin:0}.sub{color:#b9c8da;font-size:12px;margin:0
 .col b{font-size:11px;color:var(--ink);white-space:nowrap}
 .col span{width:100%;border-radius:5px 5px 0 0;background:var(--bar)}
 .col.best span{background:var(--blue)}.col.low span{background:#ff9ab6}.col.none span{background:transparent;border:1px dashed #b9c8da;height:60%!important}
+.pb{padding:8px 0 6px;border-bottom:1px solid var(--line)}.pbh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.pcols{display:flex;gap:4px;align-items:flex-end;margin-top:4px}.pc{flex:1;display:flex;flex-direction:column;align-items:center;font-size:11px;color:var(--soft)}
+.pc b{font-size:11px;color:var(--ink);white-space:nowrap}.pc span{width:100%;background:var(--bar);border-radius:3px 3px 0 0}.pc.last span{background:var(--blue)}
+.pc.none span{height:48px;border:1px dashed #b9c8da;background:transparent}.pc em{font-style:normal;font-weight:600;color:var(--ink)}.pc i{font-style:normal;font-size:10px;white-space:nowrap}
 .sm{display:grid;grid-template-columns:6.5em 1fr 5em;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}
 .mini{display:flex;gap:2px;align-items:flex-end;height:36px}.mini span{flex:1;background:var(--bar);border-radius:2px 2px 0 0}
 .mini span.last{background:var(--blue)}.mini span.none{height:36px!important;background:transparent;border:1px dashed var(--line)}
@@ -72,6 +76,8 @@ function span(p){const [ys,ms,ds]=p.start.split('-'),[ye,me,de]=p.end.split('-')
 const BADGE={sales:['Satış','b-sales'],units:['Adet','b-sales'],orders:['Sipariş','b-sales'],profit:['Kâr','b-profit'],
   margin:['Kâr marjı','b-profit'],return_rate:['İade','b-return'],returns:['İade','b-return']};
 const badge=(m,fallback)=>{const [t,c]=BADGE[m]||[fallback||'Para','b-money'];return `<span class="badge ${c}">● ${t}</span>`};
+const LOC={Ocak:"'ta",Şubat:"'ta",Mart:"'ta",Nisan:"'da",Mayıs:"'ta",Haziran:"'da",Temmuz:"'da",Ağustos:"'ta",Eylül:"'de",Ekim:"'de",Kasım:"'da",Aralık:"'ta"};
+const DAT={Ocak:"'a",Şubat:"'a",Mart:"'a",Nisan:"'a",Mayıs:"'a",Haziran:"'a",Temmuz:"'a",Ağustos:"'a",Eylül:"'e",Ekim:"'e",Kasım:"'a",Aralık:"'a"};
 const GROUP={product:'Ürünlere',category:'Kategorilere',region:'Şehirlere'};
 const WORD={sales:'satış',units:'satılan adet',orders:'sipariş',profit:'kâr'};
 
@@ -109,26 +115,42 @@ function card(sel){
     const val=r=>m==='units'?r.units:r.sales;const total=(sel.answer[0]||{}).value;
     const fmt=m==='units'?(v=>num(v)+' adet'):(v=>tl(v));
     const title=t.type==='ranking'?`Sıralama · ${p}`:`Ürünlere göre ${WORD[m]||'satış'} · ${p}`;
-    return head(badge(m),title)+plainList(t.rows,val,r=>`${r.units} satıldı${r.returned_units?` · ${r.returned_units} iade`:''}${t.type==='products'&&m==='sales'&&total?` · <span class="share">%${Math.round(r.sales/total*100)} pay</span>`:''}`,{fmt})+'</div>'}
+    const net=m==='units'?val:(r=>r.sales-(r.returned_sales||0));
+    const sub=r=>`${num(r.units)} satıldı${(r.products||1)===1&&r.units?`, tanesi ${tl(r.sales/r.units)}`:''}${r.returned_units?` · <span class="pill">${r.returned_units} iade</span>`:''}`;
+    const note=m==='units'?'':`<div class="small" style="margin:-4px 0 4px">Tutarlar iadeler düşülmüş: elinizde kalan.</div>`;
+    return head(badge(m),title)+note+plainList(t.rows,net,sub,{fmt})+'</div>'}
   if(t.type==='profits')return head(badge('profit'),`Ürünlere göre kâr · ${p}`)+zeroList(t.rows,r=>r.profit,v=>tl(v),r=>`${r.units} satıldı`)+'</div>';
   if(t.type==='margins')return head(badge('margin'),`Ürünlerin kâr marjı · ${p}`)+zeroList(t.rows,r=>r.sales?r.profit/r.sales*100:0,
     v=>(v<0?'−':'')+'%'+num(v,1),r=>`${tl(r.sales)} satıştan ${tl(Math.abs(r.profit))} ${r.profit<0?'zarar':'kâr'}`)+'</div>';
-  if(t.type==='returns')return head(badge('returns'),`İade gelen ürünler · ${p}`)+plainList(t.rows,r=>r.returned_sales,r=>`${r.sold_units} satılandan`,
+  if(t.type==='returns')return head(badge('returns'),`İade gelen ürünler · ${p}`)+plainList(t.rows,r=>r.returned_sales,r=>`${r.sold_units} satılandan${(r.products||1)===1?` · tanesi ${tl(r.returned_sales/r.returned_units)}`:''}`,
     {barStyle:'background:var(--down);opacity:.6',right:r=>`<div class="right"><span class="pill">${r.returned_units} iade</span><span class="amt">${tl(r.returned_sales)}</span></div>`})+'</div>';
   if(t.type==='product_changes'){
-    const key=m==='orders'&&t.rows[0].before_orders!==null?['before_orders','after_orders']:m==='units'?['before_units','after_units']:['before_sales','after_sales'];
-    const fmt=m==='orders'?(v=>(v>0?'+':'−')+num(v)+' sipariş'):m==='units'?(v=>(v>0?'+':'−')+num(v)+' adet'):(v=>(v>0?'+':'')+tl(v));
-    const c=sel.comparison;const rows=t.rows.map(r=>({...r,d:r[key[1]]-r[key[0]]}));
-    const grp=(name,list)=>list.length?`<div class="grp">${name}</div>`+plainList(list,r=>r.d,r=>`${num(r[key[0]])} → ${num(r[key[1]])}`,{fmt,barStyle:list[0].d<0?'background:var(--down)':''}):'';
-    const each={product:'Ürün ürün',category:'Kategori kategori',region:'Şehir şehir'}[sel.group||'product'];
-    return head(badge(m),`${each} fark · ${span(c.before_period)} → ${span(c.after_period)}`)
-      +grp('Düşenler',rows.filter(r=>r.d<0).sort((a,b)=>a.d-b.d))+grp('Artanlar',rows.filter(r=>r.d>0).sort((a,b)=>b.d-a.d))+'</div>'}
+    const c=sel.comparison;const B=c.before_period,A=c.after_period;
+    const one=x=>x.start.slice(0,7)===x.end.slice(0,7)&&x.start.endsWith('-01')&&+x.end.slice(8)===new Date(+x.end.slice(0,4),+x.end.slice(5,7),0).getDate();
+    const short2=x=>one(x)?mon(x.start.slice(0,7)):x.start.slice(0,7)===x.end.slice(0,7)?`${+x.start.slice(8)}–${+x.end.slice(8)} ${mon(x.start.slice(0,7))}`:span(x);
+    const bn=short2(B), an=short2(A), last=w=>w.split(' ').at(-1);
+    const head2=LOC[last(an)]&&DAT[last(bn)]?`${an}${LOC[last(an)]} ${bn}${DAT[last(bn)]} göre`:`${an} ile ${bn}`;
+    const orders=m==='orders'&&t.rows[0].before_orders!==null;
+    const key=orders?['before_orders','after_orders']:m==='units'?['before_units','after_units']:['before_sales','after_sales'];
+    const word={sales:'Satışı',units:'Satışı',orders:'Siparişi'}[m]||'Satışı';
+    const fmt=v=>(orders?num(v)+' sipariş':m==='units'?num(v)+' adet':tl(Math.abs(v)))+(v<0?' az':' fazla');
+    const side=(r,k,n)=>orders?`${n}: ${num(r[k+'_orders'])} sipariş`:`${n}: ${num(r[k+'_units'])} tane, ${tl(r[k+'_sales'])}`;
+    const rows=t.rows.map(r=>({...r,d:r[key[1]]-r[key[0]]}));
+    const grp=(name,list)=>list.length?`<div class="grp">${name}</div>`+plainList(list,r=>r.d,r=>`${side(r,'before',bn)} → ${side(r,'after',an)}`,{fmt,barStyle:list[0].d<0?'background:var(--down)':''}):'';
+    return head(badge(m),`${head2}: ${{product:'ürün ürün',category:'kategori kategori',region:'şehir şehir'}[sel.group||'product']}`)
+      +grp(word+' düşenler',rows.filter(r=>r.d<0).sort((a,b)=>a.d-b.d))+grp(word+' artanlar',rows.filter(r=>r.d>0).sort((a,b)=>b.d-a.d))+'</div>'}
   if(t.type==='breakdown'){
     const all=t.rows.flatMap(r=>r.values).filter(v=>v!==null);const top=Math.max(...all.map(Math.abs),1);
+    const money=t.metric==='sales'||t.metric==='profit';
+    const lab=v=>money?short(v):num(v);
     return head(badge(t.metric),`${GROUP[t.group]} göre aylık ${WORD[t.metric]||''} · ${mon(t.months[0])}–${mon(t.months.at(-1))}`)+
-      t.rows.map(r=>`<div class="sm"><div class="name">${esc(r.label)}</div><div class="mini">${r.values.map((v,i)=>v===null?'<span class="none"></span>':
-      `<span class="${i===r.values.length-1?'last':''}" style="height:${Math.max(3,Math.abs(v)/top*36).toFixed(0)}px"></span>`).join('')}</div>
-      <div class="amt" style="text-align:right">${t.metric==='sales'||t.metric==='profit'?tl(r.values.at(-1)??0):num(r.values.at(-1)??0)}</div></div>`).join('')+'</div>'}
+      t.rows.map(r=>{const known=r.values.filter(v=>v!==null);const tot=known.reduce((a,v)=>a+v,0);
+        const units=r.units?r.units.filter(v=>v!==null).reduce((a,v)=>a+v,0):null;
+        return `<div class="pb"><div class="pbh"><span class="name">${esc(r.label)}</span><span class="small">toplam ${money?tl(tot):num(tot)}${units!==null?` · ${num(units)} adet`:''}</span></div>
+        <div class="pcols">${r.values.map((v,i)=>{const mo=mon(t.months[i]).slice(0,3);
+          if(v===null)return `<div class="pc none"><b>—</b><span></span><em>${mo}</em><i>kayıt yok</i></div>`;
+          const n=r.units?r.units[i]:null;
+          return `<div class="pc ${i===r.values.length-1?'last':''}"><b>${lab(v)}</b><span style="height:${Math.max(3,Math.abs(v)/top*48).toFixed(0)}px"></span><em>${mo}</em><i>${n!==null?num(n)+' adet':''}</i></div>`}).join('')}</div></div>`}).join('')+'</div>'}
   if(t.type==='receipt'){
     const NAMES={sales:'Satış',returns:'İadeler',commission:'Komisyon',shipping:'Kargo',other:'Diğer kesintiler'};
     const COL={returns:'#b07cc6',commission:'#ff8a5c',shipping:'#f2b544',other:'#9aa3b2'};

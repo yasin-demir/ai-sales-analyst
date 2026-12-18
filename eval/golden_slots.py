@@ -38,7 +38,7 @@ EXPECTED = {
                        'basis': {'start': '2026-11-09', 'end': '2026-12-06'}},
         'table': {'type': 'products', 'rows': [
             {'label': 'Vazo', 'units': 3, 'sales': 780},
-            {'label': 'Kahve Fincanı', 'units': 5, 'sales': 600, 'returned_units': 1},
+            {'label': 'Kahve Fincanı', 'units': 5, 'sales': 600, 'returned_units': 1, 'returned_sales': 120},
             {'label': 'Çerçeve', 'units': 1, 'sales': 150}]},
         'returned': {'units': 1, 'sales': 120, 'label': 'Kahve Fincanı'},
         'buttons': [{'action': 'show_orders'}],
@@ -51,9 +51,9 @@ EXPECTED = {
         'chart': {'type': 'hbar', 'figures': NOVEMBER_TOP5},
         'table': {'type': 'ranking', 'rows': [
             {'label': 'Nevresim Takımı', 'units': 15, 'sales': 19500},
-            {'label': 'Masa Lambası', 'units': 29, 'sales': 13050, 'returned_units': 1},
-            {'label': 'Döküm Tava', 'units': 13, 'sales': 12350, 'returned_units': 2},
-            {'label': 'Çaydanlık', 'units': 19, 'sales': 11400, 'returned_units': 1},
+            {'label': 'Masa Lambası', 'units': 29, 'sales': 13050, 'returned_units': 1, 'returned_sales': 450},
+            {'label': 'Döküm Tava', 'units': 13, 'sales': 12350, 'returned_units': 2, 'returned_sales': 1900},
+            {'label': 'Çaydanlık', 'units': 19, 'sales': 11400, 'returned_units': 1, 'returned_sales': 600},
             {'label': 'Avize', 'units': 3, 'sales': 6600}]},
         'other_leader': {'metric': 'units', 'value': 31, 'label': 'Kahve Fincanı'},
         'buttons': [{'action': 'show_products'}, {'action': 'show_loss_products'}],

@@ -378,6 +378,7 @@ class TableRow(ContractModel):
     units: Annotated[int, Field(ge=0)]
     sales: Number
     returned_units: Annotated[int, Field(ge=0)] = 0
+    returned_sales: Number = 0  # iade edilenlerin tutarı (artı); satırın kalanı sales − returned_sales (18 Aralık)
     products: Annotated[int, Field(ge=1)] = 1
 
 
@@ -424,6 +425,7 @@ class BreakdownRow(ContractModel):
     """Aylık kırılımda bir grup: tablonun aylarıyla aynı sırada değerler; dosyada kaydı olmayan ay boş."""
     label: Text
     values: list[Number | None]
+    units: list[Annotated[int, Field(ge=0)] | None] | None = None  # satış kırılımında ay ay adet (18 Aralık)
 
 
 class BreakdownMove(ContractModel):

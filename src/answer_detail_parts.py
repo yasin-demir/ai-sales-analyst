@@ -47,63 +47,91 @@ def _percent(value):
 
 # --- tam liste ---------------------------------------------------------------------------------------------------
 
+def _rest(table, build, limit):
+    """Kartın "Diğer" satırına giren satırlar (en fazla 10, fazlası yine "Diğer"de). Kartta Diğer yoksa None:
+    kartta görünen satırlar ayrıntıda tekrar edilmez (18 Aralık)."""
+    if table.rows[-1].products <= 1:
+        return None
+    shown = len(table.rows) - 1
+    full = build(shown + limit)
+    return full['rows'][shown:] if full else None
+
+
+def _price(sales, units, unit):
+    return f'tanesi {_tl(sales / units, unit)}' if units else None
+
+
+def _product_line(r, unit):
+    """'Vazo · 22 satıldı, tanesi 260 TL · 3 iade · kalan 4.940 TL' (kalan: iadeler düşülmüş tutar)."""
+    parts = [_name(r), f"{_count(r['units'])} satıldı"]
+    if r.get('products', 1) == 1 and r['units']:
+        parts[-1] += ', ' + _price(r['sales'], r['units'], unit)
+    if r['returned_units']:
+        parts.append(f"{_count(r['returned_units'])} iade")
+    parts.append(_tl(r['sales'] - r.get('returned_sales', 0), unit))
+    return ' · '.join(parts)
+
+
 def _list(sel, item, frame, unit, money):
-    """(başlık, satırlar) ya da None. Satırlar cevaptaki listenin en fazla 10 satırlık hâli."""
+    """(başlık, satırlar) ya da None: kartta görünmeyen satırlar (Diğer'in içi, sıranın devamı) ve kartın tek
+    rakamla gösterdiği ayların ayrıntısı."""
     table, period = sel.table, sel.period.model_dump()
     if table is None:
         return None
     kind = table.type
+    other = table.rows[-1].products if kind in ('products', 'profits', 'margins', 'returns', 'money_products') \
+        else 0
+    title = f'Diğer {other} ürün'
     if kind == 'products':
-        full = _product_table(frame, period, DETAIL_ROWS)
-        return 'Bütün ürünler', [
-            f"{_name(r)} · {_count(r['units'])} satıldı" + (f" · {_count(r['returned_units'])} iade"
-                                                            if r['returned_units'] else '')
-            + f" · {_tl(r['sales'], unit)}" for r in full['rows']]
+        rest = _rest(table, lambda n: _product_table(frame, period, n), DETAIL_ROWS)
+        return rest and (title, [_product_line(r, unit) for r in rest])
     if kind == 'ranking':
         group = item['request']['group_by']
         metric = 'units' if item['metric'] == 'units' else 'sales'
         totals = _group_totals(frame, period, group)
         ascending = item['request'].get('order', 'desc') == 'asc'
-        totals = totals.sort_values([metric, 'label'], ascending=[ascending, True]).head(DETAIL_ROWS)
-        return 'Sıranın devamı', [
-            f"{i}. {r['label']} · {_count(r['units'])} satıldı · {_tl(r['sales'], unit)}"
-            for i, (_, r) in enumerate(totals.iterrows(), 1)]
+        shown = len(table.rows)
+        totals = totals.sort_values([metric, 'label'], ascending=[ascending, True]).iloc[shown:shown + DETAIL_ROWS]
+        return (not totals.empty) and ('Sıranın devamı', [
+            f"{i}. " + _product_line({'label': r['label'], 'units': r['units'], 'sales': r['sales'],
+                                      'returned_units': r['returned'], 'returned_sales': r['returned_sales']}, unit)
+            for i, (_, r) in enumerate(totals.iterrows(), shown + 1)])
     if kind == 'profits':
-        full = _profit_table(frame, period, DETAIL_ROWS)
-        return 'Bütün ürünlerin kârı', [
-            f"{_name(r)} · {_count(r['units'])} satıldı · {_tl(r['profit'], unit)}" for r in full['rows']]
+        rest = _rest(table, lambda n: _profit_table(frame, period, n), DETAIL_ROWS)
+        return rest and (title, [f"{_name(r)} · {_count(r['units'])} satıldı · {_tl(r['profit'], unit)}"
+                                 for r in rest])
     if kind == 'margins':
-        full = _margin_table(frame, period, DETAIL_ROWS)
-        return 'Bütün ürünlerin kâr marjı', [
+        rest = _rest(table, lambda n: _margin_table(frame, period, n), DETAIL_ROWS)
+        return rest and (title, [
             f"{_name(r)} · {_percent(r['profit'] * 100 / r['sales']) if r['sales'] else '—'} · "
             f"{_tl(r['sales'], unit)} satıştan {_tl(abs(r['profit']), unit)} {'zarar' if r['profit'] < 0 else 'kâr'}"
-            for r in full['rows']]
+            for r in rest])
     if kind == 'returns':
-        full = _return_table(frame, period, DETAIL_ROWS)
-        return 'İade gelen bütün ürünler', [
-            f"{_name(r)} · {_count(r['sold_units'])} satılandan {_count(r['returned_units'])} iade · "
-            f"{_tl(r['returned_sales'], unit)}" for r in full['rows']]
+        rest = _rest(table, lambda n: _return_table(frame, period, n), DETAIL_ROWS)
+        return rest and (title, [
+            f"{_name(r)} · {_count(r['sold_units'])} satılandan {_count(r['returned_units'])} iade"
+            + (f", {_price(r['returned_sales'], r['returned_units'], unit)}" if r.get('products', 1) == 1 else '')
+            + f" · {_tl(r['returned_sales'], unit)}" for r in rest])
     if kind == 'product_changes' and sel.group in (None, 'product') and sel.comparison is not None:
         change = sel.comparison.model_dump()
-        full = _change_table(frame, change, DETAIL_ROWS + 1)
+        shown = len(table.rows)
+        rest = (_change_table(frame, change, shown + DETAIL_ROWS + 1) or {'rows': []})['rows'][shown:]
         before, after = _span_name(change['before_period']), _span_name(change['after_period'])
-        return f'Ürün ürün fark ({before} → {after})', [
-            f"{r['label']} · {_count(r['before_units'])} tane, {_tl(r['before_sales'], unit)} → "
-            f"{_count(r['after_units'])} tane, {_tl(r['after_sales'], unit)}" for r in full['rows']]
-    if kind == 'product_changes':
-        return 'Fark', [
-            f"{r.label} · {_count(r.before_units)} tane, {_tl(r.before_sales, unit)} → "
-            f"{_count(r.after_units)} tane, {_tl(r.after_sales, unit)}" for r in table.rows]
+        return bool(rest) and ('Diğer değişen ürünler', [
+            f"{r['label']} · {before}: {_count(r['before_units'])} tane, {_tl(r['before_sales'], unit)} → "
+            f"{after}: {_count(r['after_units'])} tane, {_tl(r['after_sales'], unit)}" for r in rest])
     if kind == 'months':
         return 'Ay ay', [_month_line(row.label, frame, unit) for row in table.rows]
     if kind == 'breakdown':
-        def value(v):
+        def value(v, n):
             if v is None:
                 return 'kayıt yok'
-            return _tl(v, unit) if table.metric in ('sales', 'profit') else _count(v)
-        return 'Ay ay', [f"{row.label} · " + ' · '.join(f'{_month(m)[:3]} {value(v)}'
-                                                        for m, v in zip(table.months, row.values))
-                         for row in table.rows[:DETAIL_ROWS]]
+            text = _tl(v, unit) if table.metric in ('sales', 'profit') else _count(v)
+            return text + (f' ({_count(n)} adet)' if n is not None else '')
+        return 'Ay ay', [f"{row.label} · " + ' · '.join(
+            f'{_month(m)[:3]} {value(v, n)}' for m, v, n in zip(table.months, row.values,
+                                                               row.units or [None] * len(row.values)))
+            for row in table.rows[:DETAIL_ROWS]]
     if kind == 'receipt' and money is not None and table.other_items:
         rows = _in(_rows(money, SPECS['payout'], False), period['start'], period['end'])
         items = rows.groupby('item')['amount'].sum()
@@ -112,9 +140,8 @@ def _list(sel, item, frame, unit, money):
     if kind == 'money_products' and money is not None and item['metric'] in SPECS:
         spec = SPECS[item['metric']]
         rows = _in(_rows(money, spec, True), period['start'], period['end'])
-        full = _money_product_table(rows, spec, DETAIL_ROWS)
-        if full:
-            return 'Bütün ürünler', [f"{_name(r)} · {_tl(r['amount'], unit, True)}" for r in full['rows']]
+        rest = _rest(table, lambda n: _money_product_table(rows, spec, n), DETAIL_ROWS)
+        return rest and (title, [f"{_name(r)} · {_tl(r['amount'], unit, True)}" for r in rest])
     return None
 
 

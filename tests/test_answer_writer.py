@@ -266,7 +266,7 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertEqual(result['chart']['type'], 'hbar')
         self.assertEqual(result['selection'], expected_selection(20).model_dump(mode='json'))
         # Ayrıntı üç parça (18 Aralık): tam liste, notlar (seçilmeyen notlar burada), hesap.
-        self.assertTrue(result['details'].startswith('Sıranın devamı:\n- 1. '))
+        self.assertTrue(result['details'].startswith('Sıranın devamı:\n- 6. '))  # kartta ilk 5 var
         self.assertIn("Notlar:\n- Çaydanlık 4. sırada ama Kasım'da size 720 TL zarar", result['details'])
         self.assertTrue(result['details'].endswith('Hesap:\nSıralama iadeler düşülmeden yapıldı.'))
         self.assertEqual(result['next_analysis'], 'answer_details')
