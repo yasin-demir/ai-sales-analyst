@@ -36,16 +36,16 @@ def _receipt(rows):
     return table, list(rest.index)
 
 
-def _product_table(rows, spec):
+def _product_table(rows, spec, limit=MAX_TABLE_ROWS):
     by = rows.groupby('product')['amount'].sum().map(lambda amount: -amount if spec.cost else amount).round(2)
     by = by[by != 0].sort_values(ascending=False, kind='stable')
     if by.empty:
         return None
     line = lambda label, value, products=1: {'label': str(label), 'amount': _number(value),  # noqa: E731
                                              'products': products}
-    if len(by) <= MAX_TABLE_ROWS:
+    if len(by) <= limit:
         return {'type': 'money_products', 'rows': [line(label, value) for label, value in by.items()]}
-    top, rest = by.iloc[:MAX_TABLE_ROWS - 1], by.iloc[MAX_TABLE_ROWS - 1:]
+    top, rest = by.iloc[:limit - 1], by.iloc[limit - 1:]
     return {'type': 'money_products', 'rows': [line(label, value) for label, value in top.items()]
             + [line(OTHER, rest.sum(), len(rest))]}
 

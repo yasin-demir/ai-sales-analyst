@@ -265,7 +265,10 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertEqual((result['text'], result['buttons']), (case['answer'], case['buttons']))
         self.assertEqual(result['chart']['type'], 'hbar')
         self.assertEqual(result['selection'], expected_selection(20).model_dump(mode='json'))
-        self.assertTrue(result['details'].startswith("Diğer notlar:\n- Çaydanlık 4. sırada ama Kasım'da size 720 TL zarar"))
+        # Ayrıntı üç parça (18 Aralık): tam liste, notlar (seçilmeyen notlar burada), hesap.
+        self.assertTrue(result['details'].startswith('Sıranın devamı:\n- 1. '))
+        self.assertIn("Notlar:\n- Çaydanlık 4. sırada ama Kasım'da size 720 TL zarar", result['details'])
+        self.assertTrue(result['details'].endswith('Hesap:\nSıralama iadeler düşülmeden yapıldı.'))
         self.assertEqual(result['next_analysis'], 'answer_details')
 
     def test_model_does_not_write_slot_answers_even_with_summary_on(self):

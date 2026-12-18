@@ -238,7 +238,7 @@ def _rate_change(frame, period, file, after):
             'after': after, 'before_period': before, 'after_period': period}
 
 
-def _return_table(frame, period):
+def _return_table(frame, period, limit=MAX_TABLE_ROWS):
     """İade gelen ürünler, iade tutarına göre: 6'ya kadar hepsi, fazlası ilk 5 + "Diğer"."""
     rows = _in(frame, period['start'], period['end'])
     back = _returned_rows(rows).groupby('product').agg(units=('quantity', 'sum'), sales=('sales', 'sum')).abs()
@@ -250,9 +250,9 @@ def _return_table(frame, period):
     line = lambda label, part, products=1: {  # noqa: E731
         'label': label, 'sold_units': int(part.sold.sum()), 'returned_units': int(part.units.sum()),
         'returned_sales': _number(part.sales.sum()), 'products': products}
-    if len(back) <= MAX_TABLE_ROWS:
+    if len(back) <= limit:
         return {'type': 'returns', 'rows': [line(row['product'], back.loc[[i]]) for i, row in back.iterrows()]}
-    top, rest = back.iloc[:MAX_TABLE_ROWS - 1], back.iloc[MAX_TABLE_ROWS - 1:]
+    top, rest = back.iloc[:limit - 1], back.iloc[limit - 1:]
     return {'type': 'returns', 'rows': [line(row['product'], top.loc[[i]]) for i, row in top.iterrows()]
             + [line(OTHER, rest, len(rest))]}
 
@@ -262,7 +262,7 @@ def _is_new_profit(kind, item, frame):
     return kind == 'total' and item['metric'] == 'profit' and {'profit', 'product', 'quantity'} <= set(frame.columns)
 
 
-def _profit_table(frame, period):
+def _profit_table(frame, period, limit=MAX_TABLE_ROWS):
     """Ürün başına kâr ve elde kalan adet (iadeler düşülmüş): zarar edenler üstte, ilk 5 + "Diğer"."""
     rows = _in(frame, period['start'], period['end'])
     by = rows.groupby('product').agg(units=('quantity', 'sum'), profit=('profit', 'sum')).rename_axis(
@@ -274,9 +274,9 @@ def _profit_table(frame, period):
     ordered = pd.concat([losses, gains])
     line = lambda label, part, products=1: {  # noqa: E731
         'label': label, 'units': int(part.units.sum()), 'profit': _number(part.profit.sum()), 'products': products}
-    if len(ordered) <= MAX_TABLE_ROWS:
+    if len(ordered) <= limit:
         return {'type': 'profits', 'rows': [line(r['product'], ordered.loc[[i]]) for i, r in ordered.iterrows()]}
-    top, rest = ordered.iloc[:MAX_TABLE_ROWS - 1], ordered.iloc[MAX_TABLE_ROWS - 1:]
+    top, rest = ordered.iloc[:limit - 1], ordered.iloc[limit - 1:]
     return {'type': 'profits', 'rows': [line(r['product'], top.loc[[i]]) for i, r in top.iterrows()]
             + [line(OTHER, rest, len(rest))]}
 
@@ -518,7 +518,7 @@ def _comparison(kind, item, frame, period, figures, file):
     return None
 
 
-def _product_table(frame, period):
+def _product_table(frame, period, limit=MAX_TABLE_ROWS):
     """Dönemin ürünleri, iadeler düşülmeden, tutara göre: 6 ürüne kadar hepsi, fazlası ilk 5 + "Diğer"."""
     if 'product' not in frame or 'quantity' not in frame:
         return None
@@ -532,16 +532,16 @@ def _product_table(frame, period):
     line = lambda label, part, products=1: {  # noqa: E731
         'label': label, 'units': int(part.units.sum()), 'sales': _number(part.sales.sum()),
         'returned_units': int(part.returned.sum()), 'products': products}
-    if len(sold) <= MAX_TABLE_ROWS:
+    if len(sold) <= limit:
         table = [line(row['product'], sold.loc[[index]]) for index, row in sold.iterrows()]
     else:
-        top, rest = sold.iloc[:MAX_TABLE_ROWS - 1], sold.iloc[MAX_TABLE_ROWS - 1:]
+        top, rest = sold.iloc[:limit - 1], sold.iloc[limit - 1:]
         table = [line(row['product'], top.loc[[index]]) for index, row in top.iterrows()]
         table.append(line(OTHER, rest, len(rest)))
     return {'type': 'products', 'rows': table}
 
 
-def _change_table(frame, change):
+def _change_table(frame, change, limit=MAX_TABLE_ROWS):
     """Farkı en çok yapan ürünler (iadeler düşülmeden, tutar farkının büyüklüğüne göre), en fazla 5."""
     if 'product' not in frame or 'quantity' not in frame:
         return None
@@ -563,7 +563,7 @@ def _change_table(frame, change):
     return {'type': 'product_changes', 'rows': [
         {'label': row['product'], 'before_units': int(row.units_before), 'before_sales': _number(row.sales_before),
          'after_units': int(row.units_after), 'after_sales': _number(row.sales_after)}
-        for _, row in both.head(MAX_TABLE_ROWS - 1).iterrows()], 'total': total}
+        for _, row in both.head(limit - 1).iterrows()], 'total': total}
 
 
 def _group_values(frame, span, group):
@@ -743,7 +743,7 @@ def _ratio(rows, metric):
     return _number(round(basis['sales'] / basis['orders'], 2))
 
 
-def _margin_table(frame, period):
+def _margin_table(frame, period, limit=MAX_TABLE_ROWS):
     """Ürün başına satış ve kâr (iadeler düşülmüş): zarar edenler üstte, ilk 5 + "Diğer"."""
     if 'product' not in frame or 'quantity' not in frame:
         return None
@@ -758,9 +758,9 @@ def _margin_table(frame, period):
     line = lambda label, part, products=1: {  # noqa: E731
         'label': label, 'units': int(part.units.sum()), 'sales': _number(part.sales.sum()),
         'profit': _number(part.profit.sum()), 'products': products}
-    if len(ordered) <= MAX_TABLE_ROWS:
+    if len(ordered) <= limit:
         return {'type': 'margins', 'rows': [line(r['product'], ordered.loc[[i]]) for i, r in ordered.iterrows()]}
-    top, rest = ordered.iloc[:MAX_TABLE_ROWS - 1], ordered.iloc[MAX_TABLE_ROWS - 1:]
+    top, rest = ordered.iloc[:limit - 1], ordered.iloc[limit - 1:]
     return {'type': 'margins', 'rows': [line(r['product'], top.loc[[i]]) for i, r in top.iterrows()]
             + [line(OTHER, rest, len(rest))]}
 

@@ -10,6 +10,7 @@ import json
 
 from .importing import order_options, parse_source_date, read_input
 from .answer_details import accepts_details, show_details
+from .answer_detail_parts import write_details
 from .answer_package import build_package, package_text
 from .answer_selection import load_frame, select as select_slots
 from .money_selection import select_money
@@ -842,6 +843,7 @@ def _slot_answer(results, v2, path, config, reference_date, details, money_path=
         return _pair_answer(results, v2, path, config, reference_date, details)
     if len(results) != 1 or not v2 or len(v2['results']) != 1:
         return None, None
+    frame = money = None
     try:
         if results[0]['metric'] in MONEY_METRICS:  # para ölçüleri ekstrenin para tablosundan
             money = read_money_table(money_path) if money_path is not None else None
@@ -850,15 +852,15 @@ def _slot_answer(results, v2, path, config, reference_date, details, money_path=
             # Süzgeçli soruda seçici süzülmüş satırlarla çalışır (aynı eşleştirme: run_tool_calls'ta çözüldü).
             scoped = (resolve_filters(path, config, results[0]['request']['filters'])[0]
                       if results[0].get('filters') else config)
-            selection = select_slots(results[0], v2['results'][0], load_frame(path, scoped))
+            frame = load_frame(path, scoped)
+            selection = select_slots(results[0], v2['results'][0], frame)
     except ValueError as exc:  # sözleşmeye uymayan seçim bir hatadır: cevap düşmez, eval sayar
         return None, str(exc)
     if selection is None:
         return None, None
     unit = 'TL' if (config.currency or 'TRY') == 'TRY' else config.currency
     written = write_slots(selection, results[0], reference_date, unit)
-    if written['hidden']:
-        details = 'Diğer notlar:\n' + '\n'.join(f'- {line}' for line in written['hidden']) + '\n\n' + details
+    details = _details(selection, results[0], frame, unit, written['hidden'], money, details)
     return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
             'chart': selection.chart.model_dump(mode='json') if selection.chart else None,
             'table': selection.table.model_dump(mode='json') if selection.table else None,
@@ -890,14 +892,27 @@ def _pair_answer(results, v2, path, config, reference_date, details):
     if written is None:
         return None, None
     main = selections[1] if order == ('profit', 'margin') else selections[0]  # tablosu cevapta olan
-    if written['hidden']:
-        details = 'Diğer notlar:\n' + '\n'.join(f'- {line}' for line in written['hidden']) + '\n\n' + details
+    details = _details(main, ranked[selections.index(main)][0], frame, unit,
+                       written['hidden'], None, details)
     return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
             'chart': main.chart.model_dump(mode='json') if main.chart else None,
             'table': main.table.model_dump(mode='json') if main.table else None,
             'selection': main.model_dump(mode='json'),
             'selections': [sel.model_dump(mode='json') for sel in selections], 'next_analysis': 'answer_details',
             'followup_details': {'text': details, 'phrases': list(DETAIL_PHRASES), 'kind': None}}, None
+
+
+def _details(selection, item, frame, unit, hidden, money, old):
+    """Ayrıntı: üç parça (answer_detail_parts); yazılamazsa eski şablon, seçilmeyen notlar başında."""
+    try:
+        new = write_details(selection, item, frame, unit, hidden, money)
+    except (KeyError, ValueError, TypeError, ZeroDivisionError):
+        new = None
+    if new:
+        return new
+    if hidden:
+        return 'Diğer notlar:\n' + '\n'.join(f'- {line}' for line in hidden) + '\n\n' + old
+    return old
 
 
 def _with_v2(result, question, config, path, missing=None):
