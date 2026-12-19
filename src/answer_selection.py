@@ -345,6 +345,26 @@ def _no_side(item, frame, period):
     return [{'metric': 'profit', 'value': _number(by[label]), 'label': label} for label in labels]
 
 
+def _profit_change_table(frame, change):
+    """Kâr kıyasının ürün tablosu: iki dönemin ürün kârı, en çok artandan en çok düşene; değişmeyenler dışarıda."""
+    if change is None or not {'product', 'profit'} <= set(frame.columns):
+        return None
+    side = lambda span: _in(frame, span['start'], span['end']).groupby('product').profit.sum()  # noqa: E731
+    before, after = side(change['before_period']), side(change['after_period'])
+    labels = sorted(set(before.index) | set(after.index), key=str)
+    rows = [{'label': str(label), 'before': _number(before.get(label, 0)), 'after': _number(after.get(label, 0))}
+            for label in labels]
+    moved = [row for row in rows if abs(row['after'] - row['before']) >= 0.5]
+    if not moved:
+        return None
+    moved.sort(key=lambda row: (-(row['after'] - row['before']), row['label']))
+    half = MAX_TABLE_ROWS // 2
+    shown = moved if len(moved) <= MAX_TABLE_ROWS else moved[:half] + moved[-half:]
+    return {'type': 'profit_changes', 'rows': shown,
+            'rose': sum(row['after'] > row['before'] for row in moved),
+            'fell': sum(row['after'] < row['before'] for row in moved)}
+
+
 def _is_new_comparison(kind, item):
     """17 Aralık kalıbıyla yazılan kıyas: satış, sipariş, adet; iadeler düşülmeden."""
     return kind == 'comparison' and item['metric'] in DAY_METRICS
@@ -468,13 +488,15 @@ def _filtered_ok(kind, item, frame, state):
     if kind == 'ranking':
         return state == 'ok' and _is_new_ranking(kind, item, frame)
     if kind == 'trend':
-        return state == 'ok' and _is_new_trend(kind, item, frame)
+        return state == 'ok' and (_is_new_trend(kind, item, frame) or item['metric'] == 'profit')
     if item['metric'] in RATIO_METRICS:
         return True  # _select_ratio kendi denetler
     if state != 'ok' or item['period']['start'] == item['period']['end']:
         return False
     if kind == 'total' and item['metric'] == 'profit':
         return _is_new_profit(kind, item, frame)
+    if kind == 'comparison' and item['metric'] == 'profit':  # süzgeçli kâr kıyası (19 Aralık)
+        return {'profit', 'product'} <= set(frame.columns)
     return _is_new_total(kind, item) or (_is_new_comparison(kind, item) and not _is_changes(item['request']))
 
 
@@ -506,7 +528,7 @@ def _supported(request, frame):
     if _is_rate_series(request, frame):
         return True
     ranked = (_kind(request) == 'ranking' and request.get('group_by') in GROUPS  # süzgeçli sıralama (18 Aralık)
-              or _kind(request) == 'trend' and request['metric'] in DAY_METRICS)  # tek ürünün aylık seyri
+              or _kind(request) == 'trend' and request['metric'] in (*DAY_METRICS, 'profit'))  # tek ürünün aylık seyri
     if request.get('filters') and not ranked and (
             request.get('group_by') or _kind(request) not in ('count', 'total', 'comparison')
             and request['metric'] not in RATIO_METRICS):
@@ -1157,13 +1179,16 @@ def _loss_notes(frame, period):
             for name, value in by_product.items() if value <= -LOSS_THRESHOLD]
 
 
-def _cause_note(item, frame):
-    """Kıyasta farkın en büyük kaynağı olan ürün (iki dönem arasındaki değişimi en büyük olan)."""
+def _cause_note(item, frame, comparison=None):
+    """Kıyasta farkın en büyük kaynağı olan ürün (iki dönem arasındaki değişimi en büyük olan). Kıyas hizalandıysa
+    (1–8 Aralık ↔ 1–8 Kasım) kıyasın dönemleriyle."""
     if 'product' not in frame or item['metric'] == 'orders':
         return []
     column = COLUMN[item['metric']]
-    now = _in(frame, item['period']['start'], item['period']['end']).groupby('product')[column].sum()
-    before = _in(frame, item['compare_to']['start'], item['compare_to']['end']).groupby('product')[column].sum()
+    after = comparison['after_period'] if comparison else item['period']
+    earlier = comparison['before_period'] if comparison else item['compare_to']
+    now = _in(frame, after['start'], after['end']).groupby('product')[column].sum()
+    before = _in(frame, earlier['start'], earlier['end']).groupby('product')[column].sum()
     change = now.sub(before, fill_value=0)
     if change.empty or change.abs().max() == 0:
         return []
@@ -1194,8 +1219,8 @@ def _notes(kind, state, item, v2_result, frame, period, figures, comparison=None
         candidates.sort(key=note_rank)
         return (candidates[0], candidates[1:] + losses) if candidates else (None, losses)
     candidates += losses
-    if kind == 'comparison' and state == 'ok':
-        candidates += _cause_note(item, frame)
+    if kind == 'comparison' and state == 'ok' and item['metric'] != 'profit':  # kâr kıyasında tablo söyler
+        candidates += _cause_note(item, frame, comparison if comparison and comparison['type'] == 'change' else None)
     candidates.sort(key=note_rank)
     return (candidates[0], candidates[1:]) if candidates else (None, [])
 
@@ -1380,6 +1405,10 @@ def select(item, v2_result, frame):
            if state == 'ok' and _is_new_trend(kind, item, frame) else {}),
         **({'table': _change_table(frame, comparison)}
            if state == 'ok' and _is_new_comparison(kind, item) else {}),
+        **({'table': _profit_change_table(frame, comparison)}
+           if state == 'ok' and kind == 'comparison' and item['metric'] == 'profit' else {}),
+        **({'unfinished_month': _unfinished_month(item, period, file)}
+           if state == 'ok' and kind == 'trend' and item['metric'] == 'profit' else {}),
         'scope': _scope(item),
         'buttons': _buttons(kind, state, item, v2_result, note, hidden, figures, frame),
     })

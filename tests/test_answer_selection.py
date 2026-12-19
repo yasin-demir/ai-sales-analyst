@@ -272,6 +272,17 @@ class GroupedSelectorTests(_ScopedCase):
         self.assertEqual((got.table.rows[0].label, got.table.rows[0].before, got.table.rows[0].after),
                          ('Dekorasyon', 10, 13.7))
 
+    def test_profit_comparison_lists_products_by_change(self):
+        got = self.selection({'metric': 'profit', 'period': _month(1), 'compare_to': _month(2)})
+        self.assertEqual((got.table.type, got.table.rows[0].label, got.table.rows[-1].label),
+                         ('profit_changes', 'Nevresim Takımı', 'Avize'))
+        self.assertNotIn('change_cause', [n.type for n in [got.note, *got.hidden_notes] if n])
+
+    def test_filtered_monthly_profit_keeps_the_missing_month_empty(self):
+        got = self.selection({'metric': 'profit', 'period': {'type': 'last_n', 'n': 6, 'unit': 'month'},
+                              'group_by': 'month', 'filters': {'product': ['Çaydanlık']}})
+        self.assertEqual([f.value for f in got.answer], [-720, -400, None, -520, -720, -720])
+
     def test_monthly_margin_by_category(self):
         got = self.selection({'metric': 'margin', 'period': {'type': 'unspecified'}, 'group_by': 'month',
                               'breakdown': 'category', 'limit': 5})

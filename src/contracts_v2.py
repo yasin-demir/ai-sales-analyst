@@ -479,6 +479,16 @@ class RateChangeTable(ContractModel):
     only: Literal['drop', 'rise'] | None = None
 
 
+class ProfitChangeTable(ContractModel):
+    """Kâr kıyası (19 Aralık 2026): ürün başına iki dönemin kârı (iadeler düşülmüş, eksi = zarar), en çok artandan en
+    çok düşene; 6'dan çok değişen ürün varsa en çok artan 3 ve en çok düşen 3. rose / fell: kârı artan / düşen ürün
+    sayısı. Bir dönemde satışı olmayan ürün o dönemde 0."""
+    type: Literal['profit_changes']
+    rows: Annotated[list[RateChangeRow], Field(min_length=1, max_length=MAX_TABLE_ROWS)]
+    rose: Annotated[int, Field(ge=0)]
+    fell: Annotated[int, Field(ge=0)]
+
+
 class ReturnRow(ContractModel):
     """İade tablosunda bir ürün: dönemde satılan adet (iadeler düşülmeden), iade adedi ve iade tutarı."""
     label: Text
@@ -631,7 +641,7 @@ class Selection(ContractModel):
     hidden_notes: list[Note] = []
     chart: Chart | None = None
     table: (ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | ProfitTable | MoneyTable | MarginTable
-            | BreakdownTable | RateChangeTable | None) = None
+            | BreakdownTable | RateChangeTable | ProfitChangeTable | None) = None
     commission_rate: RatePair | None = None
     returned: Returned | None = None
     standing: Literal['best', 'worst'] | None = None
@@ -661,7 +671,7 @@ class Selection(ContractModel):
         table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
                       'returns': ('ratio', 'total', 'ranking'), 'margins': ('ratio', 'ranking'), 'profits': ('total', 'ranking'), 'receipt': ('total',),
                       'money_products': ('total', 'ranking'), 'breakdown': ('breakdown',),
-                      'rate_changes': ('comparison',)}.get(
+                      'rate_changes': ('comparison',), 'profit_changes': ('comparison',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None
         if self.table is not None and not (state == 'ok' and kind in table_kind):
             raise ValueError('A product table belongs to a count or total answer, a change table to a comparison, '

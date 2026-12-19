@@ -1570,6 +1570,92 @@ def _rate_ranking_lines(sel, request, today, unit):
     return lines + note + (return_table_lines(sel.table, unit) if sel.table else [])
 
 
+def is_profit_comparison(sel):
+    return sel.state == 'ok' and sel.kind == 'comparison' and sel.answer[0].metric == 'profit'
+
+
+def _profit_word(value, unit):
+    """'11.855 TL' · zararsa '720 TL zarar'."""
+    return _amount('profit', abs(value), unit) + (' zarar' if value < 0 else '')
+
+
+def _profit_comparison_lines(sel, today, unit):
+    """'Kasım'da 11.855 TL kâr ettiniz; Ekim'de 8.215 TL idi, 3.640 TL arttı.' · kârı en çok artan ve düşen ürün ·
+    zarar eden ürün · tablo (ürün · önceki · şimdiki · fark)."""
+    comp = sel.comparison
+    now = period_name(comp.after_period, today)
+    old = period_name(comp.before_period, today)  # tabloda kısa ad: "1–8 Kasım"
+    before = suffix(old, 'loc')
+    if comp.asked_period is not None:  # gün sayısı farklı: cümlede "Kasım'ın aynı günlerinde"
+        before = f'{suffix(period_name(comp.asked_period, today), "gen")} aynı günlerinde'
+    diff = comp.after - comp.before
+    did = 'zarar ettiniz' if comp.after < 0 else 'kâr ettiniz'
+    move = ('değişmedi' if abs(diff) < 0.5 else
+            f'{_amount("profit", abs(diff), unit)} {"arttı" if diff > 0 else "azaldı"}')
+    lines = [f'{_scoped(_when(sel.period, today), sel)} {_amount("profit", abs(comp.after), unit)} {did}; '
+             f'{before} {_profit_word(comp.before, unit)} idi, {move}.']
+    table = sel.table
+    if table is not None:
+        top, bottom = table.rows[0], table.rows[-1]
+        for row, up in ((top, True), (bottom, False)):
+            gap = row.after - row.before
+            if (gap > 0) != up or (not up and row is top and len(table.rows) > 1) or abs(gap) < 0.5:
+                continue
+            lines.append(f'Kârı en çok {"artan" if up else "düşen"} ürün {row.label}: {before} '
+                         f'{_profit_word(row.before, unit)}, {suffix(now, "loc")} {_profit_word(row.after, unit)}.')
+    if sel.note is not None:
+        lines.append(note_line(sel.note, sel, today, unit))
+    if table is None:
+        return lines
+    sign = lambda v: ('+' if v > 0 else '−' if v < 0 else '') + _amount('profit', abs(v), unit)  # noqa: E731
+    money = lambda v: ('−' if v < 0 else '') + _amount('profit', abs(v), unit)  # noqa: E731
+    return lines + [f'{row.label} · {old} {money(row.before)} · {now} {money(row.after)} · {sign(row.after - row.before)}'
+                    for row in table.rows]
+
+
+def is_profit_trend(sel):
+    return sel.state == 'ok' and sel.kind == 'trend' and sel.answer[0].metric == 'profit'
+
+
+def _profit_trend_lines(sel, today, unit):
+    """'Haziran–Kasım'da aylık kârınız 8.215 TL ile 11.855 TL arasında; en yüksek Kasım, en düşük Ekim.' · son ayın
+    önceki aya göre hareketi · eksik ve bitmemiş ay · ay satırları (zarar ayı eksi)."""
+    known = [f for f in sel.answer if f.value is not None]
+    money = lambda v: ('−' if v < 0 else '') + _amount('profit', abs(v), unit)  # noqa: E731
+    high = max(known, key=lambda f: (f.value, f.label))
+    low = min(known, key=lambda f: (f.value, f.label))
+    head = _scoped(_when(sel.period, today), sel)
+    losing = all(f.value < 0 for f in known)
+    if losing:  # her ay zarar: "en çok zarar" ve "zarar azaldı" diye yaz
+        lines = [f'{head} her ay zarar ettiniz: aylık {_amount("profit", abs(high.value), unit)} ile '
+                 f'{_amount("profit", abs(low.value), unit)} arasında; en çok zarar {month_name(low.label, today)}.']
+    else:
+        lines = [f'{head} aylık kârınız {money(low.value)} ile {money(high.value)} arasında; '
+                 f'en yüksek {month_name(high.label, today)}, en düşük {month_name(low.label, today)}.']
+    if len(known) > 1:
+        last, before = known[-1], known[-2]
+        gap = last.value - before.value
+        if abs(gap) < 0.5:
+            move = 'aynı kaldı'
+        elif losing and before.value < 0:
+            move = f'zarar {_amount("profit", abs(gap), unit)} ' + ('azaldı' if gap > 0 else 'arttı')
+        else:
+            move = f'{_amount("profit", abs(gap), unit)} ' + ('arttı' if gap > 0 else 'azaldı')
+        lines.append(f'{suffix(month_name(last.label, today), "loc")} {_profit_word(last.value, unit)}; '
+                     f'{suffix(month_name(before.label, today), "loc")} {_profit_word(before.value, unit)} idi, {move}.')
+    tail = []
+    note = sel.note if sel.note is not None and sel.note.type == 'missing_months' else None
+    if note and note.months:
+        tail.append(f'{months_text(note.months, today)} için dosyada kayıt yok')
+    if sel.unfinished_month is not None:
+        tail.append(f'{month_name(sel.unfinished_month, today)} henüz {date.fromisoformat(sel.file.end).day} günlük, '
+                    f'listede yok')
+    if tail:
+        lines.append(_cap('; '.join(tail)) + '.')
+    return lines + [f'{MONTH_NAMES[int(f.label[5:]) - 1]} · ' + ('kayıt yok' if f.value is None else money(f.value))
+                    for f in sel.answer]
+
+
 def is_rate_changes(sel):
     return sel.state == 'ok' and sel.kind == 'comparison' and sel.table is not None and sel.table.type == 'rate_changes'
 
@@ -1672,6 +1758,8 @@ def write(sel, item, today, unit='TL'):
         lines = _rate_ranking_lines(sel, item['request'], today, unit)
     elif is_rate_trend(sel):
         lines = _rate_trend_lines(sel, today)
+    elif is_profit_trend(sel):
+        lines = _profit_trend_lines(sel, today, unit)
     elif is_new_trend(sel):
         lines = _trend_lines(sel, today, unit)
     elif is_breakdown(sel):
@@ -1680,6 +1768,8 @@ def write(sel, item, today, unit='TL'):
         lines = _ranking_lines(sel, item['request'], today, unit)
     elif is_profit_ranking(sel):
         lines = _profit_ranking_lines(sel, item['request'], today, unit)
+    elif is_profit_comparison(sel):
+        lines = _profit_comparison_lines(sel, today, unit)
     elif is_new_comparison(sel):
         lines = _comparison_lines(sel, today, unit)
     else:
