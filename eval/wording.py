@@ -15,8 +15,8 @@ WHOLE_FILE = re.compile(r'dosyadaki (?:tüm|bütün) satış|dosyadaki satış (
 RETURNS_NOT_APPLIED = re.compile(r'iade[^.\n]{0,30}(?:kural|düzeltme)[^.\n]{0,30}(?:uygulanma|yapılma)', re.I)
 UNEQUAL_NOTE = 'gün sayısı farklı'
 # Yuvalı cevap: kıyas, önceki dönemin aynı uzunluktaki başıyla yapıldı. Eski kalıp "aynı günlerine", 17 Aralık kalıbı
-# "ilk 8 günde" (ya da "ilk günde") yazar.
-ALIGNED_NOTE = re.compile(r'aynı günlerine|ilk (?:\d+ )?günde')
+# "ilk 8 günde" (ya da "ilk günde"), para ve oran kalıbı "Kasım'ın aynı günlerinde" yazar.
+ALIGNED_NOTE = re.compile(r'aynı günlerin(?:e|de)|ilk (?:\d+ )?günde')
 
 
 def _days(period):
@@ -53,7 +53,7 @@ def wording_problems(text, summary=None, items=(), v2=None):
         if not _unequal(item):
             continue
         days = f"{_days(item['period'])} gün / {_days(item['compare_to'])} gün"
-        if UNEQUAL_NOTE not in text and not ALIGNED_NOTE.search(text):
+        if UNEQUAL_NOTE not in text.lower() and not ALIGNED_NOTE.search(text):
             problems.append(f'farklı uzunlukta dönemler ({days}) uyarısız kıyaslandı')
         elif summary_text and 'gün' not in summary_text:
             problems.append(f'özet farklı uzunlukta dönem uyarısını ({days}) atladı')

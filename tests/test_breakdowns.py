@@ -80,8 +80,11 @@ class BreakdownTests(unittest.TestCase):
         self.assertEqual(lines[0], "Kasım'da Mutfak kategorisinde en çok satan ürününüz Döküm Tava: 13 adet, 12.350 TL.")
         self.assertEqual(lines[3], 'Ağustos için Mutfak kategorisinde kayıt yok; Aralık henüz 8 günlük, listede yok.')
 
-    def test_margin_breakdown_stays_on_the_old_path(self):
-        self.assertNotIn('selection', self.answer(metric='margin', breakdown='category'))
+    def test_margin_breakdown_writes_percents(self):
+        """19 Aralık: kâr marjı kırılımı yeni kalıpta; metinde ve Ayrıntı'da hücreler yüzde."""
+        result = self.answer(metric='margin', breakdown='category')
+        self.assertEqual(result['text'].split('\n')[0], "Kasım'da kâr marjı en yüksek kategoriniz Aydınlatma: %19,1.")
+        self.assertIn('Ev Tekstili · Haz %21,2 · Tem %23,4 · Ağu kayıt yok', result['details'])
 
     def test_table_rows_follow_the_months(self):
         with self.assertRaises(ValueError):

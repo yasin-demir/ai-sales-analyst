@@ -143,6 +143,28 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(len(sent), 1)
 
 
+class QuestionCountTests(unittest.TestCase):
+    """18 Aralık eval #75: model sort_by ile limit'i yazmıyor; sorudaki grup sayısı limit olur."""
+    DROP = {'period': {'type': 'relative_month', 'months_ago': 0},
+            'compare_to': {'type': 'relative_month', 'months_ago': 1}, 'group_by': 'product', 'sort_by': 'drop'}
+
+    def limit(self, question, arguments):
+        reply = model_reply(('sales', arguments))
+        return choose_tools(question, transport=lambda payload: reply)['calls'][0].get('limit')
+
+    def test_count_in_the_question_becomes_the_limit(self):
+        self.assertEqual(self.limit('Geçen aya göre en çok düşen 3 ürün hangisi?', self.DROP), 3)
+
+    def test_no_count_keeps_the_default_and_months_are_not_counts(self):
+        self.assertEqual(self.limit('Geçen aya göre düşen ürünler', self.DROP), 10)
+        ranking = {'period': {'type': 'last_n', 'n': 3, 'unit': 'month'}, 'group_by': 'product'}
+        self.assertEqual(self.limit('Son 3 ayda en çok satan ürünler', ranking), 10)
+
+    def test_totals_get_no_limit(self):
+        self.assertIsNone(self.limit('3 ürün için geçen ay satışım', {'period': {'type': 'relative_month',
+                                                                           'months_ago': 1}}))
+
+
 class AnswerWithToolsTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()

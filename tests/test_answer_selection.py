@@ -145,13 +145,7 @@ class SelectorTests(unittest.TestCase):
     def test_shapes_outside_scope_return_none(self):
         # süzgeçli tek gün henüz eski yolda (süzgeçli sıralama 18 Aralık'ta yeni kalıba geçti)
         for call in ({'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 1},
-                      'filters': {'category': ['Mutfak']}},
-                     # gruplu kıyas oranlarda (kategorilerin kâr marjı Ekim'e göre) henüz eski yolda
-                     {'metric': 'margin', 'period': _month(1), 'compare_to': _month(2), 'group_by': 'category',
-                      'order': 'desc', 'limit': 5},
-                     # Eval #73: zararda kategori yok (boş sıralama) ve "yalnızca zarardakiler" başlığı yok
-                     {'metric': 'profit', 'period': _month(1), 'group_by': 'category', 'order': 'desc', 'limit': 10,
-                      'only': 'negative'}):
+                      'filters': {'category': ['Mutfak']}},):
             with self.subTest(call=call):
                 self.assertIsNone(self.selection(call))
 
@@ -241,12 +235,49 @@ class RatioSelectorTests(_ScopedCase):
         self.assertEqual((got.basis.sales, got.basis.orders), (13050, 17))
         self.assertEqual(got.scope[0].labels, ['Ankara'])
 
-    def test_ratio_rankings_and_trends_keep_the_old_path(self):
-        for call in ({'metric': 'margin', 'period': _month(1), 'group_by': 'month'},
-                     {'metric': 'avg_order_value', 'period': _month(1), 'group_by': 'region', 'order': 'desc',
-                      'limit': 10}):
-            with self.subTest(call=call):
-                self.assertIsNone(self.selection(call))
+    def test_ratio_trend_of_one_month_keeps_the_old_path(self):
+        self.assertIsNone(self.selection({'metric': 'margin', 'period': _month(1), 'group_by': 'month'}))
+
+    def test_order_value_by_city_is_a_ranking_with_orders(self):
+        got = self.selection({'metric': 'avg_order_value', 'period': _month(1), 'group_by': 'region',
+                              'order': 'desc', 'limit': 10})
+        self.assertEqual((got.kind, got.answer[0].label, got.answer[0].value), ('ranking', 'İstanbul', 919.5))
+        self.assertEqual((got.table.rows[0].orders, got.table.rows[0].sales), (20, 18390))
+
+
+class GroupedSelectorTests(_ScopedCase):
+    """19 Aralık: oran sıralaması ve kâr sıralaması kategori ve şehirde, boş taraf, oran kıyası ve oran kırılımı."""
+
+    def test_return_rate_by_category(self):
+        got = self.selection({'metric': 'return_rate', 'period': {'type': 'unspecified'}, 'group_by': 'category',
+                              'order': 'desc', 'limit': 10})
+        self.assertEqual((got.kind, got.answer[0].label, got.answer[0].value), ('ranking', 'Dekorasyon', 5.1))
+        self.assertEqual(got.table.type, 'returns')
+
+    def test_profit_by_city_ranks_cities(self):
+        got = self.selection({'metric': 'profit', 'period': {'type': 'unspecified'}, 'group_by': 'region',
+                              'order': 'desc', 'limit': 10})
+        self.assertEqual([r.label for r in got.table.rows][:2], ['İstanbul', 'Bursa'])
+
+    def test_no_losing_category_lists_all_from_the_weakest(self):
+        got = self.selection({'metric': 'profit', 'period': _month(1), 'group_by': 'category', 'order': 'desc',
+                              'limit': 10, 'only': 'negative'})
+        self.assertEqual([(r.label, r.profit) for r in got.table.rows],
+                         [('Dekorasyon', 1590), ('Mutfak', 2055), ('Aydınlatma', 3660), ('Ev Tekstili', 4550)])
+
+    def test_margin_change_by_category(self):
+        got = self.selection({'metric': 'margin', 'period': _month(1), 'compare_to': _month(2),
+                              'group_by': 'category', 'order': 'desc', 'limit': 10, 'sort_by': 'change'})
+        self.assertEqual((got.table.type, got.table.rose, got.table.fell), ('rate_changes', 2, 2))
+        self.assertEqual((got.table.rows[0].label, got.table.rows[0].before, got.table.rows[0].after),
+                         ('Dekorasyon', 10, 13.7))
+
+    def test_monthly_margin_by_category(self):
+        got = self.selection({'metric': 'margin', 'period': {'type': 'unspecified'}, 'group_by': 'month',
+                              'breakdown': 'category', 'limit': 5})
+        self.assertEqual((got.kind, got.table.metric, got.answer[0].label, got.answer[0].value),
+                         ('breakdown', 'margin', 'Aydınlatma', 19.1))
+        self.assertEqual(got.table.rows[0].values[2], None)  # Ağustos kayıt yok
 
 
 class AlternativeCompareTests(unittest.TestCase):

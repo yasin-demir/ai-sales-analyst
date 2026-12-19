@@ -120,8 +120,9 @@ CASES = [
     Q(27, 'Sıralama', 'Hangi kategori daha kârlı?', (S(('profit', 'margin'), WHOLE, group_by='category', limit=None),)),
     Q(28, 'Sıralama', 'Geçen ay en çok satan ürün hangisi?', (S('sales', NOV, group_by='product', limit=None),)),
     Q(29, 'Sıralama', 'Bu ay hangi bölge en çok kâr getirdi?', (S('profit', DEC, group_by='region', limit=None),)),
+    # #69 gibi "nasıl değişti": farka göre sıralamak da doğru; kullanıcının gördüğü metin aynı (eval 2026-12-19).
     Q(30, 'Sıralama', "Geçen ay en çok satan ürünler Ekim'e göre nasıl değişti?",
-      (S('sales', NOV, compare=OCT, group_by='product', limit=None),)),
+      (S('sales', NOV, compare=OCT, group_by='product', limit=None, sort_by=('value', 'change')),)),
 
     # --- Aylık trend ----------------------------------------------------------------------------------------------
     Q(31, 'Trend', 'Aylık satış trendimi göster', (S('sales', WHOLE, group_by='month'),)),
@@ -182,8 +183,9 @@ CASES = [
       (S('sales', NOV, compare=OCT, group_by='product', limit=None, sort_by=('value', 'change')),)),
     Q(70, 'Kırılım', 'Bölgelere göre bu ay geçen aya göre kaç sipariş aldım?',
       (S('orders', DEC, compare=NOV, group_by='region', limit=None),)),
+    # #69 gibi: "nasıl değişti"de farka göre sıralamak da doğru; araç tanımı bunu örnek veriyor (eval 2026-12-18).
     Q(71, 'Kırılım', 'Kategorilerin kâr marjı Kasım ile Ekim arasında nasıl değişti?',
-      (S('margin', NOV, compare=OCT, group_by='category', limit=None),)),
+      (S('margin', NOV, compare=OCT, group_by='category', limit=None, sort_by=('value', 'change')),)),
 
     # --- Yalnızca zararda/kârda olanlar ve farka göre sıralama (P1-5) --------------------------------------------
     Q(72, 'Süzme', 'Sadece zarar eden ürünlerimi listele',
@@ -200,6 +202,9 @@ CASES = [
     Q(77, 'Süzme', "Ekim'e göre Kasım'da satışı düşen ürünler hangileri?",
       (S('sales', NOV, compare=OCT, group_by='product', order=('asc', 'desc'), limit=None, sort_by='change',
          only='negative'),)),
+    Q(101, 'Süzme', "Kasım'da hangi kategorilerin kâr marjı Ekim'e göre düştü?",
+      (S('margin', NOV, compare=OCT, group_by='category', order=('asc', 'desc'), limit=None,
+         sort_by=('value', 'change'), only='negative'),)),
 
     # --- Takip soruları: önceki turun argümanları taşınır (P2 sohbet hafızası) -----------------------------------
     Q(78, 'Takip', "Peki Ekim'de?", (S('sales', OCT, group_by='product', limit=3),),
@@ -232,6 +237,7 @@ CASES = [
     Q(96, 'Para', 'Geçen ay bana ne kaldı?', (S('payout', NOV),)),
     Q(99, 'Para', 'Kasımda elime ne geçti?', (S('payout', NOV),)),
     Q(100, 'Para', 'Geçen ay kâr ettim mi?', (S('profit', NOV),)),
+    Q(102, 'Para', "Kasımda hesabıma geçen para Ekim'e göre nasıl?", (S('payout', NOV, compare=OCT),)),
     Q(97, 'Para', 'Bölgelere göre komisyon', (S('commission', WHOLE, group_by='region', limit=None, unsupported=True),)),
     Q(98, 'Para', 'Stopajı ürünlere göre göster', (S('tax', WHOLE, group_by='product', limit=None, unsupported=True),)),
 

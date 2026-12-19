@@ -76,6 +76,7 @@ COMPARE_DESCRIPTION = (
     "Yalnızca kullanıcı iki dönemi karşılaştırmak isterse doldur ('geçen aya göre', 'dünle bugün farkı', "
     "'Mart ile Nisan'); karşılaştırılan ÖNCEKİ/ikinci dönemi period ile aynı formda yaz. "
     "'Bu ay geçen aya göre' → period: relative_month months_ago=0, compare_to: relative_month months_ago=1. "
+    "Yeni dönem söylenmeden 'geçen aya göre' denirse de yeni dönem BU AYDIR (months_ago=0). "
     "'Ekim'i Eylül'e göre' → period: month month=10, compare_to: month month=9 (ay adı varsa month tipini kullan). "
     "'Bu ay, geçen ayın aynı günlerine göre' → period: relative_month months_ago=0, compare_to: same_days_last_month. "
     "Karşılaştırma yoksa bu alanı hiç yazma."
@@ -124,7 +125,7 @@ MAX_LIMIT = 50
 
 METRIC_DESCRIPTION = (
     "Hangi ölçü. sales = satış TUTARI, ciro ('ne kadar sattım', 'kaç liralık', 'en çok satan'). "
-    "units = satılan ürün ADEDİ ('kaç tane', 'kaç ürün/parça sattım'). "
+    "units = satılan ürün ADEDİ ('kaç tane', 'kaç ürün/parça sattım'); 'en çok satan' units değil sales. "
     "profit = kâr veya zarar ('ne kadar kazandım', 'kârım ne', 'zarar ettiren', 'kâr getiren'). "
     "returns = iade edilen ürünler, iade adedi ve tutarı (oran için return_rate). "
     "orders = SİPARİŞ sayısı ('kaç sipariş'). "
@@ -138,7 +139,8 @@ METRIC_DESCRIPTION = (
 )
 GROUP_BY_DESCRIPTION = (
     "Yalnızca kullanıcı ürün, kategori, bölge veya ay BAZINDA döküm/sıralama isterse yaz: "
-    "'en çok satan ürünler' → product, 'kategorilere göre satış' → category, 'bölgelere göre' → region, "
+    "'en çok satan ürünler' → product, 'kategorilere göre satış' → category, 'bölgelere göre', 'hangi şehirde' → "
+    "region, "
     "'aylık satış trendi', 'ay ay kâr', 'satışlarım aylara göre nasıl gidiyor' → month. "
     "Tek bir toplam soruluyorsa hiç yazma. Ürün/kategori bazında iki dönem karşılaştırması ('ürünlerin satışı geçen "
     "aya göre nasıl değişti') için group_by=product ve compare_to birlikte yazılır."
@@ -170,11 +172,12 @@ SORT_BY_DESCRIPTION = (
     "Yalnızca group_by (ay hariç) ve compare_to BİRLİKTE yazıldığında: value = yeni dönemin değerine göre sırala "
     "(varsayılan, yazma). drop = yalnızca DÜŞENLER, en çok düşen önce; rise = yalnızca ARTANLAR, en çok artan önce; "
     "change = iki yön birlikte, farka göre. drop ve rise ile order ve only yazma. 'Geçen aya göre en çok düşen 5 "
-    "ürün' → sort_by=drop, limit=5. 'Ekim'e göre Kasım'da satışı düşen ürünler' → sort_by=drop. 'Ekim'e göre en çok "
+    "ürün' → sort_by=drop, limit=5 (sayıyı limit'e yaz). 'Ekim'e göre Kasım'da satışı düşen ürünler' → sort_by=drop. 'Ekim'e göre en çok "
     "artan kategoriler' → sort_by=rise. 'Ürünlerim geçen aya göre nasıl değişti' → sort_by=change."
 )
 LIMIT_DESCRIPTION = (
-    "Yalnızca group_by (ay hariç) veya breakdown ile, kaç ürün/grup: 'en çok satan 5 ürün' → 5. Sayı söylenmediyse "
+    "Yalnızca group_by (ay hariç) veya breakdown ile, kaç ürün/grup: 'en çok satan 5 ürün' → 5, 'en çok düşen 3 ürün' "
+    "→ 3 (sort_by ile de). Sayı söylenmediyse "
     "yazma (sıralamada 10, breakdown'da 5 gösterilir)."
 )
 
@@ -220,9 +223,12 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
   ('en çok satan 3 ürünün aylık trendi' dahil: group_by=month, breakdown=product, limit=3).
 - Ürün/kategori/bölge bazında iki dönem karşılaştırmasında group_by ile compare_to'yu aynı çağrıda yaz.
   Düşen ürünler → sort_by=drop ('en çok düşen 3 ürün' → sort_by=drop, limit=3); artanlar → sort_by=rise.
+  Yalnızca 'geçen aya göre' denip yeni dönem söylenmediyse yeni dönem bu aydır (months_ago=0, compare_to months_ago=1).
+- 'En çok satan ürün' satış tutarıdır (metric=sales); adet yalnızca 'kaç tane', 'adetçe' denirse (units).
 - 'Sadece zarar eden ürünler' gibi yalnızca zararda/kârda olanlar istenirse only kullan.
 - Belirli bir ürün, kategori veya bölge (şehir) sorulursa filters kullan; adı kullanıcının yazdığı gibi yaz,
-  dosyadaki karşılığını araç bulur.
+  dosyadaki karşılığını araç bulur. filters group_by'ın yerini tutmaz: 'Masa lambası en çok hangi şehirde
+  satıyor' → filters ve group_by=region birlikte.
 - Oran sorularında oran ölçüsünü seç: kâr marjı → margin, ortalama sipariş/sepet tutarı → avg_order_value,
   iade oranı → return_rate. 'Kâr' tutarı soruluyorsa profit, yüzdesi soruluyorsa margin.
 - Pazaryerinin kestiği ve ödediği paralar için para ölçülerini seç: hesaba yatan / elde kalan para → payout,
@@ -419,6 +425,17 @@ def _json_object(value):
     return value
 
 
+# Soruda açıkça söylenen grup sayısı: 'en çok düşen 3 ürün', 'ilk 5 şehir'. Model sort_by ile birlikte limit'i
+# yazmayı sürekli unutuyor (eval #75, 18 Aralık 2026: üç denemede üçünde 10 geldi); sayı sorudan alınır.
+QUESTION_COUNT = re.compile(r'\b(\d{1,2})\s+(?:ürün|kategori|bölge|şehir|il)\b', re.I)
+
+
+def question_count(question):
+    """Soruda tek bir grup sayısı varsa o sayı (1–50), yoksa ya da birden çoksa None."""
+    found = {int(n) for n in QUESTION_COUNT.findall(question)}
+    return found.pop() if len(found) == 1 and 1 <= min(found) <= MAX_LIMIT else None
+
+
 def choose_tools(question, *, model=None, transport=None, history=()):
     """Soruyu modele gönder ve doğrulanmış araç seçimini döndür. transport testlerde sahte cevap verir.
 
@@ -437,10 +454,13 @@ def choose_tools(question, *, model=None, transport=None, history=()):
         # Bozuk argüman JSON'u gibi hatalar genelde tek seferlik (bir sağlayıcının parser'ı). Bir kez daha sor;
         # ikinci cevap da geçersizse hata kullanıcıya gider ve hiçbir araç çalışmaz.
         choice = parse_tool_calls(transport(payload))
+    count = question_count(question)
     for call in choice['calls']:
         for field in ('period', 'compare_to'):
             if field in call:
                 call[field] = align_period_years(context, call[field])
+        if count is not None and 'limit' in call:
+            call['limit'] = min(count, MAX_BREAKDOWN if 'breakdown' in call else MAX_LIMIT)
     if choice['calls']:
         forms = [call[field] for call in choice['calls'] for field in ('period', 'compare_to') if field in call]
         ensure_question_years_used(question, forms)

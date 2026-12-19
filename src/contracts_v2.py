@@ -458,6 +458,27 @@ class BreakdownTable(ContractModel):
         return self
 
 
+class RateChangeRow(ContractModel):
+    """Oran kıyasında bir grup: iki dönemin oranı (yüzde, bir ondalık); dönemde satışı yoksa boş."""
+    label: Text
+    before: Number | None
+    after: Number | None
+
+
+class RateChangeTable(ContractModel):
+    """Gruplu oran kıyası (19 Aralık 2026): kategori, şehir ya da ürün başına kâr marjı veya iade oranı, iki dönem;
+    en çok artandan en çok düşene. rose / fell: bu yönde değişen grup sayısı (tablo en fazla 6'sını gösterir).
+    only: tek yön soruldu ('marjı düşen kategoriler'); tablo yalnız o yöndekiler, en çok değişen önce. O yönde grup
+    yoksa tablo bütün grupları gösterir, metin "hiçbirinde düşmedi" der."""
+    type: Literal['rate_changes']
+    metric: Literal['margin', 'return_rate']
+    group: Literal['product', 'category', 'region']
+    rows: Annotated[list[RateChangeRow], Field(min_length=1, max_length=MAX_TABLE_ROWS)]
+    rose: Annotated[int, Field(ge=0)]
+    fell: Annotated[int, Field(ge=0)]
+    only: Literal['drop', 'rise'] | None = None
+
+
 class ReturnRow(ContractModel):
     """İade tablosunda bir ürün: dönemde satılan adet (iadeler düşülmeden), iade adedi ve iade tutarı."""
     label: Text
@@ -507,6 +528,7 @@ class MoneyRow(ContractModel):
     label: Text
     amount: Number
     products: Annotated[int, Field(ge=1)] = 1
+    before: Number | None = None  # hakediş kıyasında (19 Aralık) aynı kalemin önceki dönemdeki tutarı
 
 
 class MoneyTable(ContractModel):
@@ -609,7 +631,7 @@ class Selection(ContractModel):
     hidden_notes: list[Note] = []
     chart: Chart | None = None
     table: (ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | ProfitTable | MoneyTable | MarginTable
-            | BreakdownTable | None) = None
+            | BreakdownTable | RateChangeTable | None) = None
     commission_rate: RatePair | None = None
     returned: Returned | None = None
     standing: Literal['best', 'worst'] | None = None
@@ -638,7 +660,8 @@ class Selection(ContractModel):
             raise ValueError('Returns belong to a count, total or return rate answer.')
         table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
                       'returns': ('ratio', 'total', 'ranking'), 'margins': ('ratio', 'ranking'), 'profits': ('total', 'ranking'), 'receipt': ('total',),
-                      'money_products': ('total', 'ranking'), 'breakdown': ('breakdown',)}.get(
+                      'money_products': ('total', 'ranking'), 'breakdown': ('breakdown',),
+                      'rate_changes': ('comparison',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None
         if self.table is not None and not (state == 'ok' and kind in table_kind):
             raise ValueError('A product table belongs to a count or total answer, a change table to a comparison, '

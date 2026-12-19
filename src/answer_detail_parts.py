@@ -143,7 +143,10 @@ def _list(sel, item, frame, unit, money):
         def value(v, n):
             if v is None:
                 return 'kayıt yok'
-            text = _tl(v, unit) if table.metric in ('sales', 'profit') else _count(v)
+            if table.metric == 'margin':  # "%18,5" (19 Aralık)
+                text = fmt('return_rate', v, unit).removesuffix(',0').replace('-', '−')
+            else:
+                text = _tl(v, unit) if table.metric in ('sales', 'profit') else _count(v)
             return text + (f' ({_count(n)} adet)' if n is not None else '')
         return 'Ay ay', [f"{row.label} · " + ' · '.join(
             f'{_month(m)[:3]} {value(v, n)}' for m, v, n in zip(table.months, row.values,
@@ -202,6 +205,12 @@ def _calculation(sel, item, unit):
     if sel.kind == 'comparison' and sel.comparison is not None and sel.comparison.type == 'change':
         c = sel.comparison
         diff = c.after - c.before
+        if metric in ('margin', 'return_rate'):  # oran farkı puan (19 Aralık)
+            pct = lambda v: fmt('return_rate', v, unit).removesuffix(',0')  # noqa: E731
+            points = f'{abs(diff):.1f}'.replace('.', ',').removesuffix(',0')
+            return (f'Fark: {pct(c.after)} ({_span_name(c.after_period.model_dump())}) − {pct(c.before)} '
+                    f'({_span_name(c.before_period.model_dump())}) = {"+" if diff > 0 else "−" if diff < 0 else ""}'
+                    f'{points} puan.')
         money = metric in ('sales', 'profit')
         show = (lambda v: _tl(v, unit)) if money else (lambda v: fmt(metric, v, unit))
         return (f'Fark: {show(c.after)} ({_span_name(c.after_period.model_dump())}) − {show(c.before)} '
@@ -221,8 +230,12 @@ def _calculation(sel, item, unit):
     if metric == 'return_rate' and len(sel.answer) > 1 and sel.returned is not None:
         return (f'İade oranı = iade edilen adet ÷ satılan adet: {_count(sel.returned.units)} ÷ '
                 f'{_count(sel.answer[1].value)} = {_percent(value)}.')
+    group = {'category': 'kategori', 'region': 'şehir'}.get(item['request'].get('group_by'), 'ürün')
+    if sel.kind == 'ranking' and metric == 'avg_order_value':
+        return (f'Sipariş başına ortalama = satış ÷ sipariş sayısı, iadeler düşülmeden; her {group} kendi '
+                f'siparişlerine göre.')
     if sel.kind in ('ranking', 'trend') and metric in ('margin', 'return_rate'):
-        each = 'her ürün kendi satışına göre' if sel.kind == 'ranking' else 'her ay kendi satışına göre'
+        each = f'her {group} kendi satışına göre' if sel.kind == 'ranking' else 'her ay kendi satışına göre'
         if metric == 'margin':
             return f'Kâr marjı = kâr ÷ iadelerden sonra kalan satış; {each}.'
         return (f'İade oranı = iade edilen adet ÷ satılan adet (iadeler düşülmeden); {each}. Bir satışın iadesi '

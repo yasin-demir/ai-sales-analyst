@@ -282,6 +282,32 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertEqual(result['text'].splitlines()[0], "Kasım'da 188 ürün sattınız: 84.570 TL; dosyanızdaki en iyi ay.")
         self.assertNotIn('summary', result)
 
+    def test_grouped_answers_of_19_december(self):
+        whole = {'type': 'unspecified'}
+        cases = [
+            ({'metric': 'avg_order_value', 'period': whole, 'group_by': 'region', 'order': 'desc', 'limit': 10},
+             "1 Haziran 2026 – 8 Aralık 2026'da ortalama sipariş tutarı en yüksek şehriniz İstanbul: 901 TL; "
+             "96 siparişte 86.460 TL."),
+            ({'metric': 'profit', 'period': _month(1), 'group_by': 'category', 'order': 'desc', 'limit': 10,
+              'only': 'negative'}, "Kasım'da zarar eden kategori yok; hepsi kâr getirdi."),
+            ({'metric': 'profit', 'period': _month(0), 'group_by': 'region', 'order': 'desc', 'limit': 1},
+             "1–8 Aralık'ta en çok kâr getiren şehir Ankara oldu: 16 üründe 990 TL kâr."),
+            ({'metric': 'margin', 'period': _month(1), 'compare_to': _month(2), 'group_by': 'category',
+              'order': 'desc', 'limit': 10, 'sort_by': 'change'},
+             "Kasım'da kâr marjı Ekim'e göre 2 kategoride arttı, 2 kategoride düştü."),
+            ({'metric': 'margin', 'period': _month(1), 'compare_to': _month(2), 'group_by': 'category',
+              'order': 'asc', 'limit': 10, 'only': 'negative'},
+             "Kasım'da kâr marjı Ekim'e göre 2 kategoride düştü: Ev Tekstili ve Mutfak."),
+            ({'metric': 'return_rate', 'period': _month(1), 'compare_to': _month(2), 'group_by': 'category',
+              'order': 'desc', 'limit': 10, 'only': 'positive'},
+             "Kasım'da iade oranı Ekim'e göre 2 kategoride arttı: Dekorasyon ve Mutfak."),
+            ({'metric': 'margin', 'period': whole, 'group_by': 'month', 'breakdown': 'category', 'limit': 5},
+             "Kasım'da kâr marjı en yüksek kategoriniz Aydınlatma: %19,1."),
+        ]
+        for call, first in cases:
+            with self.subTest(call=call):
+                self.assertEqual(self.answer(call, present=True)['text'].split('\n')[0], first)
+
     def test_filtered_ranking_names_the_filter(self):
         result = self.answer({'metric': 'sales', 'period': _month(1), 'group_by': 'product', 'order': 'desc',
                               'limit': 3, 'filters': {'region': ['İstanbul']}}, present=True)
@@ -396,14 +422,14 @@ class SlotAnswerTests(unittest.TestCase):
         month, six = _month(1), {'type': 'last_n', 'n': 6, 'unit': 'month'}
         margin = self.answer({'metric': 'margin', 'period': month, 'group_by': 'product'}, present=True)
         self.assertEqual(margin['text'].splitlines()[:3], [
-            "Kasım'da kâr marjı en yüksek ürününüz Kahve Fincanı: %29,2 (3.480 TL satıştan 1.015 TL kâr).",
+            "Kasım'da kâr marjı en yüksek ürününüz Kahve Fincanı: %29,2; 3.480 TL satıştan 1.015 TL kâr.",
             'Duvar Saati ve Çaydanlık zarar ediyor: marjları eksi.',
             'Kahve Fincanı · 3.480 TL · 1.015 TL · %29,2'])
         self.assertIn('- Çaydanlık · −%6,7 · 10.800 TL satıştan 720 TL zarar', margin['details'])
         self.assertNotIn('- Kırlent', margin['details'])  # kartta görünen satır ayrıntıda tekrar edilmez
         rate = self.answer({'metric': 'return_rate', 'period': month, 'group_by': 'product'}, present=True)
         self.assertEqual(rate['text'].splitlines()[0],
-                         "Kasım'da iade oranı en yüksek ürününüz Döküm Tava: 13 taneden 2'si geri geldi (%15,4).")
+                         "Kasım'da iade oranı en yüksek ürününüz Döküm Tava: %15,4; 13 taneden 2'si geri geldi.")
         self.assertIn('- Kırlent · %0 · 28 satılandan iade yok', rate['details'])
         self.assertEqual(rate['buttons'], ['Ay ay iade oranı'])
         monthly = self.answer({'metric': 'return_rate', 'period': six, 'group_by': 'month'}, present=True)

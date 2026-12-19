@@ -9,11 +9,12 @@ Girdi: run_tool_calls'ın bir para ölçüsü sonucu, onun v2 sonucu ve Trendyol
               oranı iki dönem için; ürüne bağlanabilenlerde ürün tablosu (ilk 5 + Diğer).
 
 Kapsam: tek dönem toplamı, iki dönem kıyası (önceki dönem yerine sorulan dönemle), ay ay seyir ve ürünlere göre
-sıralama (ürüne bağlanabilen kalemlerde) — 18 Aralık; süzgeçli sorular eski yolda.
+sıralama (ürüne bağlanabilen kalemlerde) — 18 Aralık. Ürün ya da kategori süzgeçli toplam ve kıyas (ürüne
+bağlanabilen kalemlerde, 19 Aralık): yalnız o ürünlerin satırları; komisyon oranı yazılmaz.
 """
-from .answer_selection import _extremes, _full_months, _month_end, _previous, _span
+from .answer_selection import _aligned, _extremes, _full_months, _month_end, _previous, _span
 from .contracts_v2 import MAX_TABLE_ROWS, Selection
-from .query_money import ITEM_LABELS, SPECS, _in, _rows, _value
+from .query_money import FILTER_COLUMNS, ITEM_LABELS, SPECS, _in, _rows, _value
 
 OTHER = 'Diğer'
 RECEIPT = ('sales', 'returns', 'commission', 'shipping')  # fişte ayrı satır; gerisi "Diğer kesintiler"
@@ -25,16 +26,24 @@ def _number(value):
     return int(value) if value.is_integer() else value
 
 
-def _receipt(rows):
+def _receipt(rows, old=None):
     """Hakediş fişinin satırları: kalem → işaretli tutar (gelir artı, kesinti eksi), 'other' diğer kalemlerin
-    toplamı; other_items diğer kalemlerin adları."""
+    toplamı; other_items diğer kalemlerin adları. old: kıyasta önceki dönemin satırları; her satıra 'before' girer,
+    yalnız bir dönemde olan kalem öbüründe 0 yazılır."""
     items = rows.groupby('item')['amount'].sum().round(2)
-    table = [{'label': item, 'amount': _number(items[item])} for item in RECEIPT if items.get(item, 0) != 0]
-    order = [*ITEM_LABELS, *sorted(set(items.index) - set(ITEM_LABELS))]  # fişin bilinen sırası
-    rest = items[[item for item in order if item in items.index and item not in RECEIPT and items[item] != 0]]
-    if not rest.empty:
-        table.append({'label': 'other', 'amount': _number(rest.sum())})
-    return table, list(rest.index)
+    past = old.groupby('item')['amount'].sum().round(2) if old is not None else None
+    seen = lambda item: items.get(item, 0) != 0 or (past is not None and past.get(item, 0) != 0)  # noqa: E731
+    def row(label, now, then):
+        return {'label': label, 'amount': _number(now), **({'before': _number(then)} if past is not None else {})}
+    table = [row(item, items.get(item, 0), past.get(item, 0) if past is not None else 0)
+             for item in RECEIPT if seen(item)]
+    known = set(items.index) | (set(past.index) if past is not None else set())
+    order = [*ITEM_LABELS, *sorted(known - set(ITEM_LABELS))]  # fişin bilinen sırası
+    rest = [item for item in order if item in known and item not in RECEIPT and seen(item)]
+    if rest:
+        table.append(row('other', sum(items.get(item, 0) for item in rest),
+                         sum(past.get(item, 0) for item in rest) if past is not None else 0))
+    return table, rest
 
 
 def _product_table(rows, spec, limit=MAX_TABLE_ROWS):
@@ -104,15 +113,94 @@ def _ranking(item, frame, spec, period, file):
         'buttons': [{'action': 'pick_month'}]})
 
 
+def _filters(item):
+    """query_filters'ın uyguladığı süzgeçler → {alan: etiketler}; ekstrede karşılığı olmayan alan (bölge) varsa None."""
+    found = {}
+    for applied in item.get('filters') or []:
+        if applied['field'] not in FILTER_COLUMNS:
+            return None
+        found.setdefault(applied['field'], []).extend(applied['labels'])
+    return found
+
+
+def _filtered(item, frame, spec, file, filters):
+    """Süzgeçli para kalemi: yalnız o ürünlerin (kategorinin) satırları; önceki eşit dönemle ya da sorulan dönemle.
+    Birden çok ürün varsa ürün tablosu."""
+    metric = item['metric']
+    period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
+    linked = _rows(frame, spec, True, filters)
+    rows = _in(linked, period['start'], period['end'])
+    if rows.empty:
+        return None
+    value = _value(rows, spec)
+    fields = {'kind': 'total', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
+              'answer': [{'metric': metric, 'value': _number(value)}],
+              'scope': [{'field': field, 'labels': labels} for field, labels in filters.items()],
+              'buttons': [{'action': 'pick_month'}]}
+    if 'compare_to' in item:
+        before = _span(item['compare_to']['start'], item['compare_to']['end'])
+    else:
+        before = _previous(period, file)
+    if before is not None:
+        old = _in(linked, before['start'], before['end'])
+        if not old.empty:
+            fields['comparison'] = {'type': 'change', 'metric': metric, 'before': _number(_value(old, spec)),
+                                    'after': _number(value), 'before_period': before, 'after_period': period}
+        elif 'compare_to' in item:
+            return None  # sorulan önceki dönemde bu ürünlerde kalem yok: eski yol söyler
+    if rows['product'].nunique() > 1:
+        table = _product_table(rows, spec)
+        if table:
+            fields['table'] = table
+    return Selection.model_validate(fields)
+
+
+def _month_end_items(now, head, whole):
+    """Sorulan dönemin başında (head) olmayan ama tamamında (whole) olan, şimdiki dönemde de görünen kalem var mı:
+    ekstre o kalemi ay sonunda tek satır yazmış, baş kıyası haksız olur. Baş boşsa da True."""
+    if head.empty:
+        return True
+    seen = lambda rows: set(rows.loc[rows['amount'] != 0, 'item'])  # noqa: E731
+    return bool((seen(now) & seen(whole)) - seen(head))
+
+
+def _payout_comparison(item, frame, fields, period):
+    """Hakediş kıyası (19 Aralık): tek fiş, her kalemin yanında önceki dönemin tutarı. Gün sayısı farklıysa sorulan
+    dönemin aynı uzunluktaki başıyla (kalemi ay sonunda tek satır yazılmışsa sorulan dönemin tamamıyla)."""
+    every = _rows(frame, SPECS['payout'], False)
+    asked = _span(item['compare_to']['start'], item['compare_to']['end'])
+    before = _aligned(period, asked)
+    if before is None:
+        return None  # şimdiki dönem daha uzun: eski yol söyler
+    now = _in(every, period['start'], period['end'])
+    if before == asked or _month_end_items(now, _in(every, before['start'], before['end']),
+                                           _in(every, asked['start'], asked['end'])):
+        before, asked = asked, None
+    old = _in(every, before['start'], before['end'])
+    if old.empty:
+        return None  # sorulan önceki dönemde ekstre satırı yok: eski yol söyler
+    rows, other = _receipt(_in(every, period['start'], period['end']), old)
+    fields['comparison'] = {'type': 'change', 'metric': 'payout', 'before': _number(_value(old, SPECS['payout'])),
+                            'after': fields['answer'][0]['value'], 'before_period': before, 'after_period': period,
+                            **({'asked_period': asked} if asked else {})}
+    fields['table'] = {'type': 'receipt', 'rows': rows, 'other_items': other}
+    fields['buttons'] = [{'action': 'show_products'}]
+    return Selection.model_validate(fields)
+
+
 def select_money(item, v2_result, frame):
     """Bir para sonucunun yuvaları ya da kapsam dışıysa None. frame: para tablosu."""
     request, metric = item['request'], item['metric']
     group = request.get('group_by')
+    filters = _filters(item)
     if (v2_result is None or v2_result['coverage'] is None or v2_result['state'] != 'ok' or metric not in SPECS
-            or group not in (None, 'month', 'product') or request.get('breakdown') or request.get('filters')
+            or group not in (None, 'month', 'product') or request.get('breakdown')
+            or (request.get('filters') and (filters is None or group or metric not in PRODUCT_LINKED))
             or ('compare_to' in request and group) or item['answer'].get('status') != 'ok' or frame is None):
         return None
     spec = SPECS[metric]
+    if filters:
+        return _filtered(item, frame, spec, v2_result['coverage']['file'], filters)
     file = v2_result['coverage']['file']
     period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
     if group == 'month':
@@ -126,19 +214,31 @@ def select_money(item, v2_result, frame):
     fields = {'kind': 'total', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
               'answer': [{'metric': metric, 'value': _number(value)}]}
     if metric == 'payout' and 'compare_to' in request:
-        return None  # hakedişin kıyası eski yolda: fiş tek dönemin
+        return _payout_comparison(item, frame, fields, period)
     if metric == 'payout':
         rows, other = _receipt(_in(_rows(frame, SPECS['payout'], False), period['start'], period['end']))
         fields['table'] = {'type': 'receipt', 'rows': rows, 'other_items': other}
         fields['buttons'] = [{'action': 'show_products'}]
         return Selection.model_validate(fields)
-    before = (_span(item['compare_to']['start'], item['compare_to']['end']) if 'compare_to' in request
-              else _previous(period, file))
+    asked = None
+    if 'compare_to' in request:
+        # Gün sayısı farklıysa sorulan dönemin aynı uzunluktaki başıyla (8 günlük Aralık → 1–8 Kasım), satıştaki gibi.
+        # Ekstre o kalemi ayda tek satır yazdıysa (ay sonu toplamı) başı hesaplanamaz: sorulan dönemin tamamıyla
+        # kıyaslanır, yazıcı gün sayısının farklı olduğunu ayrıca söyler.
+        asked = _span(item['compare_to']['start'], item['compare_to']['end'])
+        before = _aligned(period, asked)
+        if before is None:
+            return None  # şimdiki dönem daha uzun: eski yol söyler
+        if before == asked or _in(_rows(frame, spec, False), before['start'], before['end']).empty:
+            before, asked = asked, None
+    else:
+        before = _previous(period, file)
     if before is not None:
         old = _in(_rows(frame, spec, False), before['start'], before['end'])
         if not old.empty:
             fields['comparison'] = {'type': 'change', 'metric': metric, 'before': _number(_value(old, spec)),
-                                    'after': _number(value), 'before_period': before, 'after_period': period}
+                                    'after': _number(value), 'before_period': before, 'after_period': period,
+                                    **({'asked_period': asked} if asked else {})}
         elif 'compare_to' in request:
             return None  # sorulan önceki dönemde bu kalem yok: eski yol söyler
         if 'comparison' in fields:
