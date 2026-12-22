@@ -204,8 +204,9 @@ GROUP_WORDS = {  # group → (tablo başlığı, "X ürünü için", "X ürünü
 }
 
 
-def product_returns_answer(path, config, period, rule, *, event='return', group='product'):
-    """İade veya iptal satırlarını ürün (ya da kategori, bölge) ve para birimine göre topla."""
+def product_returns_answer(path, config, period, rule, *, event='return', group='product', known_days=()):
+    """İade veya iptal satırlarını ürün (ya da kategori, bölge) ve para birimine göre topla.
+    known_days: dosyada satırı olmasa da kapsandığı bilinen günler (ekstrenin günleri); o günlerde satır yoksa iade yoktur."""
     result = {'status': 'unavailable', 'period': period, 'products': []}
     label = 'iptal' if event == 'cancellation' else 'iade'
     heading = 'İ' + label[1:]
@@ -260,7 +261,8 @@ def product_returns_answer(path, config, period, rule, *, event='return', group=
         notes.append(f"Veri kontrolünden geçemeyen {len(quality['excluded_records'])} dosya satırı hesaba katılmadı.")
     selected = apply_filters(returned, window)
     # İade günü ayrı tutuluyorsa dönemde satış olmasa da iade gelmiş olabilir: "işlem yok" yalnızca ikisi de yoksa.
-    if selected.empty and apply_filters(frame, window).empty:
+    known = any(period['start'] <= day.isoformat() <= period['end'] for day in known_days)
+    if selected.empty and not known and apply_filters(frame, window).empty:
         text = '\n'.join([f'{bounds} döneminde dosyada işlem satırı bulunmuyor.', *notes])
         return {**result, 'status': 'insufficient_data', 'text': text}
     if selected.empty:

@@ -89,15 +89,17 @@ def gaps(cov):
     return cov is not None and (not cov['overlaps_file'] or cov['months_outside_file'] or cov['months_without_records'])
 
 
-def build(question, engine, config, file_dates, *, clarification=None):
-    """AnswerResponse sözlüğü. Sözleşmeye uymazsa (None, hata metni): v2 henüz ek bilgi, cevabı düşürmez."""
-    if file_dates:
-        first, last = min(file_dates), max(file_dates)
-        record_months = {f'{day.year}-{day.month:02d}' for day in file_dates}
+def build(question, engine, config, file_dates, *, clarification=None, metric_dates=None):
+    """AnswerResponse sözlüğü. Sözleşmeye uymazsa (None, hata metni): v2 henüz ek bilgi, cevabı düşürmez.
+    metric_dates: kayıt tarihleri satışınkinden farklı ölçüler, {ölçü: tarihler} (iade geldiği, para işlem gününde)."""
+    def bounds(days):
+        return min(days), max(days), {f'{day.year}-{day.month:02d}' for day in days}
+
     results = []
     for item in engine.get('results', []):
-        cov = coverage(item['period'], first, last, record_months) if file_dates else None
-        compare_cov = (coverage(item['compare_to'], first, last, record_months)
+        days = (metric_dates or {}).get(item['metric']) or file_dates
+        cov = coverage(item['period'], *bounds(days)) if file_dates else None
+        compare_cov = (coverage(item['compare_to'], *bounds(days))
                        if file_dates and item['request'].get('compare_to') is not None and item.get('compare_to')
                        else None)
         state, reason = result_state(item, config, cov, compare_cov)
