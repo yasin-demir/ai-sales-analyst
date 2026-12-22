@@ -11,6 +11,7 @@ Her soru OpenRouter'daki modele sorulur, cevap üç açıdan kontrol edilir:
   eval_data.csv sorulan sabit test dosyası
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import html
 import json
@@ -596,6 +597,7 @@ def main(argv=None):
     parser.add_argument('--present', action='store_true',
                         help='Kısa sunum (presentation.py): tek toplam ve tek gün sorularında kısa cevap. --summary ile '
                              'ana cümleyi ve madde seçimini model yapar (B), yoksa Python (A)')
+    parser.add_argument('--workers', type=int, default=4, help='Aynı anda sorulan soru sayısı (varsayılan 4)')
     parser.add_argument('--judge', action='store_true',
                         help='Her cevabı kalite yargıcına da puanlat (6 ölçüt, 0-6; soru başına bir istek daha)')
     parser.add_argument('--rejudge', metavar='RAPOR',
@@ -644,39 +646,44 @@ def main(argv=None):
         judge_log.append((reply.get('usage') or {}).get('cost') or 0)
         return reply
 
+    def ask(case):
+        try:
+            history = []
+            for earlier in case.before:  # takip sorusu: önceki sorular aynı sohbette sorulur
+                history = tools.answer_with_tools(earlier, path, config, data.TODAY, model=args.model,
+                                                  returns_rule=data.RETURN_RULE, history=history,
+                                                  money_path=money_path)['conversation']
+            result = tools.answer_with_tools(case.question, path, config, data.TODAY, model=args.model,
+                                             returns_rule=data.RETURN_RULE, history=history,
+                                             money_path=money_path,
+                                             summarize=args.summary, present=args.present)
+        except Exception as exc:  # bağlantı veya beklenmeyen hata: soruyu yanlış say, devam et
+            result = {'status': 'error', 'tool_calls': [], 'text': f'{type(exc).__name__}: {exc}'}
+        verdict = check(case, result, frame)
+        row = {'id': case.id, 'group': case.group,
+               'question': ' → '.join([*case.before, case.question]),
+               'status': result.get('status'), 'text': result.get('text', ''),
+               'summary': result.get('summary'), **verdict,
+               'wording': wording_problems(result.get('text', ''), result.get('summary'),
+                                           result.get('results') or [], result.get('v2'))
+               + ([f'kalıp: {p}' for p in slot_text_problems(result.get('text', ''))]
+                  if result.get('selection') else []),
+               'v2': result.get('v2'), 'v2_error': result.get('v2_error'),
+               'buttons': result.get('buttons'), 'chart': result.get('chart'),
+               'selection': result.get('selection'), 'selection_error': result.get('selection_error')}
+        if args.judge and result.get('status') not in UNJUDGED:
+            row['quality'] = judge(case.question, result.get('text', ''), result.get('summary'),
+                                   send=judge_send, model=args.model, buttons=result.get('buttons'),
+                                   chart=result.get('chart'))
+        return row
+
     tools.send, tools.build_payload = logging_send, build
     rows, clock = [], time.time()
     try:
-        for number, case in enumerate(cases, 1):
-            try:
-                history = []
-                for earlier in case.before:  # takip sorusu: önceki sorular aynı sohbette sorulur
-                    history = tools.answer_with_tools(earlier, path, config, data.TODAY, model=args.model,
-                                                      returns_rule=data.RETURN_RULE, history=history,
-                                                      money_path=money_path)['conversation']
-                result = tools.answer_with_tools(case.question, path, config, data.TODAY, model=args.model,
-                                                 returns_rule=data.RETURN_RULE, history=history,
-                                                 money_path=money_path,
-                                                 summarize=args.summary, present=args.present)
-            except Exception as exc:  # bağlantı veya beklenmeyen hata: soruyu yanlış say, devam et
-                result = {'status': 'error', 'tool_calls': [], 'text': f'{type(exc).__name__}: {exc}'}
-            verdict = check(case, result, frame)
-            rows.append({'id': case.id, 'group': case.group,
-                         'question': ' → '.join([*case.before, case.question]),
-                         'status': result.get('status'), 'text': result.get('text', ''),
-                         'summary': result.get('summary'), **verdict,
-                         'wording': wording_problems(result.get('text', ''), result.get('summary'),
-                                                     result.get('results') or [], result.get('v2'))
-                         + ([f'kalıp: {p}' for p in slot_text_problems(result.get('text', ''))]
-                            if result.get('selection') else []),
-                         'v2': result.get('v2'), 'v2_error': result.get('v2_error'),
-                         'buttons': result.get('buttons'), 'chart': result.get('chart'),
-                         'selection': result.get('selection'), 'selection_error': result.get('selection_error')})
-            if args.judge and result.get('status') not in UNJUDGED:
-                rows[-1]['quality'] = judge(case.question, result.get('text', ''), result.get('summary'),
-                                            send=judge_send, model=args.model, buttons=result.get('buttons'),
-                                            chart=result.get('chart'))
-            print(f"\r{number}/{len(cases)} soruldu", end='', flush=True)
+        with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+            for number, row in enumerate(pool.map(ask, cases), 1):  # sıra soruların sırası
+                rows.append(row)
+                print(f"\r{number}/{len(cases)} soruldu", end='', flush=True)
     finally:
         tools.send, tools.build_payload = plain_send, original_build
     print('\r' + ' ' * 30 + '\r', end='')
