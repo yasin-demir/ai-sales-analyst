@@ -13,7 +13,7 @@ Yuvaların kuralları (13 Aralık 2026, eval/ALTIN_CEVAPLAR.md "Kalıp"):
              en önemlisi not olur, kalanlar ayrıntıya (hidden_notes)
   grafik     contracts_v2.CHART_FOR; eksik veriyle kıyasta iki dönemin aylık çubukları
   düğmeler   türden ve durumdan, en fazla 2
-  sayı/tutar (17 Aralık 2026 kalıbı, eval/ALTIN_CEVAPLAR_TASLAK_16ARALIK.md) satış/sipariş/adet cevabında satış ve
+  sayı/tutar (17 Aralık 2026 kalıbı, eval/CEVAP_KALIBI.md) satış/sipariş/adet cevabında satış ve
              adet iadeler düşülmeden; dönemin ürün tablosu (table) ve iade edilenler (returned) ayrı yuvada. Bir gün:
              olağan aralık (o da iadeler düşülmeden). Daha uzun dönem: önceki eşit dönemle değişim (tam ay → önceki
              ay; ayın başından → önceki ayın aynı günleri; diğer → hemen önceki eşit gün sayısı), değişim anlamlıysa

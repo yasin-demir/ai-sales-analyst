@@ -1,4 +1,4 @@
-"""Cevabın "Ayrıntı" bölümü (18 Aralık 2026 kararı, learning/GORSEL_ENVANTERI.md): üç parça.
+"""Cevabın "Ayrıntı" bölümü (18 Aralık 2026 kararı): üç parça.
 
   Tam liste  cevaptaki listenin uzun hâli, en fazla 10 satır (fazlası "Diğer N ürün" satırında toplanır)
   Notlar     cevaba sığmayan notlar (seçilmeyen notlar, para rakamlarının tarih dayanağı)

@@ -7,7 +7,7 @@ Her tür × durum için tek kalıp (eval/ALTIN_CEVAPLAR.md "Kalıp" ve "Yazım")
 Hitap "siz", tam cümle; yüzde yazılırsa yönü ve tutarı da yazılır; tarih bir kez; ISO tarih yok.
 Seçilmeyen notlar (hidden_notes) aynı kalıpla yazılır ve ayrıntıya gider.
 
-Bir gün cevabı yeni kalıpla (17 Aralık 2026, eval/ALTIN_CEVAPLAR_TASLAK_16ARALIK.md): ilk satır rakam ve adet,
+Bir gün cevabı yeni kalıpla (17 Aralık 2026, eval/CEVAP_KALIBI.md): ilk satır rakam ve adet,
 ikinci satır hüküm (olağan aralığa göre iyi / normal / zayıf gün), üçüncü satır iade ya da günü taşıyan ürün; altında
 o günün ürün tablosu. Diğer türler sırayla bu kalıba geçecek.
 """

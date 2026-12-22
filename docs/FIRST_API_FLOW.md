@@ -1,4 +1,6 @@
-# İlk API akışı
+# API akışı
+
+İki yol vardır. **Trendyol satıcısı** iki dosyasını yükler ve Türkçe soru sorar: [Trendyol dosyaları](#trendyol-dosyaları). **Diğer CSV ve Excel dosyalarında** sütunlar onaylanır ve yapılandırılmış soru gönderilir; aşağıdaki adımlar bunu anlatır. Oturum açma iki yolda da aynıdır.
 
 API'yi proje kökünden başlatın:
 
@@ -112,6 +114,8 @@ Yüklenen Excel saklanmaz; yalnızca okunan sütunlar oturum bitene kadar tutulu
 - Modele yalnızca soru metni, araç tanımı ve sohbetin son üç turu (soru + seçilen araç) gider. Dosyanın satırları ve hesaplanan rakamlar gitmez.
 - Model beklenirken hesaplama kuyruğu tutulmaz; başka bir satıcının isteği o sırada çalışabilir.
 - Takip sorusu ("Peki Ekim?") oturumun sohbetine bağlanır. `"new_conversation": true` sohbeti sıfırlar.
+- "Ne kadar sattım, elime ne geçti?" gibi iki rakam isteyen soruya ikisi birden kısa cevapla döner.
+- Dönem ekstrenin son 7 gününe değiyorsa `text` rakamın artabileceğini söyler; dönem sorulurken gösterilen seçeneklerde de aynı uyarı çıkar. Siparişler ekstreye birkaç gün geç geçer.
 - `text` yalnızca cümlelerdir; tablo `selection.table`, grafik tarifi `selection.chart` alanındadır. Sunucu resim çizmez.
 - Düğmenin `label` alanı soru olarak geri gönderilir; `action: "upload_file"` yükleme ekranını açar.
 - Hatalar Türkçe `detail` ve sabit `code` taşır: `files_missing` (409), `model_unavailable` (503), `not_answered` (422), `unknown_month` (404).

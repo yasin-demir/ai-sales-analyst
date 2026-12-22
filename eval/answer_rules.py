@@ -1,4 +1,4 @@
-"""Cevap metninin okunabilirlik kuralları (17 Aralık 2026 kararı, eval/ALTIN_CEVAPLAR_TASLAK_16ARALIK.md Bölüm 1).
+"""Cevap metninin okunabilirlik kuralları (17 Aralık 2026 kararı, eval/CEVAP_KALIBI.md Bölüm 1).
 
 Kullanıcı her cevabı tek tek okuyup düzeltmek zorunda kalmasın diye kurallar burada makine ile denetlenir:
   1. "net", "brüt", "ciro" kelimeleri ve "sen" hitabı yok.
@@ -29,7 +29,7 @@ MEASURE = re.compile(r'satış|sipariş|kâr|marj|adet|iade|komisyon|kargo|tutar
 TABLE_LINE = re.compile(r' · ')
 MAX_NUMBERS = 3
 MAX_LINES = 4
-EXAMPLES = Path(__file__).with_name('ALTIN_CEVAPLAR_TASLAK_16ARALIK.md')
+EXAMPLES = Path(__file__).with_name('CEVAP_KALIBI.md')
 BLOCK = re.compile(r'```text\n(.*?)\n```', re.S)
 
 

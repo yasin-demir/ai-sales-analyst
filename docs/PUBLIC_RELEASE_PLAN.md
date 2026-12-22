@@ -1,27 +1,28 @@
-# Herkese açık kullanım ve yayın planı
+# Yayın planı
 
-## Yerelde hazır olanlar
+Proje bugün yalnızca yerel bilgisayarda çalışır. Bu belge, gerçek satıcılara açılmadan önce yapılacakları listeler. Ürünün sıradaki adımları [yol haritasındadır](ROADMAP.md).
 
-- Yeteneğe göre çalışan CSV/XLSX içe aktarma, yeniden kullanılabilir ve gözden geçirilmiş eşlemeler, yerel ayar ve iade kuralları, para birimine göre ayırma ve şeffaf kalite raporları.
-- Yerel bir masaüstü dosya/eşleme iş akışı, HTML/JSON sonuçları, kurulabilir Python paketi giriş noktaları ve açıkça sentetik olduğu belirtilen demo dosyaları.
-- Otomatik analiz, içe aktarma ve rapor testleri, kaynak dosyaların korunması ve mevcut Superstore vaka çalışması notebook'u.
+## Hazır olanlar
 
-## Herkese açık yayından önce
+- Trendyol ekstresi ve ürün listesinin tanınması, ekstre toplamıyla karşılaştırma, soru ve genel bakış uçları.
+- Oturum sahipliği, süre sonu, silme ve kaynak sınırları.
+- Dosyanın satırlarını modele göndermeyen, yalnızca veriyi saklamayan (ZDR) sağlayıcıları kullanan soru akışı.
+- [MIT](../LICENSE) kod lisansı ve tamamen sentetik örnek dosyalar.
 
-1. Kod lisansı seçildi: [MIT](../LICENSE) (2026-12-10). Superstore verisinin yeniden dağıtım hakları ve indirme kaynağı ayrı bir konudur ve doğrulanmamıştır. Sentetik örnekler, gerçek veriyi içermeden iş akışını gösterebilir.
-2. Hedef kullanıcılardan 3–5 kişi ve onların hassas olmayan örnek dışa aktarımlarıyla kısa bir pilot yapılmalı. Pilot; eşleme terimlerini, tarih ve indirim ayarlarını ve raporun anlaşılırlığını doğrulamalı. Başarı ölçütü: kullanıcıların kodda değişiklik yapmadan akışı tamamlaması ve sonuçların paydasını ve sınırlarını açıklayabilmesi.
-3. Türkçe ve İngilizce rapor/arayüz dili seçenekleri, erişilebilir renkler ve metinler, klavyeyle gezinme, küçük ekran düzeni ve işe yarar hata mesajları kullanıcı kabul testlerinden geçmeli. İnsanların gerçek kullanımı, programatik bir duman testinden daha geniştir.
-4. İmzalı ya da başka bir yolla doğrulanmış bir Windows çalıştırılabilir dosyası veya kurulum programı, Python kurma engelini ortadan kaldırır. Bu; ayrı paketleme, güncelleme, bütünlük ve antivirüs kontrolleri gerektirir. Mevcut wheel bağımsız bir çalıştırılabilir dosya değil, kurulabilir bir Python paketidir.
-5. Belgeler şunları içermeli: 2 dakikalık bir tanıtım, birbirinden farklı üç sentetik kaynak şeması, örnek rapor ekran görüntüleri, destek ve sorun bildirme şablonları ve bir uyumluluk/bilinen sınırlar tablosu.
-6. Sürümlü yayınlar ayrı bir adım olarak kalır. Yapılandırılmış barındırılan test iş akışı push ve pull request'lerde çalışır; sonuçları yerel kontrollerden ayrı raporlanır. Barındırılan bir uygulama dağıtımı veya veri kümesi yeniden dağıtımı buna dahil değildir.
+## Yayından önce
 
-## Ürün konumlandırması
+1. **Farklı satıcıların dosyaları.** Okuyucular az sayıda gerçek dosyayla denendi. Birkaç farklı mağazanın ekstresiyle tanınmayan satır türleri ve toplam farkları kontrol edilmeli.
+2. **Kişisel veri (KVKK).** Aydınlatma metni, saklama süresi, silme hakkı ve yurt dışındaki model sağlayıcısına giden soru metni açıklanmalı. Hukuki metinler uzman görüşü ister.
+3. **Hesap ve güvenlik.** Bugünkü oturum, gerçek kişi hesabı değildir. İnternete açılmadan önce giriş, istek sınırı, şifreli bağlantı ve işletim sistemi düzeyinde bellek sınırı gerekir.
+4. **Kullanıcı denemesi.** 3–5 satıcı kendi dosyasıyla denemeli. Ölçüt: yardım almadan dosya yükleyip bir cevabı kendi sözleriyle doğru açıklayabilmeleri.
+5. **Ekran kabulü.** Telefon düzeni, klavyeyle gezinme, renk karşıtlığı ve hata mesajları gerçek ekranda denenmeli.
+6. **Sürüm.** İlk sürüm etiketi, değişiklik özeti ve geri dönüş planı.
 
-İlk hedef kitle, tablo biçiminde satış dışa aktarımları olan ve açıklanabilir, yerel bir rapora ihtiyaç duyan kişilerdir: küçük işletmeler, öğrenciler ve analistler. Ürün her türlü veriyi analiz ettiğini iddia etmemelidir. Güvenilir alan eşlemesine sahip, odaklı bir satış kullanımı; evrensel ama güvenilmez yorumlardan daha faydalıdır.
+## Kapsam dışı
 
-Sonraki yetenekler pilottan gelen kanıtlara göre eklenebilir: tarih/segment filtreleri, kaydedilmiş profillerle tekrar çalıştırma karşılaştırmaları, kaynağa özgü içe aktarma şablonları ve seçilen tabloların dışa aktarımı. Bir dil modeli arayüzü isteğe bağlıdır. İş tanımları, aritmetik veya nedensel açıklamalar uydurmak yerine belirlenimci sonuçları açıklamalıdır.
+- Superstore verisinin yeniden dağıtımı: kaynağı ve lisansı doğrulanmamıştır (bkz. [veri notları](../data/README.md)).
+- Her tür veriyi analiz etme iddiası. Ürün satış dosyaları içindir.
 
+## Açık dağıtım sorunu
 
-### Gözlenen dağıtım sınırı
-
-Temiz ortamda kurulum başarılı oldu, ancak pandas yeni bir yerel DLL yüklediğinde çalıştırma Windows Uygulama Denetimi tarafından engellendi. Hiçbir güvenlik ayarı değiştirilmedi. Mevcut ortamdaki testler geçiyor; temiz kurulumda çalışma anı kabulü bir yayın kapısı olarak kalıyor. Onaylanmış mevcut bağımlılıklarla yapılan paketleme testleri, temiz bir bağımlılık kurulumunun başarılı sayılması için yeterli değildir.
+Paket temiz bir Windows ve Python 3.13 ortamına kuruldu, ama Windows Uygulama Denetimi yeni indirilen bir pandas DLL dosyasını çalışma anında engelledi. Güvenlik ayarı değiştirilmedi. Bu yüzden temiz bir Windows kurulumunda çalışma henüz doğrulanmadı.

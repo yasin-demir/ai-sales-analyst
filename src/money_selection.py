@@ -1,4 +1,4 @@
-"""Para ölçülerinin yuvaları (17 Aralık 2026 kalıbı, eval/ALTIN_CEVAPLAR_TASLAK_16ARALIK.md #12, #13).
+"""Para ölçülerinin yuvaları (17 Aralık 2026 kalıbı, eval/CEVAP_KALIBI.md #12, #13).
 
 Girdi: run_tool_calls'ın bir para ölçüsü sonucu, onun v2 sonucu ve Trendyol ekstresinin para tablosu
 (trendyol_money_table.read_money_table). Rakamlar aracın kendi hesabıyla (query_money) aynı satırlardan toplanır.

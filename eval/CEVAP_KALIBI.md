@@ -1,7 +1,6 @@
-# Altın cevaplar — yeni kalıp (16 Aralık taslağı, 17 Aralık'ta kullanıcıyla yeniden kuruldu)
+# Cevap kalıbı
 
-Durum: kalıp kullanıcı onaylı (17 Aralık). Faz 1'de `ALTIN_CEVAPLAR.md`'nin yerine geçer; 13 Aralık kalıbı arşive
-gider.
+Durum: yürürlükte (17 Aralık 2026). Otomatik ölçülen beş örnek `ALTIN_CEVAPLAR.md` dosyasındadır.
 
 Rakamların hepsi eval dosyasından hesaplandı (`eval/data.py`; bugün = 8 Aralık 2026 Salı, dosya 1 Haziran – 8 Aralık,
 Ağustos kayıtsız; para soruları eval para dosyasından). Hiçbir rakam tahmin değildir. Her cevabın metni
@@ -16,9 +15,8 @@ Ağustos kayıtsız; para soruları eval para dosyasından). Hiçbir rakam tahmi
    Satıcının kafasında satış ve iade iki ayrı olay; biz iadeyi satışın içine gömüyorduk.
 2. Kurallarla düzeltilen sürüm (satırda en fazla 2 rakam, fiş) okunur oldu ama hâlâ rapor gibiydi: ilk cümle rakam
    veriyor, soruyu cevaplamıyordu.
-3. Kullanıcı sordu: "Bu dosyaları ve soruları Claude'a doğrudan verseydim nasıl cevaplardın?" O cevaplar
-   anlaşılır bulundu. Kullanıcının eklemesi: **cevap + altında bir tablo ya da grafik.** Bu kalıp o ikisinin
-   birleşimi.
+3. Aynı sorular bir insana sorulmuş gibi, konuşma diliyle cevaplandı ve bu cevaplar daha anlaşılır bulundu. Kalıp,
+   bu dille **altındaki tek bir tablo ya da grafiğin** birleşimidir.
 
 ### Bir cevap
 
@@ -36,7 +34,7 @@ Düğme   1–2 tane: cevabın doğal devamı.
 - **Satış = aldığınız siparişler**, iadeler düşülmeden. İade ayrı bir cümledir: "188 üründen 11'i iade geldi,
   elinizde 80.070 TL kaldı." Aynı dönem için her cevapta aynı satış rakamı görünür; hakediş fişi de bu satışla
   başlar.
-- **Satış tutarı yazan her cevap iadelerden sonra kalanı da yazar** (22 Aralık, kullanıcı kararı): toplamda, kıyasın
+- **Satış tutarı yazan her cevap iadelerden sonra kalanı da yazar** (22 Aralık kararı): toplamda, kıyasın
   iki döneminde, sıralamanın birincisinde ve satırlarında, aylık gidişte. İade yoksa yazılmaz. İade, satıldığı
   siparişin gününe yazılır; "bu ay kaç iade geldi" sorusu ise iadenin geldiği güne göre sayar.
 - **Soru iki türlü anlaşılıyorsa ikisi de cevaplanır:** "en çok satan" tutarda ve adette.

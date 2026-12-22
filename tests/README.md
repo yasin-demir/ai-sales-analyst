@@ -3,7 +3,7 @@
 Proje kökünden bütün testler:
 
 ```powershell
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests
 ```
 
 Testler Superstore CSV'sini değil, açıkça sentetik sipariş satırlarını kullanır. Bütün testler çevrimdışı çalışır ve CI'da özel veri olmadan koşar.
@@ -24,9 +24,32 @@ Bu testler `src/sales_tools.py` ve ona bağlı hesap modüllerini, gerçek model
 
 Modelin gerçekten doğru argument'leri seçip seçmediği birim testlerle değil, gerçek modele soru soran değerlendirme setiyle ölçülür: `python -m eval` (bkz. README'deki "Model değerlendirmesi" bölümü).
 
+## Cevap metni ve sözleşmesi
+
+- `test_contracts_v2.py`, `test_answer_v2.py`, `test_selection.py`: ikinci sürüm sözleşme; sorgu, sonuç durumu, kapsam ve cevabın yuvaları.
+- `test_answer_selection.py`, `test_money_selection.py`: sonuçtan doğru yuvaların seçilmesi (satış, iade, para fişi).
+- `test_answer_writer.py`, `test_breakdowns.py`, `test_product_changes.py`: yuvalardan yazılan metin ve düğmeler; Türkçe ekler, aylık kırılım, düşen ve artan ürünler.
+- `test_answer_detail_parts.py`: cevabın ayrıntı bölümü.
+- `test_late_orders.py`: ekstrenin son 7 gününe değen cevaplardaki uyarı ve iki rakam isteyen sorular.
+- `test_answer_package.py`, `test_day_package.py`, `test_insights.py`, `test_presentation.py`: kısa kalıbı olmayan soruların cevabı.
+- `test_answer_wording.py`, `test_date_text.py`: yanıltıcı cümleler ve gün önde yazılan tarihler.
+
+## Trendyol dosyaları
+
+Bütün Excel dosyaları test sırasında uydurma satırlarla üretilir.
+
+- `test_trendyol_statement.py`, `test_trendyol_products.py`, `test_trendyol_orders.py`: ekstre, ürün listesi ve sipariş dosyası okuyucuları.
+- `test_trendyol_sales_table.py`, `test_trendyol_money.py`, `test_query_money.py`: ekstreden satış ve para tabloları; hakediş, komisyon ve kesintiler.
+- `test_trendyol_api.py`, `test_trendyol_questions.py`: dosya yükleme, uyarılar, Türkçe soru ve genel bakış uçları.
+- `test_trendyol_synthetic.py`: on binlerce hareketlik bir yılda hız ve tutarlılık. Yavaş Excel okuma testi yalnızca `TRENDYOL_BIG_EXCEL=1` ile çalışır.
+
+## Değerlendirme araçları
+
+`test_eval_runner.py`, `test_eval_judge.py`, `test_golden.py` ve `test_answer_rules.py`, `eval/` klasöründeki ölçüm araçlarını model çağırmadan denetler: yeniden deneme, kalite yargıcı, altın cevaplar ve okunabilirlik kuralları.
+
 ## API ve servis
 
-`test_api_flow.py`; yüklemeyi, incelemeyi, gözden geçirilmiş hazırlamayı, aynı anlık görüntü üzerinde iki farklı soruyu, anlamca boş ve yetersiz sonuçları ve silmeyi doğrular. `test_resources.py`; akış hâlinde girdi sınırlarını, depolama ve bellek kotalarını, kuyruk kabulünü ve gerçek süreç sonlandırmayı kapsar. `test_rendering.py`; eşzamanlı kullanıcı raporlarını, aynı süreç içinde sıralı çizimi, stil ve veri yalıtımını, figür ve dosya temizliğini, çizim zaman aşımlarını ve hiç Matplotlib yüklemeyen sayısal uç noktaları kontrol eder. Bkz. `docs/FIRST_API_FLOW.md`, `docs/RESOURCE_LIMITS.md` ve `docs/RENDERING.md`.
+`test_api_flow.py`; yüklemeyi, incelemeyi, gözden geçirilmiş hazırlamayı, aynı anlık görüntü üzerinde iki farklı soruyu, anlamca boş ve yetersiz sonuçları ve silmeyi doğrular. `test_resources.py`; akış hâlinde girdi sınırlarını, depolama ve bellek kotalarını, kuyruk kabulünü ve gerçek süreç sonlandırmayı kapsar. `test_rendering.py`; eşzamanlı kullanıcı raporlarını, aynı süreç içinde sıralı çizimi, stil ve veri yalıtımını, figür ve dosya temizliğini, çizim zaman aşımlarını ve hiç Matplotlib yüklemeyen sayısal uç noktaları kontrol eder. Bkz. [API akışı](../docs/FIRST_API_FLOW.md), [kaynak sınırları](../docs/RESOURCE_LIMITS.md) ve [grafik üretimi](../docs/RENDERING.md).
 
 `test_owned_api.py`; yerel HTTP oturum kimlik doğrulamasını, oturumlar arası bütün veri kümesi işlemlerini, veri kümesi/hazırlama/rapor bağını, süre sonunu, iptali, başlangıçta ve periyodik temizliği, devam eden işlem sırasında silmeyi, depolama hatalarını ve kalıcı silme kayıtlarını sınar. `python tools/verify_local_api.py` ayrıca gerçek bir TCP kabul akışı için geçici bir yerel Uvicorn süreci başlatır ve sonra durdurur. Bkz. `docs/OWNERSHIP_AND_LIFECYCLE.md`.
 
@@ -36,11 +59,11 @@ Modelin gerçekten doğru argument'leri seçip seçmediği birim testlerle deği
 
 `test_question_handler_compatibility.py`, sonuçların ve hataların tamamını `tests/fixtures/question_outputs_before_handlers.json` içinde saklanan 74 sentetik, yeniden düzenleme öncesi senaryoyla karşılaştırır. Rakamlar, durumlar, kayıt ve uyarı sırası ve hata mesajları korunur. Ayrıca verinin değiştirilmediğini, ayrı işleyici yönlendirmesini, ortak filtreleme ve para birimi ayrımını ve erken reddi kontrol eder. Bu anlık görüntü altı işleyici ayrıştırılmadan önce alınmıştır; bir yeniden düzenlemeyi geçirmek için yeniden üretilmemelidir. Bkz. `docs/QUESTION_HANDLERS.md`.
 
-`test_request_types.py`, kütüphanenin doğrudan kullanımında yanlış tip regresyonlarını (`analysis=[]` ve `sort_by=[]` dahil) kapsar. `test_contracts.py`; altı Pydantic istek/yanıt varyantını, birebir JSON uyumluluğunu, bütün analitik durumları, sonlu ve katı sayıları, tarihleri, bilinmeyen alanları, kaynak ve kalite zarflarını, dosya okumadan önce doğrulamayı, iç çıktı hatalarını ve gerçek CLI dosyalarını kontrol eder. Dışa aktarılmış v1 şemaları modellerle karşılaştırılır. `python tools/export_question_schemas.py --check` şema kontrolünü bağımsız olarak yapar.
+`test_request_types.py`, kütüphanenin doğrudan kullanımında yanlış tip regresyonlarını (`analysis=[]` ve `sort_by=[]` dahil) kapsar. `test_contracts.py`; yedi Pydantic istek/yanıt varyantını, birebir JSON uyumluluğunu, bütün analitik durumları, sonlu ve katı sayıları, tarihleri, bilinmeyen alanları, kaynak ve kalite zarflarını, dosya okumadan önce doğrulamayı, iç çıktı hatalarını ve gerçek CLI dosyalarını kontrol eder. Dışa aktarılmış v1 şemaları modellerle karşılaştırılır. `python tools/export_question_schemas.py --check` şema kontrolünü bağımsız olarak yapar.
 
 ## İlk soru akışı (son iki tamamlanmış ay)
 
-Bu akış `test_periods.py` (takvim kuralları), `test_sales_assistant.py` (elle hesaplanmış dosyadan cevaba kontrolleri), `test_intent_ai.py` (sahte bulut sözleşmesi ile CLI kodlama ve çıktı koruması) ve `test_intent_ollama.py` (anahtarsız yerel sözleşme ve CLI entegrasyonu) ile test edilir. `python tools/verify_ai_intents.py`, on iki sentetik soruyu gerçek bir sağlayıcıya sorar: varsayılan OpenAI modu `OPENAI_API_KEY`/`OPENAI_MODEL` ister; `--provider ollama` kimlik bilgisi olmadan çalışan yerel modeli kullanır. Sahte cevaplar, gerçek modelin yorumlama doğruluğunu kanıtlamaz. Yerel kabul sonuçları `docs/LOCAL_MODEL_SETUP.md` içindedir.
+Bu akış `test_periods.py` (takvim kuralları), `test_sales_assistant.py` (elle hesaplanmış dosyadan cevaba kontrolleri), `test_intent_ai.py` (sahte bulut sözleşmesi ile CLI kodlama ve çıktı koruması) ve `test_intent_ollama.py` (anahtarsız yerel sözleşme ve CLI entegrasyonu) ile test edilir. `python tools/verify_ai_intents.py`, on dört sentetik soruyu gerçek bir sağlayıcıya sorar: varsayılan OpenAI modu `OPENAI_API_KEY`/`OPENAI_MODEL` ister; `--provider ollama` kimlik bilgisi olmadan çalışan yerel modeli kullanır. Sahte cevaplar, gerçek modelin yorumlama doğruluğunu kanıtlamaz. `test_conversation.py` bu akışın kısa takip komutlarını ve cevap geçmişini denetler. Yerel kabul sonuçları [yerel model rehberindedir](../docs/LOCAL_MODEL_SETUP.md).
 
 ## Analiz kütüphanesi
 
@@ -50,7 +73,7 @@ Bu akış `test_periods.py` (takvim kuralları), `test_sales_assistant.py` (elle
 
 ## Genel veri ve masaüstü
 
-`test_general.py`; gözden geçirilmiş eşlemeleri, Türkçe/İngilizce sütun adı karşılıklarını, belirsiz adları, açık sayı/tarih/yüzde biçimlerini, yerel Excel hücre ve sayfalarını, yeteneğe göre yönlendirmeyi, iadeleri, para birimi ayrımını, yalnızca kalite raporlarını, kaynak dosyanın korunmasını, HTML kaçışını ve CLI çıktı sözleşmelerini kapsar. `test_desktop.py`, Windows'ta gizli pencere oluşturmayı ve inceleme/ayar geçişlerini kontrol eder; diğer sistemlerde atlanır. Gerçek kullanıcı kullanılabilirliği ve tam platformlar arası kabul ayrı yayın görevleridir.
+`test_contribution.py`, giderli pilot dosyasında ürün katkısını ve dönem farkını elle hesaplanmış rakamlarla karşılaştırır. `test_general.py`; gözden geçirilmiş eşlemeleri, Türkçe/İngilizce sütun adı karşılıklarını, belirsiz adları, açık sayı/tarih/yüzde biçimlerini, yerel Excel hücre ve sayfalarını, yeteneğe göre yönlendirmeyi, iadeleri, para birimi ayrımını, yalnızca kalite raporlarını, kaynak dosyanın korunmasını, HTML kaçışını ve CLI çıktı sözleşmelerini kapsar. `test_desktop.py`, Windows'ta gizli pencere oluşturmayı ve inceleme/ayar geçişlerini kontrol eder; diğer sistemlerde atlanır. Gerçek kullanıcı kullanılabilirliği ve tam platformlar arası kabul ayrı yayın görevleridir.
 
 ## Gerçek veriyle notebook kontrolü
 

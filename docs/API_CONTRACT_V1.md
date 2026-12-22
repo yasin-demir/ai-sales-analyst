@@ -1,10 +1,6 @@
-# İlk hizmet paketi: tür doğrulaması ve soru sözleşmeleri
+# Soru sözleşmeleri, sürüm 1
 
-Bu rehber ilk sözleşme paketini anlatır. Daha sonra eklenen [yerel API ve oturum yaşam döngüsü](OWNERSHIP_AND_LIFECYCLE.md) bu modelleri kullanır; HTTP davranışının güncel açıklaması o rehberdedir.
-
-## Uygulanan kapsam
-
-Bu paket hizmet yol haritasının 1 ve 2. maddelerini uygular: çekirdek tür hataları, kesin Pydantic istek/yanıt modelleri ve dosya sorgusunda sözleşme doğrulaması. HTTP sunucusu, veri kümesi deposu, erişim/oturum sınırları, dosya ömrü, kaynak kotaları ve grafik eşzamanlılığı sonraki paketlerdir.
+Yapılandırılmış soruların (`ask` komutu ve `/v1/datasets/{id}/questions`) istek ve yanıt modelleri. HTTP davranışı [yerel API rehberindedir](OWNERSHIP_AND_LIFECYCLE.md). Türkçe soru akışı ayrı bir sözleşme kullanır: `src/contracts_v2.py` ([mimari](ARCHITECTURE.md)).
 
 ## Girdi doğrulaması
 
@@ -26,8 +22,8 @@ Her istekte isteğe bağlı tarih/segment filtreleri vardır. Karşılaştırma 
 
 Kurallar:
 
-- Bilinmeyen ve analize ait olmayan alanlar reddedilir. Örneğin `summary` isteğine `limit` eklenemez; önceki dosya köprüsünde sessizce kabul edilebilen bu tür alanlar artık hatadır.
-- `limit` ve `min_records` pozitif tam sayıdır. `true`, `1.0` ve `"10"` tam sayıya dönüştürülmez. Bu pakette üst kapasite sınırı eklenmemiştir; kotalar ayrı hizmet işidir.
+- Bilinmeyen ve analize ait olmayan alanlar reddedilir. Örneğin `summary` isteğine `limit` eklenemez; bu bir hatadır.
+- `limit` ve `min_records` pozitif tam sayıdır. `true`, `1.0` ve `"10"` tam sayıya dönüştürülmez. Modelin kendisi üst sınır koymaz; API'de [kaynak sınırları](RESOURCE_LIMITS.md) geçerlidir.
 - `ascending` yalnızca boolean veya null olabilir. Boyutlar ve sıralama ölçütleri kapalı değer kümeleridir. Gruplama boyutları tekrar edemez. API sözleşmesinde gruplama string veya JSON listesi kullanır; Python tuple kabul edilmez.
 - Tarihler ISO `YYYY-MM-DD` stringidir ve takvim geçerliliği kontrol edilir. Dönemler sıralı/çakışmasız olmalıdır. Boş segment listeleri ve yalnızca boşluk içeren etiketler reddedilir. Etiketlerin anlamı veya eşleşmesi tahmin edilmez.
 
@@ -55,13 +51,13 @@ Mevcut `schema_version=1` JSON çıktısı korunur. Doğrulama yapılırken bulu
 
 ## Bağlantı ve hata ayrımı
 
-`answer_file_question` artık isteği **dosyayı okumadan önce** Pydantic ile doğrular. Ham sözlük veya uygun istek modeli alabilir. Üretilen dosya yanıtını döndürmeden önce de doğrular.
+`answer_file_question` isteği **dosyayı okumadan önce** Pydantic ile doğrular. Ham sözlük veya uygun istek modeli alabilir. Üretilen dosya yanıtını döndürmeden önce de doğrular.
 
 - Yanlış istek: Pydantic `ValidationError` (`ValueError` alt türü).
 - Çekirdekte geçersiz parametre: kontrollü `ValueError`.
 - İçeride üretilen yanıt sözleşmeye aykırıysa: `ContractViolation` (`RuntimeError` alt türü). Asıl doğrulama hatası exception cause olarak korunur. Bu hata yanlış kullanıcı isteği sayılmaz.
 
-Bu aşamada HTTP durum kodları uygulanmamıştır. Mevcut CLI hatayı yakalar, 1 ile çıkar ve geçersiz istek için sonuç dosyası oluşturmaz. Dosyanın yeniden okunması/hazırlanması henüz değiştirilmemiştir.
+CLI hatayı yakalar, 1 ile çıkar ve geçersiz istek için sonuç dosyası oluşturmaz. API geçersiz isteğe `422` döner.
 
 ## Şema dosyaları ve sürüm kuralı
 
@@ -73,7 +69,7 @@ Bu aşamada HTTP durum kodları uygulanmamıştır. Mevcut CLI hatayı yakalar, 
 
 Takvim sıralaması ve durum tutarlılığı gibi alanlar arası kurallar Pydantic çalışma zamanı doğrulayıcılarında da kontrol edilir; yalnızca JSON Schema dosyasını okumak bütün iş kurallarını kapsamaz.
 
-İlk API yayımlandıktan sonra v1'de alan kaldırma/yeniden adlandırma, tür/birim/anlam değiştirme veya yeni zorunlu alan ekleme yeni sözleşme sürümü gerektirir. Şema dosyaları otomatik testle modellere karşılaştırılır; bilinçli bir değişiklikte uyumluluk incelemesi ve uygun sürüm güncellemesi yapılmalıdır.
+v1'de alan kaldırma/yeniden adlandırma, tür/birim/anlam değiştirme veya yeni zorunlu alan ekleme yeni sözleşme sürümü gerektirir. Şema dosyaları otomatik testle modellere karşılaştırılır; bilinçli bir değişiklikte uyumluluk incelemesi ve uygun sürüm güncellemesi yapılmalıdır.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p test_request_types.py -v
@@ -83,4 +79,4 @@ Takvim sıralaması ve durum tutarlılığı gibi alanlar arası kurallar Pydant
 .\.venv\Scripts\python.exe -m pip check
 ```
 
-`tools/export_question_schemas.py` parametresiz çalıştırılırsa şemaları yeniden üretir. Testler altı analiz için gerçek çekirdek/dosya/CLI çıktısını, JSON gidiş-dönüşünü, boş/eksik/kısmi durumları ve hatalı türleri kapsar. AI sağlayıcısına ağ çağrısı gerektirmez.
+`tools/export_question_schemas.py` parametresiz çalıştırılırsa şemaları yeniden üretir. Testler analizler için gerçek çekirdek/dosya/CLI çıktısını, JSON gidiş-dönüşünü, boş/eksik/kısmi durumları ve hatalı türleri kapsar. AI sağlayıcısına ağ çağrısı gerektirmez.

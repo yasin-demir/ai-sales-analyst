@@ -1,16 +1,26 @@
-# Anahtarsız yerel AI kullanımı
+# Yerel model rehberi (ilk soru akışı)
 
-> **Not:** Bu belge, projenin ilk soru akışını yerel Ollama ile çalıştırmayı anlatır. Güncel soru akışı (`ask-ai --tools`) 8 Aralık 2026'dan beri yalnızca OpenRouter ile çalışır. Bkz. [mimari](ARCHITECTURE.md) ve [model seçimi](MODEL_SELECTION.md).
+> **Not:** Bu belge projenin ilk soru akışını anahtarsız, yerel Ollama ile çalıştırmayı anlatır. Güncel akış (`ask-ai --tools`) OpenRouter kullanır ve daha çok soruyu cevaplar. Bkz. [mimari](ARCHITECTURE.md) ve [model seçimi](MODEL_SELECTION.md).
 
-## Kurulan sistem ve kontrol sonucu
+Model soruyu yorumlar; tarihleri ve rakamları Python hesaplar. Buluta istek gitmez, API anahtarı gerekmez.
 
-6 Kasım 2026 tarihinde bu bilgisayara Ollama 0.40.15 ve `qwen3:4b` kuruldu. Modelin kimliği `359d7dd4bcda`, indirme boyutu yaklaşık 2,5 GB. Yerel servis `127.0.0.1:11434` adresinde çalışıyor. Model soruyu yorumlar; tarihleri ve satış/kâr rakamlarını mevcut Python analiz kodu hesaplar. OpenAI anahtarı veya bulut modeline geçiş yoktur.
+## Kurulum
 
-Sıra: kurulum ve model dosyası doğrulandı → bağımsız soru yorumlama kontrolü yapıldı → kontroller geçtikten sonra analiz bağlantısı eklendi → gerçek model ve sentetik CSV ile tüm akış çalıştırıldı.
+1. [Ollama](https://docs.ollama.com/windows) kurun ve açık bırakın. Yerel servis `127.0.0.1:11434` adresinde çalışır.
+2. Modeli indirin (yaklaşık 2,5 GB):
 
-İlk kontrol 7/8 geçti: açık bir kısmi ay isteğinde model kapsam dışı cevap yerine açıklama istedi. Türkçe karar kuralları netleştirildi; farklı ifadeler eklenince 11/12 geçti. Test cümlelerinden farklı dört örnekle tam ay/kısmi ay/belirsiz dönem ayrımı gösterildi; 6 Kasım'daki eski kapsamın son kontrolü **12/12** geçti. 7 Kasım'da satış değişiminin sipariş sayısı/ortalama sipariş tutarı katkılarını soran yeni niyet eklendi; açık dönemli sürücü sorusu hazır, dönem belirtmeyen sürücü sorusu açıklama ister. Güncel 14 soruluk yerel kabul kontrolü `qwen3:4b` ile **14/14** geçti. Bu örnek kümesi bütün olası cümleler için doğruluk garantisi değildir.
+```powershell
+ollama pull qwen3:4b-instruct
+```
 
-Yerel bağlantı ve CLI için altı çevrimdışı test bulunuyor. Tüm proje testleri bu çalıştırmada **128/128** geçti. Gerçek model + örnek CSV kontrolünde Eylül/Ekim satış değişimi %20, kâr değişimi %25 olarak doğrulandı.
+## Ölçüm sonuçları
+
+| Model | 14 soruluk kontrol | Tarih |
+|---|---|---|
+| `qwen3:4b` (düşünen sürüm) | 14/14 | 7 Kasım 2026 |
+| `qwen3:4b-instruct` (varsayılan, daha hızlı) | 11/14 | 8 Aralık 2026 |
+
+`qwen3:4b-instruct` üç soruda açıklama istemek yerine "desteklenmiyor" dedi; yanlış rakam üretmedi. Bu küçük küme bütün cümleler için doğruluk garantisi değildir.
 
 ## Örnek dosyayla kullan
 
@@ -22,17 +32,7 @@ Proje kökünden:
 
 Örnek veriler sentetiktir. Beklenen: Eylül satış 100.000 TRY, kâr 12.000 TRY; Ekim satış 120.000 TRY, kâr 15.000 TRY. Kasım kaydı bu iki tamamlanmış ayın dışında kalır.
 
-`--provider ollama` yerel modeli seçer. Bu seçenek olmadan eski OpenAI varsayılanı korunur. `--model` verilmezse `OLLAMA_MODEL`, o da yoksa `qwen3:4b-instruct` kullanılır (8 Aralık 2026'dan beri; Thinking sürümü `qwen3:4b` hâlâ `--model qwen3:4b` ile seçilebilir). 8 Aralık'ta 14 soruluk kontrol `qwen3:4b-instruct` ile 45 saniyede **11/14** geçti; üç hata da "geçen aya göre" tipi sorularda açıklama istemek yerine `unsupported` döndü (yanlış rakam üretilmedi). `.env` otomatik okunmaz. `--reference-date` işletmenin referans takvim tarihidir; dosyada bulunmayan aylar sıfır kabul edilmez.
-
-### Yeni beyin: native tool calling (`--tools`)
-
-`--tools`, soruyu `src/sales_tools.py` üzerinden cevaplar ve 8 Aralık 2026'dan beri yalnızca **OpenRouter** ile çalışır (yerel Ollama bu yoldan kaldırıldı). Anahtar `.env` dosyasındaki `OPENROUTER_API_KEY` satırından okunur. Model `--model` ile, o yoksa `OPENROUTER_MODEL` ile, o da yoksa `deepseek/deepseek-v4-flash` olarak seçilir. İstek, modeli fp8/bf16 çalıştıran en ucuz sağlayıcıya gider; fp4'e sıkıştıran sağlayıcılar kullanılmaz (8 Aralık 2026 değerlendirmesinde fp4 doğruluğu düşürdü). Modele yalnızca soru metni ve araç tanımları gider; satış verisi bilgisayardan çıkmaz. Model tek bir `query` aracını çağırır: `metric` (sales, units, profit, returns, orders), dönem, isteğe bağlı `compare_to` ve isteğe bağlı `group_by` (product, category, region) ile `order`/`limit`. `group_by` verilince `src/query_rank.py` ölçüyü grup bazında sıralar ("geçen ay en çok satan 5 ürün", "zarar ettiren ürünler", "şehirlere göre sipariş"); paylar bütün grupların toplamına göre hesaplanır, para birimleri ayrı sıralanır. Grup bazında iki dönem karşılaştırması, tek ürün/kategori filtresi ve aylık trend henüz yoktur; model bunları desteklenmiyor diye söyler. Model ölçüyü ve kullanıcının söylediği dönemi bir forma yazar. Tarihleri `src/period_resolver.py`, rakamları ve farkı Python hesaplar. Karşılaştırma sorularında model ikinci dönemi `compare_to` alanına yazar. Python dönem sırasını düzeltir, aynı iki dönemi ve ay adı yerine göreli ay yazılmasını yakalayıp kullanıcıya sorar, eşit olmayan dönem uzunluklarında uyarır. Şimdilik `--interactive`, Trendyol ve sipariş biçimi seçenekleriyle birlikte kullanılamaz.
-
-```powershell
-.\.venv\Scripts\python.exe -X utf8 -m src.cli ask-ai examples/completed_months_sales.csv --config examples/completed_months_mapping.json --reference-date 2026-11-15 --tools --question "Ekim satışım Eylül'e göre nasıl?"
-```
-
-Beklenen: Ekim 120.000 TL, Eylül 100.000 TL, fark 20.000 TL artış (%20). 8 Aralık 2026'da `qwen3:4b-instruct` ile 16 soruluk deneme (`learning/adim4_karsilastirma.py`, 10 tek dönem + 6 karşılaştırma) Python korumalarıyla 16/16 doğru dönemlere çözüldü (Ollama dönemi). OpenRouter modelleri aynı betikle denenir: `learning\adim4_karsilastirma.py [model]`.
+`--provider ollama` yerel modeli seçer; yazılmazsa OpenAI varsayılır. Model `--model` ile, o yoksa `OLLAMA_MODEL` ortam değişkeniyle, o da yoksa `qwen3:4b-instruct` olarak seçilir. Bu akış `.env` dosyasını okumaz. `--reference-date` işletmenin takvim tarihidir; dosyada bulunmayan aylar sıfır kabul edilmez.
 
 Satış farkının bileşenlerini sormak için sipariş numaralı sentetik dosya:
 
@@ -53,7 +53,7 @@ Beklenen ayrıştırma: sipariş sayısı katkısı `-250 TRY`, ortalama sipari�
 
 ## Çalıştırma notları
 
-Ollama Windows uygulaması arka planda açık olmalıdır. Başlat menüsünden Ollama açılabilir. Yeni terminalde `ollama list` kurulu, `ollama ps` yüklü modelleri gösterir. İlk model açılışı daha uzun sürebilir. Kontrol sırasında RTX 3050'de modelin bir kısmı CPU/RAM, bir kısmı GPU üzerinde çalıştı; tamamen GPU'ya sığdığı varsayılmıyor.
+Ollama Windows uygulaması arka planda açık olmalıdır. Başlat menüsünden Ollama açılabilir. Yeni terminalde `ollama list` kurulu, `ollama ps` yüklü modelleri gösterir. İlk model açılışı daha uzun sürebilir. Model küçük ekran kartlarına tamamen sığmayabilir; o zaman bir kısmı işlemcide çalışır.
 
 İsteklerde 4096 token bağlam sınırı, 512 çıkış tokenı sınırı ve sıcaklık 0 kullanılır. Bu görev için düşünme modu kapalıdır. Yanıt kesilirse/geçersizse analiz çalışmaz. Bağlantı zaman aşımı 120 saniyedir. Soru ve sentetik öğretici örnekler yerel modele gider. Etkileşimli modda cevap girişi için yerel modele soru ve analiz kapsamı verilir. Satış dosyasının kendisi gönderilmez.
 
@@ -62,7 +62,7 @@ Varsayılan kullanım tek soruyu cevaplar. Terminalde takip soruları için ayn�
 
 ### Kısa sohbet komutları
 
-Etkileşimli sohbeti ilk soruyu yazmadan da açabilirsin.
+Etkileşimli sohbeti ilk soruyu yazmadan da açabilirsiniz.
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m src.cli ask-ai examples/pilot_profitability.csv --config examples/pilot_profitability_mapping.json --reference-date 2026-02-28 --provider ollama --interactive
@@ -78,7 +78,7 @@ Etkileşimli sohbeti ilk soruyu yazmadan da açabilirsin.
 | `devam` / `göster` / `evet` | Geçerli takip önerisini açar. |
 
 Aynı oturumda **Bu ay bana ne kadar kaldı? → zararlar → geri → ileri → özet**
-yazmayı deneyebilirsin. `geri`, `ileri`, `özet` ve `tekrar` önceki cevabı yeniden
+yazmayı deneyebilirsiniz. `geri`, `ileri`, `özet` ve `tekrar` önceki cevabı yeniden
 hesaplamadan gösterir. Geri döndükten sonra yeni ve başarılı bir soru cevaplarsan
 ilerideki cevapların yerini yeni cevap alır.
 
@@ -142,7 +142,7 @@ Ortalama hesaplanırken dosyada satış kaydı olmayan günlere sıfır atanmaz.
 
 **Geçen ay ne kadar sattım?** sorusu bir önceki takvim ayının tamamındaki
 satış tutarını verir. Soruyu sohbetin başında veya örneğin **Bu ay kaç ürün
-sattım?** cevabından sonra sorabilirsin. Bu cevabın **günlük** takibi de aynı ayı
+sattım?** cevabından sonra sorabilirsiniz. Bu cevabın **günlük** takibi de aynı ayı
 kapsar.
 
 ```powershell
@@ -186,13 +186,13 @@ Dosyada aralık kaydı olmadığı için cevap bunu belirtir.
 
 **Günlük** veya **Hangi gün ne sattım?**
 yazınca 5 Şubat'ta SKU-A'dan 120, SKU-B'den 120 adet sattığını ve gün toplamını
-görürsün. Bu döküm için ürün kodu veya ürün adı eşlenmiş olmalı. **Ürünler** veya
+görürsünüz. Bu döküm için ürün kodu veya ürün adı eşlenmiş olmalı. **Ürünler** veya
 **Hangi ürünlerden kaçar tane?** yazınca her ürünün dönem toplamı açılır.
 İki takip de ilk cevabın tarih aralığını kullanır.
 
 Dosyada iptaller işaretleniyorsa iptal kuralını `--returns-rule` ile ver.
 Eksi adetleri işlemek için `allow_returns` ayarını açabilir veya dosyaya uygun
-işlem kuralını verebilirsin. İade hareketleri sipariş kimliği ve ürün bilgisiyle
+işlem kuralını verebilirsiniz. İade hareketleri sipariş kimliği ve ürün bilgisiyle
 özgün satışa bağlanabildiğinde cevap satılan, iade edilen ve geriye kalan
 adetleri açıklar. Eşleşme doğrulanamazsa cevap brüt satış adedini verir.
 
@@ -236,8 +236,8 @@ doğrulanamıyorsa eksik tutar sıfır kabul edilmez.
 kalır. **Peki hangi ürünlerde zarar ettim?** dersen aynı tarih aralığı ve hesap
 dayanağı korunur. Ürünün dönem toplamındaki net sonucu ile yalnızca zarar yazan
 satırların toplamı ayrı gösterilir. Takip teklifine **Evet** veya **Göster** diye
-de cevap verebilirsin. **“Bu ay hangi ürünlerde zarar ettim?”**
-sorusunu doğrudan da sorabilirsin.
+de cevap verebilirsiniz. **“Bu ay hangi ürünlerde zarar ettim?”**
+sorusunu doğrudan da sorabilirsiniz.
 
 ## Giderlerden sonra üründen ne kalıyor?
 
@@ -347,9 +347,7 @@ adedi aşan iade varsa program hangi bilginin doğrulanması gerektiğini söyle
 Yanıt en çok iade gelen ürünü, satılan ve iade edilen adetleriyle öne çıkarır.
 **Bağlı siparişleri göster** diyerek aynı satış dönemi için o iadelerin eşleştiği kayıtları açabilirsiniz.
 
-## Sohbet için soru listesi ve uygulama sırası
-
-### Bugün terminalde sorulabilenler
+## Sorulabilen sorular
 
 - **Dönem.** “Son iki tamamlanmış ayda toplam satışım ve kârım neydi?”, “Satışım ve kârım nasıl değişti?” Tam sipariş numaraları varsa satış farkında sipariş sayısının ve sipariş başına tutarın payı da hesaplanabiliyor.
 - **Satış tutarı.** “Bu ay ne kadar satış yaptım?” ay başından bugüne, “Geçen ay ne kadar sattım?” önceki takvim ayının tamamındaki satış tutarını verir.
@@ -361,47 +359,6 @@ Yanıt en çok iade gelen ürünü, satılan ve iade edilen adetleriyle öne ç�
 - **İade ve iptal.** “Bu ay hangi ürünlerden iade geldi?”, “Geçen ay hangi ürünler iptal edildi?” Genel dosyada işlem türü dosya kuralıyla tanımlanır.
 - **Trendyol.** “Geçen ay hangi ürünler için iade talebi açıldı?”, “Hangi iadeler satıcıya ulaştı?”, “Bunlar hangi siparişlerime ait?”, “O ay sattıklarımın yüzde kaçı iade edildi?” Eşleştirme ve oran için aynı mağazanın satış Excel’i de gerekir. Oran için iki dosyada adet bilgisi gerekir.
 
-### Python hesabı hazır olan sohbet adayları
-
-| İşletmecinin sorabileceği sorular | Mevcut hesap ve gereken veri |
-|---|---|
-| **Kârım satışımın yüzde kaçı?** | Dönem özeti hazır. Ay başından bugüne kâr cevabı, pozitif satış varsa bunu her 100 birim satış başına kalan tutar olarak da gösterir. |
-| **Geçen aya göre ne kadar fark var?** Bu ayın ilk 15 günü geçen ayın ilk 15 gününe göre nasıl? Geçen yılın aynı ayında nasıldım? | Tarih aralığı verilen iki dönemi karşılaştıran hesap hazır. Sohbette şu anda son iki tamamlanmış ay seçilebiliyor. |
-| **Son altı ay satış ve kâr nasıl gitti?** En çok satış yaptığım ay hangisi? Hangi aylarda zarar ettim? | Ay ay satış ve kâr tablosu hazır. En yüksek ay veya zarar görülen aylar tablodan seçilebilir. |
-| **En çok satan ürünüm hangisi?** En çok para bırakan ürün hangisi? Satışına göre en az para bırakan ürün hangisi? Hangi ürün toplam satışımın ne kadarını oluşturuyor? | Ürün gruplama ve tutar sıralaması hazır. “En çok satan” ifadesinde satılan adet mi, satış tutarı mı sorulduğu belirlenmeli. Adede göre sıralama için adet hesabı ayrıca bağlanmalı. |
-| **Geçen ay zarar en çok hangi ürünlerde birikti?** Hangi ürünler toplamda zarar ettirdi? Zarar yazan satışların ne kadarı ilk beş üründen geldi? | Zarar yazan satırları ürün bazında toplayan hesap ve ürünün dönem sonundaki net sonucu ayrı hesaplanabiliyor. Kâr alanı ile ürün kodu veya adı gerekir. |
-| **Hangi kategoride ya da bölgede en çok satış veya kâr yaptım?** Nerede çok satıp satışa oranla az kazandım? Yalnız bir barkoda bakabilir miyiz? | Ürün, kategori ve bölge gruplaması ile tarih ve alan filtreleri hazır. Seçilen gruplama sütunu gerekir. Yalnızca barkodu olan mağaza için ürün gruplaması yeterli. |
-| **İndirimli satışlarda bana daha az para mı kaldı?** En çok hangi indirim aralığında para kaldı? Zarar yazan satışlarda indirim genelde ne kadardı? | İndirim aralıklarına göre kârlılık ile kâr ve zarar durumuna göre indirim dağılımı hesapları hazır. Satış, kâr ve indirim gerekir. |
-| **Bu ürünün kâr farkında adet, fiyat, komisyon ve kargonun payı ne?** Bu fark hangi siparişlerden geliyor? Fiyatı veya kargoyu değiştirirsem aynı satış adedinde ne kalır? | Giderli pilot raporu, uygun veride farkın sayısal bileşenlerini ve sipariş ayrıntılarını hesaplıyor. HTML raporunda aynı adet varsayımıyla senaryo denenebiliyor. Sohbet bu ayrıntıların tamamını sunmuyor. |
-| **Zarar hangi kategori ve bölgelerde birikiyor?** En çok zarar yazan ürünler aynı bölgelerde mi? Bir kategoride kâr oranı değişirken satış dağılımının payı neydi? | Superstore notebook’unda ve raporunda kullanılan ayrıntılı analizler var. İstenen ürün ve gruplama alanlarının mağaza dosyasında bulunması gerekir. |
-
-### Ek veri veya yeni hesap gerektiren sorular
-
-- “Hangi ürünün iade oranı geçen aya göre arttı?” ve “En sık iade nedeni ne?” Ürünlerin satış ve iade eşleşmesinden dönem farkı çıkarılmalı. Neden analizi için iade nedeni alanı gerekir.
-- “Geçen ay müşterilere kaç lira geri ödedim?”, “İadeler kârımdan ne kadar götürdü?” Geri ödeme ve ilgili gider veya kesinti kayıtları gerekir.
-- “Pazaryeri hesabıma ne kadar yatırdı?” ve “Hangi siparişin ödemesi eksik?” Hakediş ve ödeme kayıtları gerekir.
-- “Hangi barkodun stoğu bitmek üzere?” ve “Hangi ürün elimde bekliyor?” Stok ve stok hareketi gerekir.
-- “En çok satış hangi kanaldan geldi?” Kanal alanı ve kanala göre gruplama gerekir. “Reklama harcadığım para satışa ve kazanca ne kattı?” sorusu için reklam gideri ve satışla ilişkilendirme verisi gerekir.
-
-### 10 temel soru için geliştirme sırası
-
-| Öncelik | Soru | Yapılacak iş |
-|---|---|---|
-| 1 | **Bu ay ne kadar satış yaptım?** | Terminal akışı tamamlandı. Ay başından bugüne satış tutarı ve dönem tarihleri gösteriliyor. |
-| 2 | **Bu ay bana ne kadar kaldı?** | Terminal akışı hazır. Dosyadaki kârı veya doğrulanmış giderlerle hesaplanan kalan tutarı ve dayanağını gösteriyor. |
-| 3 | **Bu ay kaç sipariş aldım?** | Terminal akışı tamamlandı. Sipariş kimliği, sipariş başına tek satır ve günlük özet biçimleri örnek dosyalarla canlı modelde doğrulandı. |
-| 4 | **Bu ay kaç adet ürün sattım?** | Terminal akışı hazır. İlk cevap, veri uygunsa günlük ve ürün bazında adet tablolarını öneriyor. |
-| 5 | **Bu ay sipariş başına ortalama kaç liralık satış yaptım?** | Terminal akışı hazır. Uygun dosyada aynı dönem ve kapsamın toplam satış tutarı sipariş sayısına bölünüyor. |
-| 6 | **Geçen aya göre satışlarım arttı mı?** | Bu ayın satışını geçen ayın aynı uzunluktaki kısmıyla karşılaştır. İki tarih aralığını göster. |
-| 7 | **Bu ay hangi ürünlerde zarar ettim?** | Tek başına veya kâr cevabının devamında çalışıyor. Ürünün toplam kâr veya zararını ve zarar yazan satışların tutarını ayrı gösteriyor. |
-| 8 | **Bu ay en çok hangi ürün sattı?** | Adet veya satış tutarı ölçüsünü sorudan belirle. Belirsizse kullanıcıya sor. |
-| 9 | **Bu ay en çok hangi üründen kâr ettim?** | Ürünleri dönem içindeki toplam kâra göre sırala ve kârın dayandığı alanları belirt. |
-| 10 | **Bu ay en çok hangi ürün iade edildi?** | Mevcut iade akışı öne çıkan ürünü ve sıralama ölçüsünü gösteriyor. Adet bilgisi eksikse kayıt sayısı kullanılıyor. |
-
-Sıradaki geliştirme adımı bu ayın satışını geçen ayın aynı uzunluktaki kısmıyla karşılaştırmak.
-İndirim, uzun dönem eğilimi ve ayrıntılı ürün filtreleri temel soru setinden sonra ele alınacak.
-Aynı mağazadan kişisel bilgileri çıkarılmış satış ve iade Excel’leri geldiğinde Trendyol iade listesi, satış eşleşmesi ve adet bazlı oran gerçek dosyalarla ayrıca kontrol edilecek.
-
-Her soru ailesi için aynı isteğin birkaç günlük söylenişini dene. Sonucu kaynak dosyayla karşılaştır. En azından eksik sütun, seçilen dönemde kayıt bulunmaması ve önceki cevabın tarih aralığını koruyan takip sorusu örneklerini kontrol et. Ay başından bugüne özeti için kâr, zarar ve başa baş durumlarını da dene.
+Aylık trend, serbest dönem karşılaştırması, sıralama ve filtre gibi sorular için `--tools` kullanın.
 
 Resmi kaynaklar: [Windows kurulumu](https://docs.ollama.com/windows), [Qwen3 4B](https://ollama.com/library/qwen3:4b), [yapılandırılmış çıktı](https://docs.ollama.com/capabilities/structured-outputs).

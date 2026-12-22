@@ -64,7 +64,9 @@ Temizlik hedefi özel deponun doğrulanmış doğrudan alt dizini olmak zorundad
 | JSON / grafik içeren HTML rapor oluştur / indir | `POST .../reports`, `GET .../reports/{report_id}` |
 | Veri kümesini sil | `DELETE /v1/datasets/{dataset_id}` |
 
-Sorgu gövdesi `preparation_id` ve önceki paketlerde tanımlanan kesin `request` modelini içerir. Metrik hesaplama sözleşmeleri değişmedi. Yükleme, satır/sütun, bellek/depolama, sonuç, iş süresi ve kuyruk kotaları [kaynak profili](RESOURCE_LIMITS.md) ile uygulanır. Host kontrolü ve aynı-origin kontrolü uygulanır; geniş CORS izni verilmez. Yerel prototip internete açık çok kullanıcılı servis olarak değerlendirilmemelidir.
+Trendyol dosyalarının uçları (`/v1/trendyol/...`) aynı oturumu ve süre sonunu kullanır; istekleri [API akışında](FIRST_API_FLOW.md#trendyol-dosyaları) anlatılır.
+
+Sorgu gövdesi `preparation_id` ve [soru sözleşmesindeki](API_CONTRACT_V1.md) `request` modelini içerir. Yükleme, satır/sütun, bellek/depolama, sonuç, iş süresi ve kuyruk kotaları [kaynak profili](RESOURCE_LIMITS.md) ile uygulanır. Host kontrolü ve aynı-origin kontrolü uygulanır; geniş CORS izni verilmez. Yerel prototip internete açık çok kullanıcılı servis olarak değerlendirilmemelidir.
 
 İlk istekleri PowerShell'den yapmak için:
 

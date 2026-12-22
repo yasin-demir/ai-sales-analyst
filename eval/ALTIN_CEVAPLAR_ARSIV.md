@@ -10,9 +10,7 @@ kararlarla kaldırılan notlar. Karakter sayısı ölçüt değildir. Son kontro
 Ölçüm: `python -m eval.golden`.
 
 Rakamlar eval dosyasından (`eval/data.py`, bugün = 8 Aralık 2026, dosya 1 Haziran – 8 Aralık, Ağustos kayıtsız).
-Taslakları ve aşağıdaki 7 kararı Claude yazdı; Yasin 12 Aralık'ta kararları Claude'a bıraktı ("Sana güveniyorum").
-Her cevabın altında "neyi attık" var: bugünkü cevapta olup burada olmayan şeyler. Okurken katılmadığın yer olursa
-cevabı doğrudan değiştir; kod bu dosyayı hedef alır.
+Her cevabın altında "neyi attık" var: bugünkü cevapta olup burada olmayan şeyler.
 
 ---
 

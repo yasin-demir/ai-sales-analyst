@@ -108,7 +108,7 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
                 await task
             service.close()
 
-    app = FastAPI(title='Local Sales Analyst', version='0.3.0', lifespan=lifespan)
+    app = FastAPI(title='Local Sales Analyst', version='0.4.0', lifespan=lifespan)
     app.state.datasets = service
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '[::1]'])
 

@@ -4,8 +4,8 @@ Amaç: "bitti" tanımı. Cevaplar **örnektir**; ölçüt her cevabın altındak
 Ölçüm: `python -m eval.golden`.
 
 Rakamlar eval dosyasından (`eval/data.py`, bugün = 8 Aralık 2026, dosya 1 Haziran – 8 Aralık, Ağustos kayıtsız).
-Kâr sorularının cevapları amcanın Trendyol dosyaları görüldükten sonra aynı kalıpla yazılacak. 12 Aralık taslağı
-(15 cevap) `ALTIN_CEVAPLAR_TASLAK_12ARALIK.md` dosyasında arşivde.
+Kâr sorularının cevapları, ürün maliyeti girilebildiğinde aynı kalıpla yazılacak. Kalıbın güncel hâli `CEVAP_KALIBI.md`,
+12 Aralık taslağı (15 cevap) `ALTIN_CEVAPLAR_ARSIV.md` dosyasındadır.
 
 ---
 
@@ -50,7 +50,7 @@ notu cevapta yok (ayrıntıda ve dosya yüklenirken bir kez). "İki katından fa
 ## 1. Dün kaç sipariş aldım? (#13)
 **Niyet:** sayı
 
-17 Aralık 2026 kalıbı (TASLAK #3): satış iadeler düşülmeden, iade ayrı cümlede, altında o günün ürün tablosu
+17 Aralık 2026 kalıbı (`CEVAP_KALIBI.md` #3): satış iadeler düşülmeden, iade ayrı cümlede, altında o günün ürün tablosu
 (" · " satırları; web'de tablo olarak çizilir).
 
 ```text
@@ -76,7 +76,7 @@ Düğme: Siparişleri göster
 ## 2. Geçen ay en çok satan 5 ürün hangisi? (#20)
 **Niyet:** isimler
 
-17 Aralık 2026 kalıbı (TASLAK #5): tutar iadeler düşülmeden, adet tabloda; soru iki türlü anlaşılabildiği için adette
+17 Aralık 2026 kalıbı (`CEVAP_KALIBI.md` #5): tutar iadeler düşülmeden, adet tabloda; soru iki türlü anlaşılabildiği için adette
 önde olan da yazılır. Zarar notu (Çaydanlık 720 TL) soru satış olduğu için ayrıntıda; "Zarar eden ürünleri göster"
 düğmesi duruyor.
 
@@ -101,7 +101,7 @@ Düğme: Tüm ürünleri göster · Zarar eden ürünleri göster
 ## 3. Aylık satış trendimi göster (#31)
 **Niyet:** aylara göre seri + yön
 
-17 Aralık 2026 kalıbı (TASLAK #9): satış iadeler düşülmeden, ay satırlarında adet; ilk satır yön ve en iyi ay,
+17 Aralık 2026 kalıbı (`CEVAP_KALIBI.md` #9): satış iadeler düşülmeden, ay satırlarında adet; ilk satır yön ve en iyi ay,
 ikincisi son ayın hareketi, üçüncüsü eksik ve bitmemiş ay.
 
 ```text

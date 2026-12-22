@@ -91,7 +91,7 @@ def parse_query_call(call):
 # Bir sonucun durumu şu sırayla belirlenir (answer_v2.result_state):
 #   unsupported > outside_file > no_records > insufficient_data > ok
 # Cevap sayılan durumlar ok ve no_records'tur ("bu dönemde kayıt yok" da bir cevaptır). Zarf durumu sonuçlardan
-# türetilir; sonuçlar birbirini ezmez. Kararlar: learning/V2_GECIS_PLANI.md, bölüm 3b.
+# türetilir; sonuçlar birbirini ezmez.
 
 ResultState = Literal['ok', 'no_records', 'outside_file', 'unsupported', 'insufficient_data']
 UnsupportedReason = Literal['missing_field', 'order_format', 'not_implemented', 'not_computable']
