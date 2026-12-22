@@ -12,6 +12,7 @@ from .datasets import DatasetNotFound, DatasetService, SourceIntegrityError, _ID
 from .sessions import APIStoreLock, SessionStore, utc_now
 from .resources import ResourceProfile, ResourceLimit, BoundedWorker, check_response, execute
 from .report_jobs import render_report
+from .trendyol_answers import TrendyolAnswers
 from .trendyol_store import TrendyolStore
 
 _upload_reservation = ContextVar('upload_reservation', default=None)
@@ -20,7 +21,7 @@ _upload_reservation = ContextVar('upload_reservation', default=None)
 # Veri servisine oturum sahipliği, kaynak sınırları ve erişim süreleri uygular.
 class OwnedDatasetService:
     # Sahipli servis, oturumlar, kaynak sınırlayıcı ve başlangıç temizliğini hazırla.
-    def __init__(self, root, *, dataset_ttl=None, session_ttl=86400, clock=utc_now, limits=None):
+    def __init__(self, root, *, dataset_ttl=None, session_ttl=86400, clock=utc_now, limits=None, transport=None):
         self.limits = limits or ResourceProfile()
         dataset_ttl = self.limits.dataset_ttl if dataset_ttl is None else dataset_ttl
         if type(dataset_ttl) is not int or dataset_ttl <= 0:
@@ -36,6 +37,7 @@ class OwnedDatasetService:
             self._repository.storage_check = self._check_storage
             self.trendyol = TrendyolStore(root, self.sessions, self._computation, clock, self.limits)
             self.trendyol.storage_check = self._check_storage
+            self.trendyol_answers = TrendyolAnswers(self.trendyol, self._computation, clock, self.limits, transport)
             self.trendyol.discard_unfinished()
             # Bu temizlik başlangıçta yapılır. API henüz yükleme kabul etmediği için süren bir yükleme yoktur.
             for directory in self._repository._root.iterdir():

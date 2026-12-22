@@ -842,6 +842,9 @@ def _breakdown_lines(sel, today, unit):
         head = f'Bu {GROUP_PLURAL[table.group]} içinde {lead} {top.replace(mine, word)} {leader.label}: {amount}.'
     else:
         head = f'{_scoped(lead[:1].upper() + lead[1:], sel)} {top} {leader.label}: {amount}.'
+    if metric in ('sales', 'units', 'orders') and not leader.value:  # seçilen ürünlerin hiçbiri o ay satılmamış
+        plural = GROUP_PLURAL[table.group]
+        head = f'Bu {plural}{"ın" if plural.endswith("lar") else "in"} {lead} hiç satışı yok.'
     lines = [head]
     verb = {'sales': ' sattınız', 'units': ' sattınız', 'profit': ' kâr ettiniz'}.get(metric, '')
     span = f'{name(first, "abl")} {name(last, "dat")} '
@@ -1512,6 +1515,12 @@ def button_text(button, sel, today):
     return BUTTON_TEXT[button.action]
 
 
+def _button_fields(buttons, sel, today):
+    """Düğme yazıları ve aynı sırada ne yaptıkları (API ekrana ikisini birlikte verir)."""
+    return {'buttons': [button_text(b, sel, today) for b in buttons],
+            'button_specs': [b.model_dump(mode='json') for b in buttons]}
+
+
 # --- tek soruda iki ölçü (17 Aralık kalıbı) -----------------------------------------------------------------------
 
 PAIRS = (('sales', 'profit'), ('units', 'profit'), ('orders', 'profit'), ('profit', 'margin'))  # birleştirilen çiftler, cevaptaki sırasıyla
@@ -1578,7 +1587,7 @@ def write_pair(first, second, today, unit='TL'):
             lines += table_lines(sales.table, unit, sales.returned) if sales.table else []
         else:  # adet ya da sipariş + kâr (18 Aralık): tek liste kâr listesi, satırda adet
             lines += profit_table_lines(profit.table, unit) if profit.table else []
-        return {'text': '\n'.join(lines), 'buttons': [button_text(b, sales, today) for b in _pair_buttons(sales, profit)],
+        return {'text': '\n'.join(lines), **_button_fields(_pair_buttons(sales, profit), sales, today),
                 'hidden': hidden}
     profit, margin = first, second
     if not (is_new_profit(profit) and is_ratio_answer(margin) and margin.kind == 'ratio'):
@@ -1595,7 +1604,7 @@ def write_pair(first, second, today, unit='TL'):
     if missing is not None:
         lines.append(note_line(missing, margin, today, unit))
     lines += margin_table_lines(margin.table, unit) if margin.table is not None else []
-    return {'text': '\n'.join(lines), 'buttons': [button_text(b, margin, today) for b in margin.buttons],
+    return {'text': '\n'.join(lines), **_button_fields(margin.buttons, margin, today),
             'hidden': [PROFIT_SOURCE, MARGIN_BASIS]}
 
 
@@ -1625,7 +1634,7 @@ def _ranking_pair(sales, profit, today, unit):
                      f'{_amount("sales", first_sale.sales - first_sale.returned_sales, unit)} kaldı.')
     lines += profit_table_lines(profit.table, unit, with_sales=True)
     buttons = [b for b in _pair_buttons(sales, profit) if b.action != 'show_products']
-    return {'text': '\n'.join(lines), 'buttons': [button_text(b, profit, today) for b in buttons],
+    return {'text': '\n'.join(lines), **_button_fields(buttons, profit, today),
             'hidden': [PROFIT_SOURCE]}
 
 
@@ -1914,5 +1923,5 @@ def write(sel, item, today, unit='TL'):
                       'dahil değil.')
     if sel.state == 'ok' and sel.answer and sel.answer[0].metric in MONEY_METRICS:
         hidden.append(BASIS_LINE)
-    return {'text': '\n'.join(lines), 'buttons': [button_text(b, sel, today) for b in sel.buttons],
+    return {'text': '\n'.join(lines), **_button_fields(sel.buttons, sel, today),
             'hidden': hidden}

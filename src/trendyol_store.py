@@ -5,13 +5,16 @@ bildiği sütunlar kalır:
   <kök>/trendyol/<oturum>/
     statement.csv  products.csv   okunmuş dosyalar; biri yenilenince tablolar öbürüyle yeniden kurulur
     sales.csv      money.csv      soru motorunun satış tablosu ve para tablosu (ikisi de geldiyse)
+    returns.csv                   satış tablosu + ekstrenin ilk ayından önce verilmiş siparişlerin satırları
+    conversation.json             sohbetin son turları: soru ve seçilen araç, rakam yok (takip soruları için)
     state.json                    hangi dosya, hangi dönem, kaç satır. En son yazılır.
 Oturum bitince ya da kullanıcı silince klasör silinir.
 """
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -120,6 +123,7 @@ class Tables:
     config: object
     returns_rule: dict
     money_path: Path
+    returns_path: Path  # geldiği güne göre sayılan iadeler (metric=returns)
 
 
 def _write_frame(frame, path):
@@ -142,7 +146,13 @@ def build_tables(folder, target):
     folder, target = Path(folder), Path(target)
     movements = _read_frame(folder / 'statement.csv', dates=('date', 'order_date'), numbers=('amount',))
     products = _read_frame(folder / 'products.csv', numbers=RATES)[list(PRODUCT_COLUMNS)]
-    write_sales_table(build_sales_table(movements, products), target / 'sales.csv')
+    table = build_sales_table(movements, products)
+    write_sales_table(table, target / 'returns.csv')
+    # 1 Ocak'ta başlayan ekstrede Aralık siparişlerinin yalnızca Ocak'ta işlenen kısmı var. O ay satış sorularına
+    # girerse yarım ay tam ay gibi görünür ve aylık seyri ters çevirir (gerçek bir dosyada düşen satışa "yukarı gidiyor" dedi).
+    days = pd.to_datetime(table.frame[HEADERS['date']], format='%Y-%m-%d')
+    known = table.frame[days >= movements['date'].min().replace(day=1)]
+    write_sales_table(replace(table, frame=known if not known.empty else table.frame), target / 'sales.csv')
     write_money_table(build_money_table(movements, products), target / 'money.csv')
     match = attach_products(movements, products)
     unlisted = match.unmatched[match.unmatched['sales'] > 0]
@@ -150,8 +160,9 @@ def build_tables(folder, target):
 
 
 def table_totals(folder, rows):
-    """Diske yazılmış tabloların toplamları: soruların okuyacağı dosyanın kendisi yeniden okunur."""
-    sales = pd.read_csv(folder / 'sales.csv', encoding='utf-8-sig')
+    """Diske yazılmış tabloların toplamları: soruların okuyacağı dosyanın kendisi yeniden okunur. Satış, ekstrenin
+    bütün satırlarını taşıyan returns.csv'den: ekstrenin toplamı da öyle."""
+    sales = pd.read_csv(folder / 'returns.csv', encoding='utf-8-sig')
     back = sales[RETURN_DATE].notna()
     money = read_money_table(folder / 'money.csv')
     return {'rows': rows, 'sales': round(float(sales.loc[~back, HEADERS['sales']].sum()), 2),
@@ -361,7 +372,24 @@ class TrendyolStore:
         with self._lock:
             if set(self._state(folder).files) != set(KINDS):
                 raise StoreEmpty('İki dosya da yüklenmeden soru sorulamaz.')
-        return Tables(folder / 'sales.csv', sales_config(), dict(RETURNS_RULE), folder / 'money.csv')
+        return Tables(folder / 'sales.csv', sales_config(), dict(RETURNS_RULE), folder / 'money.csv',
+                      folder / 'returns.csv')
+
+    def conversation(self, context):
+        """Oturumun sohbetinin son turları; yoksa boş."""
+        self._sessions.require(context)
+        path = self._folder(context.session_id) / 'conversation.json'
+        with self._lock:
+            return json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
+
+    def save_conversation(self, context, turns):
+        """Hesaplama kuyruğunun içinden çağrılır: o sırada veri silinemez."""
+        self._sessions.require(context)
+        path = self._folder(context.session_id) / 'conversation.json'
+        with self._lock:
+            waiting = path.with_suffix('.tmp')
+            waiting.write_text(json.dumps(turns, ensure_ascii=False), encoding='utf-8')
+            os.replace(waiting, path)
 
     def delete(self, context):
         """Satıcının bütün Trendyol verisini sil."""
