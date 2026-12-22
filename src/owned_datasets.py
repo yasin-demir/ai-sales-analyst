@@ -12,6 +12,7 @@ from .datasets import DatasetNotFound, DatasetService, SourceIntegrityError, _ID
 from .sessions import APIStoreLock, SessionStore, utc_now
 from .resources import ResourceProfile, ResourceLimit, BoundedWorker, check_response, execute
 from .report_jobs import render_report
+from .trendyol_store import TrendyolStore
 
 _upload_reservation = ContextVar('upload_reservation', default=None)
 
@@ -33,6 +34,9 @@ class OwnedDatasetService:
             self.sessions = SessionStore(Path(root) / '.sessions.sqlite3', ttl_seconds=session_ttl, clock=clock)
             self._repository = DatasetService(root, clock=clock, _deleted_check=self.sessions.is_deleted, limits=self.limits)
             self._repository.storage_check = self._check_storage
+            self.trendyol = TrendyolStore(root, self.sessions, self._computation, clock, self.limits)
+            self.trendyol.storage_check = self._check_storage
+            self.trendyol.discard_unfinished()
             # Bu temizlik başlangıçta yapılır. API henüz yükleme kabul etmediği için süren bir yükleme yoktur.
             for directory in self._repository._root.iterdir():
                 if _ID.fullmatch(directory.name) and directory.is_dir() and not (directory / 'metadata.json').exists():
@@ -61,6 +65,10 @@ class OwnedDatasetService:
             size = sum(p.stat().st_size for p in directory.rglob('*') if p.is_file() and not p.is_symlink())
             total += size
             if directory_owner == owner:
+                own += size
+        for session, size in self.trendyol.usage():
+            total += size
+            if session == owner:
                 own += size
         current = _upload_reservation.get()
         for key, (session, size) in self._reservations.items():
@@ -308,5 +316,6 @@ class OwnedDatasetService:
                 if (manifest.deletion_requested or self.sessions.is_deleted(manifest.dataset_id) or manifest.expires_at is None or
                         manifest.expires_at <= self._clock() or not self.sessions.is_active(manifest.owner_session_id)):
                     deleted += self._delete_record(record)
+        self.trendyol.cleanup()
         self.sessions.prune()
         return deleted

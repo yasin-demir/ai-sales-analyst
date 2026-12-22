@@ -86,3 +86,17 @@ Geçerli istekte boş seçim ve veri yetersizliği API hatası değildir; HTTP `
 ```
 
 İlk komut yükleme → inceleme → onay → hazırlama → aynı veride iki farklı sorgu → silme akışını, elle hesaplanmış değerleri ve mevcut analiz katmanıyla tam sonuç karşılaştırmasını doğrular. İkinci komut geçici bir Uvicorn sunucusunda gerçek TCP üzerinden aynı hazırlamada özet ve aylık seri, boş/yetersiz sonuçlar, oturum izolasyonu ve silmeyi kontrol eder.
+
+## Trendyol dosyaları
+
+Trendyol satıcısı eşleştirme yapmaz: yıllık cari hesap ekstresini ve ürün listesini yükler, sunucu hangisinin hangisi olduğunu sütun başlıklarından anlar. Her oturumun tek bir Trendyol verisi vardır.
+
+| İşlem | İstek | Sonuç |
+|---|---|---|
+| Yükle | `POST /v1/trendyol/files` (gövde: Excel dosyası) | `200`, `status`: `incomplete` ya da `ready`; `outcome`: `added`, `replaced`, `duplicate`; `message`, `missing`, `warnings` |
+| Durum | `GET /v1/trendyol` | Yüklenen dosyalar ve dönemleri, eksik dosya, uyarılar |
+| Sil | `DELETE /v1/trendyol` | `204`, satıcının bütün Trendyol verisi silinir |
+
+Kabul edilmeyen dosya `422` döner: `detail` kullanıcıya gösterilecek Türkçe metin, `code` nedeni (`orders`, `sales_report`, `distribution`, `missing_columns`, `no_sales`, `unreadable`, `not_excel`, `old_excel`, `empty`, `too_big`, `unknown_file`). Önceki dosyalar değişmez.
+
+Yüklenen Excel saklanmaz; yalnızca okunan sütunlar oturum bitene kadar tutulur. Alıcı adı ve adresi taşıyan sipariş dosyası geri çevrilir.

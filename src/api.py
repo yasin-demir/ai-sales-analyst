@@ -25,6 +25,8 @@ from .owned_datasets import OwnedDatasetService
 from .sessions import AuthenticationRequired, SessionCredentials, SessionContext, utc_now
 from .resources import ResourceProfile, ResourceLimit, QueueFull, ComputationTimeout
 from .report_jobs import RenderFailure
+from .trendyol_files import FileRefused
+from .trendyol_store import StoreStatus
 
 
 class EmptyBody(ContractModel):
@@ -136,6 +138,9 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
     app.add_exception_handler(SourceIntegrityError, error_handler(409, 'Managed source or report is unavailable.'))
     app.add_exception_handler(PreparationVersionMismatch, error_handler(409))
     app.add_exception_handler(ContractViolation, error_handler(500, 'Internal response contract failure.'))
+    async def file_refused(request, exc):
+        return JSONResponse({'detail': exc.text, 'code': exc.code}, status_code=422)
+    app.add_exception_handler(FileRefused, file_refused)
     app.add_exception_handler(ValueError, error_handler(422, 'Invalid dataset settings or request.'))
     app.add_exception_handler(OSError, error_handler(503, 'Storage operation failed.'))
     app.add_exception_handler(sqlite3.Error, error_handler(503, 'Session storage is unavailable.'))
@@ -164,12 +169,11 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
         service.revoke_session(context)
         return Response(status_code=204)
 
-    # HTTP isteğindeki kaynak dosyayı geçerli oturum adına sakla.
-    @app.post('/v1/datasets', status_code=201, response_model=DatasetInfo,
-              openapi_extra={'requestBody': {'required': True, 'content': {
-                  'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}}}})
-    async def upload(request: Request, context: Auth,
-                     filename: Annotated[str, Header(alias='X-Filename', min_length=1, max_length=255)]):
+    binary_body = {'requestBody': {'required': True, 'content': {
+        'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}}}}
+
+    # Gövdeyi sınırı aşmadan geçici dosyaya al, sonra `save(akış)` işini iş parçacığında çalıştır.
+    async def receive(request, context, save):
         received = 0
         with service.reserve_upload(context), SpooledTemporaryFile(max_size=min(1024 * 1024, upload_limit), mode='w+b') as temporary:
             async for chunk in request.stream():
@@ -178,7 +182,30 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
                     return JSONResponse({'detail': 'Upload exceeds the configured byte limit.'}, status_code=413)
                 temporary.write(chunk)
             temporary.seek(0)
-            return await run_in_threadpool(service.upload, context, temporary, filename=filename)
+            return await run_in_threadpool(save, temporary)
+
+    # HTTP isteğindeki kaynak dosyayı geçerli oturum adına sakla.
+    @app.post('/v1/datasets', status_code=201, response_model=DatasetInfo, openapi_extra=binary_body)
+    async def upload(request: Request, context: Auth,
+                     filename: Annotated[str, Header(alias='X-Filename', min_length=1, max_length=255)]):
+        return await receive(request, context,
+                             lambda stream: service.upload(context, stream, filename=filename))
+
+    # Trendyol dosyası yükle: ekstre mi, ürün listesi mi olduğunu sunucu tanır. Dosya adı istenmez.
+    @app.post('/v1/trendyol/files', response_model=StoreStatus, openapi_extra=binary_body)
+    async def upload_trendyol(request: Request, context: Auth):
+        return await receive(request, context, lambda stream: service.trendyol.add(context, stream))
+
+    # Yüklenen iki dosyanın durumu: ne var, ne eksik, neye dikkat etmeli.
+    @app.get('/v1/trendyol', response_model=StoreStatus)
+    def trendyol_status(context: Auth):
+        return service.trendyol.status(context)
+
+    # Satıcının Trendyol verisini tamamen sil.
+    @app.delete('/v1/trendyol', status_code=204)
+    def delete_trendyol(context: Auth):
+        service.trendyol.delete(context)
+        return Response(status_code=204)
 
     # Oturumun erişebildiği veri kümesinin bilgilerini döndür.
     @app.get('/v1/datasets/{dataset_id}', response_model=DatasetDetail)
