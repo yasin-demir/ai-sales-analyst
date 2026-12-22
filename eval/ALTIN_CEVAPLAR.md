@@ -56,7 +56,7 @@ notu cevapta yok (ayrıntıda ve dosya yüklenirken bir kez). "İki katından fa
 ```text
 Dün, 7 Aralık Pazartesi, 4 sipariş aldınız: 9 ürün, 1.530 TL.
 Normal bir gün; genelde günde 3–4 sipariş alıyorsunuz.
-Bir Kahve Fincanı iade edildi.
+Bir Kahve Fincanı iade edildi; elinizde 1.410 TL kaldı.
 Vazo · 3 adet · 780 TL
 Kahve Fincanı · 5 adet, 1'i iade · 600 TL
 Çerçeve · 1 adet · 150 TL
@@ -84,9 +84,9 @@ düğmesi duruyor.
 Kasım'da en çok para getiren ürün Nevresim Takımı oldu: 15 tane, 19.500 TL.
 Adette ise Kahve Fincanı önde: 31 tane; tutarda ilk 5'te değil.
 1. Nevresim Takımı · 15 adet · 19.500 TL
-2. Masa Lambası · 29 adet, 1'i iade · 13.050 TL
-3. Döküm Tava · 13 adet, 2'si iade · 12.350 TL
-4. Çaydanlık · 19 adet, 1'i iade · 11.400 TL
+2. Masa Lambası · 29 adet, 1'i iade · 13.050 TL · kalan 12.600 TL
+3. Döküm Tava · 13 adet, 2'si iade · 12.350 TL · kalan 10.450 TL
+4. Çaydanlık · 19 adet, 1'i iade · 11.400 TL · kalan 10.800 TL
 5. Avize · 3 adet · 6.600 TL
 ```
 
@@ -107,13 +107,14 @@ ikincisi son ayın hareketi, üçüncüsü eksik ve bitmemiş ay.
 ```text
 Satışınız genel olarak yukarı gidiyor; Kasım dosyanızdaki en iyi ay oldu.
 Ekim'de bir düşüş vardı, Kasım'da 18.680 TL artışla toparlandınız.
+Kasım'da 84.570 TL sattınız; iadelerden sonra 80.070 TL kaldı.
 Ağustos için dosyada kayıt yok; Aralık henüz bitmediği için listede yok.
-Haziran · 177 adet · 70.790 TL
-Temmuz · 165 adet · 71.150 TL
+Haziran · 177 adet, 12'si iade · 70.790 TL · kalan 67.990 TL
+Temmuz · 165 adet, 4'ü iade · 71.150 TL · kalan 70.200 TL
 Ağustos · kayıt yok
-Eylül · 184 adet · 83.550 TL
-Ekim · 162 adet · 65.890 TL
-Kasım · 188 adet · 84.570 TL
+Eylül · 184 adet, 6'sı iade · 83.550 TL · kalan 81.460 TL
+Ekim · 162 adet, 7'si iade · 65.890 TL · kalan 61.030 TL
+Kasım · 188 adet, 11'i iade · 84.570 TL · kalan 80.070 TL
 ```
 
 Olmazsa olmaz: `70.790 TL` · `71.150 TL` · `83.550 TL` · `65.890 TL` · `84.570 TL` · `18.680 TL` · `Ağustos`
@@ -145,7 +146,7 @@ Düğme: Dosya yükle · Kasım'ı göster
 
 ```text
 Bu karşılaştırmayı yapamıyorum: Ağustos için dosyada kayıt yok, Haziran–Ağustos eksik kalır.
-Eylül–Kasım'da 234.010 TL sattınız.
+Eylül–Kasım'da 234.010 TL sattınız; iadelerden sonra 222.560 TL kaldı.
 Ağustos verisini yüklerseniz karşılaştırmayı yapabilirim.
 ```
 

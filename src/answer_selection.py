@@ -209,9 +209,12 @@ def _unfinished_month(item, period, file):
 
 def _month_table(frame, period, metric):
     orders = metric == 'orders' and 'order_id' in frame
+    back = {month: _returned(frame, _span(f'{month}-01', _month_end(month).isoformat())) or {'units': 0, 'sales': 0}
+            for month in _full_months(period['start'], period['end'])}
     return {'type': 'months', 'rows': [
         {'label': month, 'units': int(rows.quantity.sum()) if not rows.empty else None,
          'sales': _number(rows.sales.sum()) if not rows.empty else None,
+         **({'returned_units': back[month]['units'], 'returned_sales': back[month]['sales']} if not rows.empty else {}),
          **({'orders': None if rows.empty else int(rows.order_id.nunique())} if orders else {})}
         for month, rows in _month_rows(frame, period).items()]}
 
@@ -780,7 +783,7 @@ def _select_changes(item, v2_result, frame, state, file):
         'answer': [{'metric': metric, 'value': change['after']}], 'comparison': change, 'note': note,
         'table': table, 'chart': chart, 'group': item['request']['group_by'],
         'direction': ('drop' if only == 'negative' else 'rise') if only else ('rise' if up else 'drop'),
-        'movers': movers, 'others': others, 'scope': _scope(item),
+        'movers': movers, 'others': others, 'scope': _scope(item), **_both_returned(frame, change),
         'buttons': [{'action': 'show_products' if item['request']['group_by'] == 'product' else 'show_changed_products'}]})
 
 
@@ -853,6 +856,12 @@ def _select_breakdown(item, v2_result, frame, state, file):
               if metric == 'sales' and 'quantity' in frame else None)
     units_of = lambda label: None if counts is None else [  # noqa: E731
         None if m in empty else int(counts.get(label, {}).get(m, 0)) for m in full]
+    back = {}  # {(grup, ay): iade tutarı}, satış kırılımında
+    if metric == 'sales':
+        gone = _returned_rows(_in(frame, period['start'], period['end']))
+        back = gone.groupby([gone[request['breakdown']].astype(str), gone.date.dt.strftime('%Y-%m')]).sales.sum().abs()
+    back_of = lambda label: [None if m in empty else _number(back.get((label, m), 0)) for m in full]  # noqa: E731
+    leader_rows = frame.loc[frame[request['breakdown']].astype(str) == leader]
     move = lambda label: label and {'label': label, 'before': _number(values[label][first]),  # noqa: E731
                                     'after': _number(values[label][last])}
     outside = sorted(set(v2_result['coverage']['months_outside_file']) - set(_months(period['start'], period['end'])))
@@ -861,8 +870,10 @@ def _select_breakdown(item, v2_result, frame, state, file):
     return Selection.model_validate({
         'kind': 'breakdown', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
         'answer': answer, 'note': note,
+        'returned': _returned(leader_rows, _span(f'{last}-01', _month_end(last).isoformat())) if metric == 'sales' else None,
         'table': {'type': 'breakdown', 'metric': metric, 'group': request['breakdown'], 'months': full,
-                  'rows': [{'label': label, 'values': [cell(label, m) for m in full], 'units': units_of(label)}
+                  'rows': [{'label': label, 'values': [cell(label, m) for m in full], 'units': units_of(label),
+                            'returned_sales': back_of(label) if metric == 'sales' else None}
                            for label in shown],
                   'rise': move(riser), 'fall': move(faller), 'picked': picked},
         'chart': {'type': 'lines', 'figures': [{'metric': metric, 'value': cell(label, m), 'label': m, 'series': label}
@@ -972,6 +983,9 @@ def _rate_rows(rows, metric, group='product'):
         by = _sold(rows).groupby(group).agg(units=('quantity', 'sum'), sales=('sales', 'sum'),
                                             orders=('order_id', 'nunique'))
         by = by.loc[by.orders > 0]
+        back = _returned_rows(rows).groupby(group).agg(units=('quantity', 'sum'), sales=('sales', 'sum')).abs()
+        by = by.assign(returned=back.units.reindex(by.index, fill_value=0),
+                       returned_sales=back.sales.reindex(by.index, fill_value=0))
         return by.assign(rate=(by.sales / by.orders).round(2))
     sold = _sold(rows).groupby(group).quantity.sum()
     back = _returned_rows(rows).groupby(group).agg(units=('quantity', 'sum'), back=('sales', 'sum')).abs()
@@ -987,6 +1001,8 @@ def _rate_table(by, metric, labels):
     if metric == 'avg_order_value':
         return {'type': 'ranking', 'rows': [
             {'label': label, 'units': int(by.loc[label, 'units']), 'sales': _number(by.loc[label, 'sales']),
+             'returned_units': int(by.loc[label, 'returned']),
+             'returned_sales': _number(by.loc[label, 'returned_sales']),
              'orders': int(by.loc[label, 'orders'])} for label in labels[:MAX_TABLE_ROWS]]}
     if metric == 'margin':
         line = lambda label, part, products=1: {  # noqa: E731
@@ -1117,6 +1133,7 @@ def _select_ratio(item, v2_result, frame, state, file):
         return Selection.model_validate({
             **fields, 'kind': 'comparison', 'comparison': change, 'note': note,
             'chart': _chart('comparison', 'ok', item, frame, answer, change),
+            **(_both_returned(frame, change) if metric == 'avg_order_value' else {}),
             'buttons': [{'action': 'show_changed_products' if metric == 'margin' else 'show_orders'}]})
     comparison = None
     before = _previous(period, file)
@@ -1146,6 +1163,12 @@ def _returned(frame, period):
     units = int(abs(back.quantity.sum())) if 'quantity' in back else len(back)
     label = back['product'].iloc[0] if 'product' in back and back['product'].nunique() == 1 else None
     return {'units': max(units, 1), 'sales': _number(abs(back.sales.sum())), 'label': label}
+
+
+def _both_returned(frame, change):
+    """Kıyasın iki döneminde iade edilenler: iki satış tutarının da kalanı yazılabilsin (22 Aralık 2026)."""
+    return {'returned': _returned(frame, change['after_period']),
+            'before_returned': _returned(frame, change['before_period'])}
 
 
 def _days(span):
@@ -1491,7 +1514,8 @@ def select(item, v2_result, frame, *, by_return_day=False):
         **({'table': _filled(_month_table(frame, period, item['metric']), item, v2_result),
             'unfinished_month': _unfinished_month(item, period, file)}
            if state == 'ok' and _is_new_trend(kind, item, frame) else {}),
-        **({'table': _change_table(frame, comparison)}
+        **({'returned': _returned(frame, period)} if state == 'insufficient_data' and item['metric'] == 'sales' else {}),
+        **({'table': _change_table(frame, comparison), **_both_returned(frame, comparison)}
            if state == 'ok' and _is_new_comparison(kind, item) else {}),
         **({'table': _profit_change_table(frame, comparison)}
            if state == 'ok' and kind == 'comparison' and item['metric'] == 'profit' else {}),

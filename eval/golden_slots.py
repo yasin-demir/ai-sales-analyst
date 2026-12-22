@@ -67,9 +67,10 @@ EXPECTED = {
                          {'type': 'loss', 'label': 'Duvar Saati', 'value': -1850}],
         'chart': {'type': 'line', 'figures': MONTHLY_SALES_BEFORE_RETURNS},
         'table': {'type': 'months', 'rows': [
-            {'label': month, 'units': units, 'sales': sales} for month, units, sales in [
-                ('2026-06', 177, 70790), ('2026-07', 165, 71150), ('2026-08', None, None), ('2026-09', 184, 83550),
-                ('2026-10', 162, 65890), ('2026-11', 188, 84570)]]},
+            {'label': month, 'units': units, 'sales': sales, 'returned_units': back, 'returned_sales': back_sales}
+            for month, units, sales, back, back_sales in [  # 22 Aralık: her ayın iadesi de
+                ('2026-06', 177, 70790, 12, 2800), ('2026-07', 165, 71150, 4, 950), ('2026-08', None, None, 0, 0),
+                ('2026-09', 184, 83550, 6, 2090), ('2026-10', 162, 65890, 7, 4860), ('2026-11', 188, 84570, 11, 4500)]]},
         'unfinished_month': '2026-12',
         'buttons': [{'action': 'pick_month'}, {'action': 'upload_file'}],
     },
@@ -83,6 +84,7 @@ EXPECTED = {
         'kind': 'comparison', 'state': 'insufficient_data', 'period': {'start': '2026-09-01', 'end': '2026-11-30'},
         'file': FILE,
         'answer': [{'metric': 'sales', 'value': 234010}],
+        'returned': {'units': 24, 'sales': 11450},
         'note': AUGUST_MISSING,
         'hidden_notes': [{'type': 'loss', 'label': 'Çaydanlık', 'value': -1960},
                          {'type': 'loss', 'label': 'Duvar Saati', 'value': -1275}],

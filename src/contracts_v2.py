@@ -414,6 +414,8 @@ class MonthRow(ContractModel):
     units: Annotated[int, Field(ge=0)] | None
     sales: Number | None
     orders: Annotated[int, Field(ge=0)] | None = None  # yalnızca sipariş trendinde
+    returned_units: Annotated[int, Field(ge=0)] = 0
+    returned_sales: Number = 0  # o ay satılıp iade edilenler (artı); ayın kalanı sales − returned_sales
 
 
 class MonthTable(ContractModel):
@@ -427,6 +429,7 @@ class BreakdownRow(ContractModel):
     label: Text
     values: list[Number | None]
     units: list[Annotated[int, Field(ge=0)] | None] | None = None  # satış kırılımında ay ay adet (18 Aralık)
+    returned_sales: list[Number | None] | None = None  # satış kırılımında ay ay iade tutarı (artı; 22 Aralık)
 
 
 class BreakdownMove(ContractModel):
@@ -638,7 +641,8 @@ class Selection(ContractModel):
     """Bir sonucun yuvaları. period: cevabın kapsadığı dönem (dosya dışıysa istenen dönem); file: dosyanın aralığı.
 
     Sayı ve tutar cevabı (17 Aralık 2026 kalıbı): satış iadeler düşülmeden; table dönemin ürünleri, returned dönemde
-    iade edilenler; standing ay dosyadaki en iyi ya da en zayıf tam aysa. Üçü yalnızca sayı ve tutar cevabında."""
+    iade edilenler (22 Aralık 2026: satış tutarı yazan her cevapta iade ve kalan da yazılır; kırılımda returned ilk
+    sıradaki grubun son ayı); standing ay dosyadaki en iyi ya da en zayıf tam aysa. Üçü yalnızca sayı ve tutar cevabında."""
     kind: AnswerKind
     state: SelectionState
     period: Span
@@ -652,6 +656,7 @@ class Selection(ContractModel):
             | BreakdownTable | RateChangeTable | ProfitChangeTable | None) = None
     commission_rate: RatePair | None = None
     returned: Returned | None = None
+    before_returned: Returned | None = None  # kıyasta önceki dönemin iadeleri (22 Aralık)
     standing: Literal['best', 'worst'] | None = None
     unfinished_month: Month | None = None  # trendde sorulan dönemin içinde olup henüz bitmediği için listede olmayan ay
     other_leader: Figure | None = None  # sıralamada öbür ölçüde (tutar ↔ adet) ilk olan, listedeki ilkten farklıysa
@@ -678,8 +683,12 @@ class Selection(ContractModel):
         kind, state, answer = self.kind, self.state, self.answer
         if self.standing is not None and not (state == 'ok' and kind in ('count', 'total')):
             raise ValueError('Standing belongs to a count or total answer.')
-        if self.returned is not None and not (state == 'ok' and kind in ('count', 'total', 'ratio', 'comparison', 'ranking')):
-            raise ValueError('Returns belong to a count, total or return rate answer.')
+        if self.returned is not None and not (
+                (state == 'ok' and kind in ('count', 'total', 'ratio', 'comparison', 'ranking', 'breakdown'))
+                or state == 'insufficient_data'):
+            raise ValueError('Returns belong to an answer that states sales or returns.')
+        if self.before_returned is not None and not (state == 'ok' and kind == 'comparison'):
+            raise ValueError('Returns of the previous period belong to a comparison.')
         table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
                       'returns': ('ratio', 'total', 'ranking', 'comparison'), 'margins': ('ratio', 'ranking'), 'profits': ('total', 'ranking'), 'receipt': ('total',),
                       'money_products': ('total', 'ranking'), 'breakdown': ('breakdown',),

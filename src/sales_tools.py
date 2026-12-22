@@ -1064,8 +1064,11 @@ def _period_options(calls, path, config, reference_date):
         rows = _in(frame, start, end)
         if rows.empty:
             continue
-        options.append({'label': label, 'period': spec, 'span': {'start': start, 'end': end},
-                        'metric': call['metric'], 'value': _number(_before_returns(rows, call['metric']))})
+        option = {'label': label, 'period': spec, 'span': {'start': start, 'end': end},
+                  'metric': call['metric'], 'value': _number(_before_returns(rows, call['metric']))}
+        if call['metric'] == 'sales':  # satış tutarının yanında iadelerden sonra kalan da (22 Aralık)
+            option['remaining'] = _number(rows.sales.sum())
+        options.append(option)
     return options or None
 
 
