@@ -491,9 +491,10 @@ class ProfitChangeTable(ContractModel):
 
 
 class ReturnRow(ContractModel):
-    """İade tablosunda bir ürün: dönemde satılan adet (iadeler düşülmeden), iade adedi ve iade tutarı."""
+    """İade tablosunda bir ürün: dönemde satılan adet (iadeler düşülmeden), iade adedi ve iade tutarı.
+    sold_units None: iadeler geldikleri güne göre sayıldı; satışları başka ayda olabilir, "kaç taneden" denmez."""
     label: Text
-    sold_units: Annotated[int, Field(ge=0)]
+    sold_units: Annotated[int, Field(ge=0)] | None = None
     returned_units: Annotated[int, Field(ge=1)]
     returned_sales: Number
     products: Annotated[int, Field(ge=1)] = 1
@@ -627,6 +628,12 @@ class ScopeFilter(ContractModel):
     labels: Annotated[list[Text], Field(min_length=1)]
 
 
+class UnknownRows(ContractModel):
+    """Dönemde ekstrenin tanımadığımız türden satırları: sayısı ve tutarların mutlak toplamı."""
+    rows: Annotated[int, Field(ge=1)]
+    amount: Number
+
+
 class Selection(ContractModel):
     """Bir sonucun yuvaları. period: cevabın kapsadığı dönem (dosya dışıysa istenen dönem); file: dosyanın aralığı.
 
@@ -660,6 +667,10 @@ class Selection(ContractModel):
     # Kâr marjı ve ortalama sipariş tutarı (17 Aralık): oranın dayandığı rakamlar; kıyasta önceki dönemin de.
     basis: RatioBasis | None = None
     before_basis: RatioBasis | None = None
+    # Para cevabının güvenilirliği (22 Aralık). estimated: 'answer' cevabın rakamı, 'table' yalnızca ürün dağılımı
+    # tahmini; None kesin. unknown_rows: rakamı değiştirebilecek tanınmayan satırlar.
+    estimated: Literal['answer', 'table'] | None = None
+    unknown_rows: UnknownRows | None = None
     buttons: Annotated[list[Button], Field(min_length=1, max_length=MAX_BUTTONS)]
 
     @model_validator(mode='after')

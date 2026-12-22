@@ -99,4 +99,8 @@ Trendyol satıcısı eşleştirme yapmaz: yıllık cari hesap ekstresini ve ür�
 
 Kabul edilmeyen dosya `422` döner: `detail` kullanıcıya gösterilecek Türkçe metin, `code` nedeni (`orders`, `sales_report`, `distribution`, `missing_columns`, `no_sales`, `unreadable`, `not_excel`, `old_excel`, `empty`, `too_big`, `unknown_file`). Önceki dosyalar değişmez.
 
+İki dosya da yüklenince `check` alanı ekstrenin kendi toplamlarını (doğrudan Excel hücrelerinden) kurulan tablolarla karşılaştırır: `matches` ve kullanıcıya gösterilecek `text`. Fark varsa sorular yine açıktır, ama `totals_differ` uyarısı çıkar.
+
+Uyarı kodları (`warnings`): `short_period`, `old_statement`, `different_store`, `unlisted_products`, `unknown_rows` (ekstrede tanımadığımız satır türü), `totals_differ`. Tanınmayan satırı olan dönemin para cevapları da "bu rakam kesin olmayabilir" der. Sunucu kaydına yalnızca türün adı, satır sayısı ve tutarı yazılır; satıcı ya da oturum bilgisi yazılmaz.
+
 Yüklenen Excel saklanmaz; yalnızca okunan sütunlar oturum bitene kadar tutulur. Alıcı adı ve adresi taşıyan sipariş dosyası geri çevrilir.

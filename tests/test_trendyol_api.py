@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
@@ -17,7 +18,7 @@ from src.trendyol_money_table import build_money_table
 from src.trendyol_products import read_products
 from src.trendyol_sales_table import build_sales_table
 from src.trendyol_statement import read_statement
-from src.trendyol_store import StoreEmpty, _read_frame
+from src.trendyol_store import StoreEmpty, TrendyolStore, _log_label, _read_frame, build_tables
 from tests.test_trendyol_products import HEADER as PRODUCT_HEADER, product
 from tests.test_trendyol_statement import HEADER as STATEMENT_HEADER, ROWS, row
 
@@ -218,6 +219,63 @@ class ApiTests(FolderCase):
         texts = {item['code']: item['text'] for item in partial['warnings']}
         self.assertIn('1 ürün', texts['unlisted_products'])
         self.assertNotIn('different_store', texts)
+
+    def ask(self, **arguments):
+        tables = self.app.state.datasets.trendyol.tables(self.context())
+        reply = {'choices': [{'finish_reason': 'tool_calls', 'message': {'content': '', 'tool_calls': [
+            {'id': 'c', 'type': 'function', 'function': {'name': 'query', 'arguments': json.dumps(arguments)}}]}}]}
+        return answer_with_tools('q', tables.path, tables.config, self.now.date(), returns_rule=tables.returns_rule,
+                                 money_path=tables.money_path, present=True, transport=lambda payload: reply)
+
+    def test_the_seller_sees_that_the_totals_match_the_file(self):
+        self.assertIsNone(self.upload(self.statement)['check'])      # tablolar henüz kurulmadı
+        check = self.upload(self.products)['check']
+        self.assertTrue(check['matches'])
+        self.assertIn('1.800,50 TL satış ve 500,50 TL iade', check['text'])
+        self.assertEqual(self.status()['check'], check)
+
+    def test_a_difference_is_shown_and_logged_but_does_not_stop_the_seller(self):
+        def lossy(folder, target):
+            percent, unlisted, totals = build_tables(folder, target)
+            return percent, unlisted, {**totals, 'sales': totals['sales'] - 12.5}
+
+        self.upload(self.products)
+        with (patch('src.trendyol_store.execute', lambda job, *args: lossy(*args) if job is build_tables else job(*args)),
+              self.assertLogs('src.trendyol_store', 'ERROR')):
+            status = self.upload(self.statement)
+        self.assertEqual((status['status'], status['check']['matches']), ('ready', False))
+        self.assertEqual([item['code'] for item in status['warnings']], ['totals_differ'])
+        self.assertIn('satışlarda 12,50 TL', status['warnings'][0]['text'])
+
+    def test_unknown_rows_warn_at_upload_and_in_the_money_answer_of_that_period_only(self):
+        rows = [*STATEMENT_ROWS, row(datetime(2026, 1, 25), 'Yeni Bedel 123456', debit=40),
+                row(datetime(2026, 1, 26), 'Yeni Bedel 123456', credit=10),
+                row(datetime(2026, 2, 21), 'Sıfır Düzeltme')]
+        self.upload(self.products)
+        with self.assertLogs('src.trendyol_store', 'WARNING') as logs:
+            status = self.upload(workbook(self.folder, 'z', STATEMENT_HEADER, rows))
+        self.assertEqual(logs.output[0], 'WARNING:src.trendyol_store:Unknown statement row type: Yeni Bedel #, rows=2, '
+                                         'amount=50.00')
+        self.assertEqual(len(logs.output), 2)
+        self.assertTrue(status['check']['matches'])
+        warning = {item['code']: item['text'] for item in status['warnings']}['unknown_rows']
+        self.assertIn('2 satır var, toplam 50', warning)
+        self.assertIn('Yeni Bedel', warning)
+        january = self.ask(metric='payout', period={'type': 'month', 'month': 1})['text']
+        self.assertIn('tanımadığımız 2 satır var, toplam 50,00 TL; bu rakam kesin olmayabilir', january)
+        self.assertNotIn('Sıfır', warning)
+        commission = self.ask(metric='commission', period={'type': 'month', 'month': 1})['text']
+        self.assertNotIn('Toplam kesin', commission)
+        self.assertIn('Ürünlere dağılımı tahmini', commission)
+        february = self.ask(metric='payout', period={'type': 'month', 'month': 2})['text']
+        self.assertNotIn('tanımadığımız', february)
+        sales = self.ask(metric='sales', period={'type': 'month', 'month': 1})
+        self.assertNotIn('tanımadığımız', sales['text'])
+        self.assertIn('tanımadığımız 2 satır', sales['details'])
+        self.assertIn('sipariş tarihine göre', sales['details'])
+
+    def test_a_log_label_is_one_short_line_without_long_numbers(self):
+        self.assertEqual(_log_label('Bedel\n12345 ' + 'x' * 90), ('Bedel # ' + 'x' * 90)[:60])
 
     def test_sellers_never_see_each_other(self):
         self.upload(self.statement)

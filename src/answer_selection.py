@@ -254,9 +254,9 @@ def _rate_change(frame, period, file, after):
             'after': after, 'before_period': before, 'after_period': period}
 
 
-def _return_table(frame, period, limit=MAX_TABLE_ROWS, group='product', by='sales'):
+def _return_table(frame, period, limit=MAX_TABLE_ROWS, group='product', by='sales', sold_known=True):
     """İade gelen ürünler (kategoriler, şehirler), iade tutarına (by='units': iade adedine) göre: 6'ya kadar hepsi,
-    fazlası ilk 5 + "Diğer"."""
+    fazlası ilk 5 + "Diğer". sold_known=False: iadeler geldikleri güne göre, satılan adet yazılmaz."""
     rows = _in(frame, period['start'], period['end'])
     back = _returned_rows(rows).groupby(group).agg(units=('quantity', 'sum'), sales=('sales', 'sum')).abs()
     if back.empty:
@@ -265,8 +265,8 @@ def _return_table(frame, period, limit=MAX_TABLE_ROWS, group='product', by='sale
     back = back.assign(sold=sold.reindex(back.index, fill_value=0)).rename_axis('product').reset_index()
     back = back.sort_values([by, 'product'], ascending=[False, True])
     line = lambda label, part, products=1: {  # noqa: E731
-        'label': label, 'sold_units': int(part.sold.sum()), 'returned_units': int(part.units.sum()),
-        'returned_sales': _number(part.sales.sum()), 'products': products}
+        'label': label, 'sold_units': int(part.sold.sum()) if sold_known else None,
+        'returned_units': int(part.units.sum()), 'returned_sales': _number(part.sales.sum()), 'products': products}
     if len(back) <= limit:
         return {'type': 'returns', 'rows': [line(row['product'], back.loc[[i]]) for i, row in back.iterrows()]}
     top, rest = back.iloc[:limit - 1], back.iloc[limit - 1:]
@@ -1331,7 +1331,7 @@ def _buttons(kind, state, item, v2_result, note, hidden, figures, frame=None):
     return [{'action': 'show_changed_products'}]
 
 
-def _select_returns(item, v2_result, frame):
+def _select_returns(item, v2_result, frame, by_return_day=False):
     """"Geçen ay kaç ürün iade edildi" (18 Aralık): iade adedi ve tutarı, önceki dönemin iade adedi, iade gelen
     ürünler listesi. Dosyadaki eksi satırlar aracın iade kuralıyla aynı sonucu vermiyorsa eski yol."""
     file = v2_result['coverage']['file']
@@ -1340,6 +1340,9 @@ def _select_returns(item, v2_result, frame):
     if back != _number(item['answer'].get('total', {}).get('value', back)) and 'total' in item['answer']:
         return None
     returned = _returned(frame, period)
+    products = item['answer'].get('products')  # aracın kendi toplamı başka çıktıysa (ör. iade başka işaretli) eski yol
+    if products is not None and abs(sum(p['amount'] for p in products) - (returned['sales'] if returned else 0)) > 0.01:
+        return None
     comparison = None
     before = _previous(period, file)
     if before is not None:
@@ -1348,18 +1351,18 @@ def _select_returns(item, v2_result, frame):
     return Selection.model_validate({
         'kind': 'total', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
         'answer': [{'metric': 'returns', 'value': back}], 'comparison': comparison,
-        'table': _return_table(frame, period) if back else None, 'returned': returned,
+        'table': _return_table(frame, period, sold_known=not by_return_day) if back else None, 'returned': returned,
         'scope': _scope(item), 'buttons': [{'action': 'monthly_rate'}]})
 
 
-def _select_returns_ranking(item, v2_result, frame, state, file):
+def _select_returns_ranking(item, v2_result, frame, state, file, by_return_day=False):
     """"Geçen ay en çok iade gelen ürün hangisi" (19 Aralık): iade adedine göre ürün, kategori ya da şehir; tabloda
     satılan adet, iade adedi ve tutarı."""
     if state != 'ok':
         return None
     group = item['request']['group_by']
     period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
-    table = _return_table(frame, period, group=group, by='units')
+    table = _return_table(frame, period, group=group, by='units', sold_known=not by_return_day)
     if table is None:
         return None
     named = [row for row in table['rows'] if row['products'] == 1]
@@ -1409,15 +1412,16 @@ def _select_return_rate_change(item, v2_result, frame, state, file):
         'scope': _scope(item), 'buttons': [{'action': 'monthly_rate'}]})
 
 
-def select(item, v2_result, frame):
-    """Bir sonucun yuvaları (Selection) ya da kapsam dışıysa None. frame: load_frame'in döndürdüğü tablo."""
+def select(item, v2_result, frame, *, by_return_day=False):
+    """Bir sonucun yuvaları (Selection) ya da kapsam dışıysa None. frame: load_frame'in döndürdüğü tablo.
+    by_return_day: iade sorusunda frame'in iade satırları iadenin geldiği güne yazıldı (returns.frame_by_return_day)."""
     if v2_result is None or v2_result['coverage'] is None or v2_result['state'] == 'unsupported':
         return None
     request, state = item['request'], v2_result['state']
     kind = _kind(request)
     if (item['metric'] == 'returns' and kind == 'total' and state == 'ok'
             and frame is not None and {'date', 'quantity', 'sales', 'product'} <= set(frame.columns)):
-        return _select_returns(item, v2_result, frame)
+        return _select_returns(item, v2_result, frame, by_return_day)
     if kind is None or not _supported(request, frame):
         return None
     if request.get('filters') and not _filtered_ok(kind, item, frame, state):
@@ -1433,7 +1437,7 @@ def select(item, v2_result, frame):
     if _is_profit_changes(request):
         return _select_profit_changes(item, v2_result, frame, state, file)
     if item['metric'] == 'returns' and kind == 'ranking':
-        return _select_returns_ranking(item, v2_result, frame, state, file)
+        return _select_returns_ranking(item, v2_result, frame, state, file, by_return_day)
     if kind == 'breakdown':
         return _select_breakdown(item, v2_result, frame, state, file)
     if _is_rate_series(request, frame):

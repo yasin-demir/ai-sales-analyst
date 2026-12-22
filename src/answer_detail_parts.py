@@ -32,6 +32,11 @@ def _count(value):
     return f'{int(value):,}'.replace(',', '.')
 
 
+def _returned_of(row):
+    sold = f"{_count(row['sold_units'])} satılandan " if row['sold_units'] is not None else ''
+    return f"{sold}{_count(row['returned_units'])} iade"
+
+
 def _month(key):
     return MONTH_NAMES[int(key[5:7]) - 1]
 
@@ -102,10 +107,12 @@ def _list(sel, item, frame, unit, money):
         return bool(rest) and (title, [f'{f.label} · {_tl(f.value, unit)}' for f in rest])
     if kind == 'returns' and item['metric'] == 'returns':  # iadeye göre sıralama (19 Aralık): Diğer'in içi
         group = item['request']['group_by']
-        rest = _rest(table, lambda n: _return_table(frame, period, n, group=group, by='units'), DETAIL_ROWS)
+        known = table.rows[0].sold_units is not None
+        rest = _rest(table, lambda n: _return_table(frame, period, n, group=group, by='units', sold_known=known),
+                     DETAIL_ROWS)
         noun = {'product': 'ürün', 'category': 'kategori', 'region': 'şehir'}[group]
         return rest and (f'Diğer {other} {noun}', [
-            f"{_name(r)} · {_count(r['sold_units'])} satılandan {_count(r['returned_units'])} iade"
+            f"{_name(r)} · {_returned_of(r)}"
             f" · {_tl(r['returned_sales'], unit)}" for r in rest])
     if kind in ('margins', 'returns') and sel.kind == 'ranking':  # oran sıralaması (18 Aralık): sıranın devamı
         by = _rate_rows(_in(frame, period['start'], period['end']), item['metric'])
@@ -131,9 +138,10 @@ def _list(sel, item, frame, unit, money):
             f"{_tl(r['sales'], unit)} satıştan {_tl(abs(r['profit']), unit)} {'zarar' if r['profit'] < 0 else 'kâr'}"
             for r in rest])
     if kind == 'returns':
-        rest = _rest(table, lambda n: _return_table(frame, period, n), DETAIL_ROWS)
+        known = table.rows[0].sold_units is not None
+        rest = _rest(table, lambda n: _return_table(frame, period, n, sold_known=known), DETAIL_ROWS)
         return rest and (title, [
-            f"{_name(r)} · {_count(r['sold_units'])} satılandan {_count(r['returned_units'])} iade"
+            f"{_name(r)} · {_returned_of(r)}"
             + (f", {_price(r['returned_sales'], r['returned_units'], unit)}" if r.get('products', 1) == 1 else '')
             + f" · {_tl(r['returned_sales'], unit)}" for r in rest])
     if kind == 'product_changes' and sel.group in (None, 'product') and sel.comparison is not None:
@@ -281,7 +289,7 @@ def write_details(sel, item, frame, unit, hidden=(), money=None):
         notes.append(MONEY_NOTE)
     elif item['metric'] in ('profit', 'margin') and 'kâr sütunundan' not in said:
         notes.append(PROFIT_NOTE)
-    elif item['metric'] == 'returns' and sel.kind == 'ranking':
+    elif item['metric'] == 'returns' and sel.kind == 'ranking' and sel.table.rows[0].sold_units is not None:
         notes.append(RETURNS_RANK_NOTE)
     if notes:
         parts.append('Notlar:\n' + '\n'.join(f'- {note}' for note in notes))

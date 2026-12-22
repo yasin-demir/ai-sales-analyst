@@ -8,7 +8,7 @@ alıcının adını ve adresini taşır; tanınır tanınmaz geri çevrilir, iç
 
 `read_upload` ayrı bir süreçte çalışır (resources.execute): sonucu ve hatası süreçler arasında taşınabilir olmalı.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 import zipfile
 
@@ -18,7 +18,7 @@ from .date_text import period_words
 from .excel_sheets import SheetError, header_row, text
 from .importing import normalized
 from .trendyol_products import REQUIRED as PRODUCT_HEADERS, read_products
-from .trendyol_statement import HEADERS as STATEMENT_HEADERS, read_statement
+from .trendyol_statement import HEADERS as STATEMENT_HEADERS, read_statement, unknown_types
 
 
 STATEMENT, PRODUCTS = 'statement', 'products'
@@ -61,6 +61,8 @@ class ReadFile:
     rows: int
     first_day: date | None = None
     last_day: date | None = None
+    totals: dict | None = None                    # statement: Excel'in kendi toplamları (file_totals)
+    unknown: list = field(default_factory=list)   # statement: tanınmayan Fiş Türleri (unknown_types)
 
 
 def _check_workbook(path, max_entries, max_bytes):
@@ -128,4 +130,4 @@ def read_upload(path, max_entries, max_bytes):
         raise FileRefused('no_sales', f'Bu ekstrede hiç satış yok ({period_words(statement.first_day, statement.last_day)}'
                                       f'). Satış yaptığınız yılı seçip yeniden indirin.')
     return ReadFile(STATEMENT, movements, len(movements), statement.first_day.date(),
-                    statement.last_day.date())
+                    statement.last_day.date(), statement.totals, unknown_types(movements))

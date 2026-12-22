@@ -9,7 +9,8 @@ hizmet, reklam, ceza, uluslararası, stopaj) ürünü yoktur; satış tablosunun
   Düzey = 'mağaza'  ekstrenin her hareketi (banka ödemeleri hariç), kalemiyle. Mağaza toplamları buradan: kesin.
   Düzey = 'ürün'    product_money'nin ürün satırları (satış, iade, indirim, komisyon, kargo, iade kargosu); bir kısmı
                     tahmini. Ürün ve kategori sıralamaları buradan.
-Sütunlar: Tarih (İşlem Tarihi), Kalem, Tutar (eksi = çıkan), Düzey, Barkod, Ürün, Kategori, Tahmini.
+Sütunlar: Tarih (İşlem Tarihi), Kalem, Tutar (eksi = çıkan), Düzey, Barkod, Ürün, Kategori, Tahmini, Tanınmayan
+(mağaza satırının Fiş Türü tabloda yok).
 Ürün ve Kategori satış tablosuyla aynı kuralla yazılır: filtreler iki tabloda aynı adları bulur.
 """
 from pathlib import Path
@@ -18,10 +19,12 @@ import pandas as pd
 
 from .trendyol_money import _item_keys, product_money
 from .trendyol_sales_table import HEADERS, NOT_LISTED
+from .trendyol_statement import is_unknown
 
 STORE, PRODUCT = 'mağaza', 'ürün'
 COLUMNS = {'date': 'Tarih', 'item': 'Kalem', 'amount': 'Tutar', 'level': 'Düzey', 'product_id': HEADERS['product_id'],
-           'product': HEADERS['product'], 'category': HEADERS['category'], 'estimated': 'Tahmini'}
+           'product': HEADERS['product'], 'category': HEADERS['category'], 'estimated': 'Tahmini',
+           'unknown': 'Tanınmayan'}
 
 
 def build_money_table(movements, products=None, order_lines=None):
@@ -30,11 +33,13 @@ def build_money_table(movements, products=None, order_lines=None):
     counted = keys != 'payout'
     store = pd.DataFrame({'date': movements.loc[counted, 'date'], 'item': keys[counted],
                           'amount': movements.loc[counted, 'amount'], 'level': STORE,
-                          'product_id': movements.loc[counted, 'product_code'], 'estimated': False})
+                          'product_id': movements.loc[counted, 'product_code'], 'estimated': False,
+                          'unknown': is_unknown(movements)[counted]})
 
     lines = product_money(movements, order_lines).lines
     product = pd.DataFrame({'date': lines['date'], 'item': lines['item'], 'amount': lines['amount'],
-                            'level': PRODUCT, 'product_id': lines['group'], 'estimated': lines['estimated']})
+                            'level': PRODUCT, 'product_id': lines['group'], 'estimated': lines['estimated'],
+                            'unknown': False})
 
     frame = pd.concat([store, product], ignore_index=True)
     names = pd.Series(pd.NA, index=frame.index, dtype=object)
@@ -49,6 +54,7 @@ def build_money_table(movements, products=None, order_lines=None):
     frame['date'] = pd.to_datetime(frame['date']).dt.strftime('%Y-%m-%d')
     frame['amount'] = frame['amount'].astype(float).round(2)
     frame['estimated'] = frame['estimated'].astype(bool)
+    frame['unknown'] = frame['unknown'].astype(bool)
     frame = frame.sort_values(['date', 'level'], kind='stable').reset_index(drop=True)
     return frame[list(COLUMNS)].rename(columns=COLUMNS)
 
@@ -62,9 +68,10 @@ def write_money_table(frame, path):
 
 def read_money_table(path):
     """Yazılmış tabloyu iç adlarla geri oku: date (Timestamp), item, amount, level, product_id, product, category,
-    estimated."""
+    estimated, unknown (sütun yoksa hepsi False)."""
     frame = pd.read_csv(path, encoding='utf-8-sig', dtype={COLUMNS['product_id']: str})
     frame = frame.rename(columns={header: name for name, header in COLUMNS.items()})
     frame['date'] = pd.to_datetime(frame['date'], format='%Y-%m-%d')
     frame['estimated'] = frame['estimated'].astype(bool)
+    frame['unknown'] = frame['unknown'].astype(bool) if 'unknown' in frame else False
     return frame

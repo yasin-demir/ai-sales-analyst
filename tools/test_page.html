@@ -136,7 +136,7 @@ function card(sel){
   if(t.type==='margins')return head(badge('margin'),`${sel.kind==='ranking'?'Kâr marjı sıralaması':'Ürünlerin kâr marjı'} · ${p}`)+zeroList(t.rows,r=>r.sales?r.profit/r.sales*100:0,
     v=>(v<0?'−':'')+'%'+num(v,1),r=>`${tl(r.sales)} satıştan ${tl(Math.abs(r.profit))} ${r.profit<0?'zarar':'kâr'}`)+'</div>';
   if(t.type==='returns'){const byCount=sel.kind==='ranking'&&sel.answer[0].metric==='returns';
-  return head(badge('returns'),`${byCount?'En çok iade gelenler':sel.kind==='ranking'?'İade oranı sıralaması':'İade gelen ürünler'} · ${p}`)+plainList(t.rows,r=>byCount?r.returned_units:r.returned_sales,r=>`${r.sold_units} satılandan${(r.products||1)===1?` · tanesi ${tl(r.returned_sales/r.returned_units)}`:''}`,
+  return head(badge('returns'),`${byCount?'En çok iade gelenler':sel.kind==='ranking'?'İade oranı sıralaması':'İade gelen ürünler'} · ${p}`)+plainList(t.rows,r=>byCount?r.returned_units:r.returned_sales,r=>`${r.sold_units==null?'':r.sold_units+' satılandan'}${(r.products||1)===1?`${r.sold_units==null?'':' · '}tanesi ${tl(r.returned_sales/r.returned_units)}`:''}`,
     {barStyle:'background:var(--down);opacity:.6',right:r=>`<div class="right"><span class="pill">${r.returned_units} iade</span><span class="amt">${tl(r.returned_sales)}</span></div>`})+'</div>';}
   if(t.type==='product_changes'){
     const c=sel.comparison;const B=c.before_period,A=c.after_period;

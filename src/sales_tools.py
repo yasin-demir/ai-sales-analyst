@@ -29,7 +29,7 @@ from .period_resolver import (PERIOD_TYPES, UNITS, PeriodError, align_period_yea
                               ensure_question_years_used, is_complete_month, resolve_period_spec)
 from .period_sales import period_sales_answer
 from .presentation import DETAIL_PHRASES, present as present_answer, presentable
-from .query_money import MONEY_METRICS, money_result
+from .query_money import MONEY_METRICS, money_result, unknown_rows
 from .trendyol_money_table import read_money_table
 from .trendyol_sales_table import RETURNS_RULE as TRENDYOL_RETURNS
 from .query_breakdown import BREAKDOWN_LIMIT, MAX_BREAKDOWN, breakdown_trend_answer, grouped_compare_answer
@@ -37,7 +37,7 @@ from .query_filters import FILTER_FIELDS, FilterError, filter_note, resolve_filt
 from .query_rank import SIGNS, ranked_answer
 from .query_ratios import RATIOS, compare_ratios, ratio_answer, ratio_ranked_answer, ratio_trend_answer
 from .query_trend import month_runs, joined, trend_answer
-from .returns import product_returns_answer
+from .returns import counts_by_return_day, frame_by_return_day, product_returns_answer, return_days
 from .summary import summarize as summarize_answer, with_summary
 
 
@@ -519,7 +519,13 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None, mo
     # Para ölçülerinin kayıt tarihleri para tablosundan (işlem tarihi): dosya kapsamı ve "kayıt yok" ona göre.
     money_dates = _money_dates(money_path) if any(call['metric'] in MONEY_METRICS for call in calls) else None
 
+    # "Bu ay kaç iade geldi": iadenin geldiği gün de dosyanın bir kaydıdır, o gün satış olmasa bile.
+    back_dates = (return_days(path, config, returns_rule) if counts_by_return_day(returns_rule)
+                  and any(call['metric'] == 'returns' for call in calls) else [])
+
     def dates_for(call):
+        if call['metric'] == 'returns' and file_dates is not None:
+            return file_dates + back_dates
         return money_dates if call['metric'] in MONEY_METRICS and money_dates is not None else file_dates
 
     def periods_for(call):
@@ -578,8 +584,12 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None, mo
         seen.add(key)
         item = {'metric': call['metric'], 'period': period, 'request': call}
         # v2 durumu için: filtre uygulanmış dönemde kaç kayıt var (0 ise "kayıt yok", dosya dışı değilse)
-        dates = (dates_for(call) if call['metric'] in MONEY_METRICS else
-                 file_dates if not applied else _file_dates(path, scoped))
+        if call['metric'] in MONEY_METRICS or not applied:
+            dates = dates_for(call)
+        else:
+            dates = _file_dates(path, scoped)
+            if dates is not None and back_dates and call['metric'] == 'returns':
+                dates = dates + return_days(path, scoped, returns_rule)
         if dates is not None:
             start, end = date.fromisoformat(period['start']), date.fromisoformat(period['end'])
             item['records_in_period'] = sum(start <= day <= end for day in dates)
@@ -695,7 +705,7 @@ def _asks_missing_city(call, config, returns_rule):
             and ('region' in (call.get('group_by'), call.get('breakdown')) or 'region' in (call.get('filters') or {})))
 
 
-def _city_answer(results, v2, path, config, reference_date, text, money_path):
+def _city_answer(results, v2, path, config, reference_date, text, money_path, returns_rule):
     """Şehir sorusu: dürüst cevap + sorulabilecek bir düğme. Aynı soruda başka hesap da varsa önce onun cevabı.
     Kapsam dışıysa None."""
     rest = [index for index, item in enumerate(results) if item['answer'].get('text') != NO_CITY]
@@ -705,7 +715,7 @@ def _city_answer(results, v2, path, config, reference_date, text, money_path):
         return {'text': NO_CITY, 'buttons': [NO_CITY_BUTTON]}
     others = {**v2, 'results': [v2['results'][index] for index in rest]} if v2 else None
     slotted, error = _slot_answer([results[index] for index in rest], others, path, config, reference_date, text,
-                                  money_path)
+                                  money_path, returns_rule)
     if slotted:
         return {**slotted, 'text': slotted['text'] + '\n\n' + NO_CITY}
     return {'selection_error': error} if error else {}
@@ -894,8 +904,10 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     # v2 zarfı metinden ÖNCE: cümleler sonucun durumuna göre yazılır (dosya dışı, kayıt yok, eksik ayla kıyas).
     # Yalnızca para ölçüleri sorulduysa dosya kapsamı para tablosunun tarihlerinden (işlem tarihi).
     money_only = bool(results) and money_path is not None and all(item['metric'] in MONEY_METRICS for item in results)
-    v2, v2_error = build_v2(question, {'results': results}, config,
-                            _money_dates(money_path) if money_only else _file_dates(path, config))
+    file_dates = _money_dates(money_path) if money_only else _file_dates(path, config)
+    if file_dates and counts_by_return_day(returns_rule) and all(item['metric'] == 'returns' for item in results):
+        file_dates = file_dates + return_days(path, config, returns_rule)
+    v2, v2_error = build_v2(question, {'results': results}, config, file_dates)
     v2_results = v2['results'] if v2 else [None] * len(results)
     texts = [text for text in map(_result_text, results, v2_results) if text]
     text = '\n\n'.join(dict.fromkeys(texts))  # iki şehir sorusunun aynı cevabı bir kez yazılır
@@ -904,11 +916,11 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     if v2_error:
         result['v2_error'] = v2_error
     if present and slots:
-        city = _city_answer(results, v2, path, config, reference_date, text, money_path)
+        city = _city_answer(results, v2, path, config, reference_date, text, money_path, returns_rule)
         if city is not None:
             result.update(city)
             return result
-        slotted, slot_error = _slot_answer(results, v2, path, config, reference_date, text, money_path)
+        slotted, slot_error = _slot_answer(results, v2, path, config, reference_date, text, money_path, returns_rule)
         if slot_error:
             result['selection_error'] = slot_error
         if slotted:
@@ -932,11 +944,25 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     return result
 
 
-def _slot_answer(results, v2, path, config, reference_date, details, money_path=None):
+def _statement_notes(item, money_path, returns_rule):
+    """Trendyol verisinde satış cevabının ayrıntısına: hangi güne göre sayıldı ve dönemde tanınmayan satır var mı."""
+    if returns_rule != TRENDYOL_RETURNS:
+        return []
+    notes = ['İadeler size geldikleri güne göre sayıldı.' if item['metric'] == 'returns' else
+             'Satışlar sipariş tarihine göre sayıldı.']
+    unknown = unknown_rows(read_money_table(money_path), item['period']) if money_path is not None else None
+    if unknown:
+        notes.append(f"Bu dönemde ekstrenizde tanımadığımız {unknown['rows']} satır var; satışla ilgiliyse bu "
+                     f"rakama girmedi.")
+    return notes
+
+
+def _slot_answer(results, v2, path, config, reference_date, details, money_path=None, returns_rule=None):
     """Yuvalı cevap (answer_selection + answer_writer): model metin yazmaz. (alanlar, hata) — kapsam dışıysa alanlar None
     ve çağıran kısa sunuma ya da şablona döner. Seçilmeyen notlar ayrıntının başına yazılır: kaybolmaz."""
     if len(results) == 2 and v2 and len(v2['results']) == 2:
-        return _pair_answer(results, v2, path, config, reference_date, details)
+        return _pair_answer(results, v2, path, config, reference_date, details,
+                            _statement_notes(results[0], money_path, returns_rule))
     if len(results) != 1 or not v2 or len(v2['results']) != 1:
         return None, None
     frame = money = None
@@ -948,15 +974,17 @@ def _slot_answer(results, v2, path, config, reference_date, details, money_path=
             # Süzgeçli soruda seçici süzülmüş satırlarla çalışır (aynı eşleştirme: run_tool_calls'ta çözüldü).
             scoped = (resolve_filters(path, config, results[0]['request']['filters'])[0]
                       if results[0].get('filters') else config)
-            frame = load_frame(path, scoped)
-            selection = select_slots(results[0], v2['results'][0], frame)
+            by_return_day = results[0]['metric'] == 'returns' and counts_by_return_day(returns_rule)
+            frame = (frame_by_return_day(path, scoped, returns_rule) if by_return_day else load_frame(path, scoped))
+            selection = select_slots(results[0], v2['results'][0], frame, by_return_day=by_return_day)
     except ValueError as exc:  # sözleşmeye uymayan seçim bir hatadır: cevap düşmez, eval sayar
         return None, str(exc)
     if selection is None:
         return None, None
     unit = 'TL' if (config.currency or 'TRY') == 'TRY' else config.currency
     written = write_slots(selection, results[0], reference_date, unit)
-    details = _details(selection, results[0], frame, unit, written['hidden'], money, details)
+    hidden = written['hidden'] + (_statement_notes(results[0], money_path, returns_rule) if money is None else [])
+    details = _details(selection, results[0], frame, unit, hidden, money, details)
     return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
             'chart': selection.chart.model_dump(mode='json') if selection.chart else None,
             'table': selection.table.model_dump(mode='json') if selection.table else None,
@@ -964,7 +992,7 @@ def _slot_answer(results, v2, path, config, reference_date, details, money_path=
             'followup_details': {'text': details, 'phrases': list(DETAIL_PHRASES), 'kind': None}}, None
 
 
-def _pair_answer(results, v2, path, config, reference_date, details):
+def _pair_answer(results, v2, path, config, reference_date, details, notes=()):
     """Tek soruda iki ölçü (satış + kâr, kâr + kâr marjı), aynı dönem ve süzgeçle: tek cevap. Değilse (None, None)."""
     order = pair_order([item['metric'] for item in results])
     plain = all(not item['request'].get(key) for item in results
@@ -996,7 +1024,7 @@ def _pair_answer(results, v2, path, config, reference_date, details):
     main = (selections[1] if ranking or order in (('profit', 'margin'), ('units', 'profit'), ('orders', 'profit'))
             else selections[0])
     details = _details(main, ranked[selections.index(main)][0], frame, unit,
-                       written['hidden'], None, details)
+                       [*written['hidden'], *notes], None, details)
     return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
             'chart': main.chart.model_dump(mode='json') if main.chart else None,
             'table': main.table.model_dump(mode='json') if main.table else None,

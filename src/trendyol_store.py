@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 import hashlib
+import logging
 import os
 from pathlib import Path
 import re
@@ -25,11 +26,12 @@ from pydantic import AwareDatetime, Field
 
 from .contracts import ContractModel, Count, PositiveInt
 from .date_text import day_words, period_words
+from .query_money import STORE, _tl, read_money_table
 from .resources import ResourceLimit, execute
 from .trendyol_files import KINDS, LABELS, PRODUCTS, STATEMENT, WHERE, read_upload
 from .trendyol_money_table import build_money_table, write_money_table
 from .trendyol_products import PRODUCT_COLUMNS, RATES, attach_products
-from .trendyol_sales_table import RETURNS_RULE, build_sales_table, sales_config, write_sales_table
+from .trendyol_sales_table import HEADERS, RETURN_DATE, RETURNS_RULE, build_sales_table, sales_config, write_sales_table
 
 
 Kind = Literal['statement', 'products']
@@ -53,8 +55,24 @@ class LoadedFile(ContractModel):
     uploaded_at: AwareDatetime
 
 
+class Totals(ContractModel):
+    """Satış, iade ve banka ödemesi dışındaki her şeyin toplamı (TL; iade ve kesinti eksi)."""
+    rows: Count
+    sales: float
+    returns: float
+    balance: float
+
+
+class UnknownType(ContractModel):
+    label: str
+    rows: PositiveInt
+    amount: float
+
+
 class StoredFile(LoadedFile):
     sha256: str
+    totals: Totals | None = None              # Excel'in kendi toplamları
+    unknown: list[UnknownType] = Field(default_factory=list)
 
 
 class StoreState(ContractModel):
@@ -62,6 +80,7 @@ class StoreState(ContractModel):
     files: dict[Kind, StoredFile] = Field(default_factory=dict)
     matched_sales_percent: float | None = None
     unlisted_products: Count | None = None
+    totals: Totals | None = None              # kurulan tabloların toplamları
 
 
 class MissingFile(ContractModel):
@@ -71,7 +90,14 @@ class MissingFile(ContractModel):
 
 
 class StoreWarning(ContractModel):
-    code: Literal['short_period', 'old_statement', 'different_store', 'unlisted_products']
+    code: Literal['short_period', 'old_statement', 'different_store', 'unlisted_products', 'unknown_rows',
+                  'totals_differ']
+    text: str
+
+
+class TotalsCheck(ContractModel):
+    """Ekstrenin toplamları kurulan tablolarla aynı mı? Farklıysa ayrıca 'totals_differ' uyarısı çıkar."""
+    matches: bool
     text: str
 
 
@@ -84,6 +110,7 @@ class StoreStatus(ContractModel):
     files: list[LoadedFile]
     missing: list[MissingFile]
     warnings: list[StoreWarning]
+    check: TotalsCheck | None = None
 
 
 @dataclass(frozen=True)
@@ -110,7 +137,8 @@ def _read_frame(path, dates=(), numbers=()):
 
 
 def build_tables(folder, target):
-    """İki okunmuş dosyadan satış ve para tablosu. Ayrı süreçte çalışır → (eşleşen satış yüzdesi, listede olmayan ürün)."""
+    """İki okunmuş dosyadan satış ve para tablosu. Ayrı süreçte çalışır → (eşleşen satış yüzdesi, listede olmayan ürün,
+    tabloların toplamları)."""
     folder, target = Path(folder), Path(target)
     movements = _read_frame(folder / 'statement.csv', dates=('date', 'order_date'), numbers=('amount',))
     products = _read_frame(folder / 'products.csv', numbers=RATES)[list(PRODUCT_COLUMNS)]
@@ -118,7 +146,29 @@ def build_tables(folder, target):
     write_money_table(build_money_table(movements, products), target / 'money.csv')
     match = attach_products(movements, products)
     unlisted = match.unmatched[match.unmatched['sales'] > 0]
-    return round(100 * match.matched_sales_share, 1), len(unlisted)
+    return round(100 * match.matched_sales_share, 1), len(unlisted), table_totals(target, len(movements))
+
+
+def table_totals(folder, rows):
+    """Diske yazılmış tabloların toplamları: soruların okuyacağı dosyanın kendisi yeniden okunur."""
+    sales = pd.read_csv(folder / 'sales.csv', encoding='utf-8-sig')
+    back = sales[RETURN_DATE].notna()
+    money = read_money_table(folder / 'money.csv')
+    return {'rows': rows, 'sales': round(float(sales.loc[~back, HEADERS['sales']].sum()), 2),
+            'returns': round(float(sales.loc[back, HEADERS['sales']].sum()), 2),
+            'balance': round(float(money.loc[money['level'] == STORE, 'amount'].sum()), 2)}
+
+
+def _differences(file, tables):
+    """[(ad, fark)]: ekstrenin toplamından en az bir kuruş ayrılanlar."""
+    names = (('sales', 'satışlarda'), ('returns', 'iadelerde'), ('balance', 'hakedişte'))
+    found = [(name, round(getattr(tables, field) - getattr(file, field), 2)) for field, name in names]
+    return [(name, abs(gap)) for name, gap in found if abs(gap) >= 0.01]
+
+
+def _log_label(label):
+    """Kayda geçecek tür adı: tek satır, kısa, uzun numaralar (fatura, sipariş) silinmiş."""
+    return re.sub(r'\d{3,}', '#', ' '.join(label.split()))[:60]
 
 
 class TrendyolStore:
@@ -178,14 +228,16 @@ class TrendyolStore:
             previous = state.files.get(read.kind)
             files = {**state.files, read.kind: StoredFile(
                 kind=read.kind, label=LABELS[read.kind], rows=read.rows, first_day=read.first_day,
-                last_day=read.last_day, uploaded_at=self._clock(), sha256=sha256)}
+                last_day=read.last_day, uploaded_at=self._clock(), sha256=sha256, totals=read.totals,
+                unknown=read.unknown)}
             state = StoreState(files=files)
             for kind in files:
                 if kind != read.kind:
                     shutil.copyfile(folder / f'{kind}.csv', work / f'{kind}.csv')
             if set(files) == set(KINDS):
-                percent, unlisted = execute(build_tables, work, work)
-                state = state.model_copy(update={'matched_sales_percent': percent, 'unlisted_products': unlisted})
+                percent, unlisted, totals = execute(build_tables, work, work)
+                state = state.model_copy(update={'matched_sales_percent': percent, 'unlisted_products': unlisted,
+                                                 'totals': Totals(**totals)})
             (work / 'state.json').write_text(state.model_dump_json(indent=2), encoding='utf-8')
             with self._lock:
                 if self.storage_check is not None:
@@ -194,8 +246,45 @@ class TrendyolStore:
                 folder.mkdir(exist_ok=True)
                 for item in sorted(work.iterdir(), key=lambda path: path.name == 'state.json'):
                     os.replace(item, folder / item.name)
+            self._log(state, files[read.kind])
             return self._status(state, 'replaced' if previous else 'added',
                                 self._added_text(files[read.kind], previous))
+
+    @staticmethod
+    def _log(state, added):
+        """Bizim düzeltmemiz gerekenler sunucu kaydına: tür adı, satır sayısı, tutar. Satıcı ya da oturum yazılmaz."""
+        logger = logging.getLogger(__name__)
+        for item in added.unknown:
+            logger.warning('Unknown statement row type: %s, rows=%d, amount=%.2f', _log_label(item.label), item.rows,
+                           item.amount)
+        gaps = TrendyolStore._gaps(state)
+        if gaps:
+            logger.error('Statement totals differ from the tables: %s', gaps)
+
+    @staticmethod
+    def _gaps(state):
+        """Karşılaştırma yapılamıyorsa (dosyalardan biri eksik) None."""
+        statement = state.files.get(STATEMENT)
+        if statement is None or statement.totals is None or state.totals is None:
+            return None
+        return _differences(statement.totals, state.totals)
+
+    def _check(self, state):
+        gaps = self._gaps(state)
+        if gaps is None:
+            return None
+        if gaps:
+            return TotalsCheck(matches=False, text=self._gap_text(gaps))
+        totals = state.files[STATEMENT].totals
+        found = f'{_tl(totals.sales)} satış ' + (f've {_tl(abs(totals.returns))} iade var' if totals.returns
+                                                 else 'var, hiç iade yok')
+        return TotalsCheck(matches=True, text=(
+            f'Ekstrenizde {found}; bizim hesabımız bununla kuruşu kuruşuna aynı.'))
+
+    @staticmethod
+    def _gap_text(gaps):
+        parts = ', '.join(f'{name} {_tl(gap)}' for name, gap in gaps)
+        return f'Ekstrenizin toplamıyla bizim hesabımız arasında fark var: {parts}. Rakamlar kesin olmayabilir.'
 
     @staticmethod
     def _span(item):
@@ -223,9 +312,9 @@ class TrendyolStore:
         return StoreStatus(
             status='ready' if not missing else 'incomplete' if state.files else 'empty', outcome=outcome,
             message=f'{text} {following}' if text else following,
-            files=[LoadedFile(**state.files[kind].model_dump(exclude={'sha256'})) for kind in KINDS
+            files=[LoadedFile(**state.files[kind].model_dump(exclude={'sha256', 'totals', 'unknown'})) for kind in KINDS
                    if kind in state.files],
-            missing=missing, warnings=self._warnings(state))
+            missing=missing, warnings=self._warnings(state), check=self._check(state))
 
     def _warnings(self, state):
         """Dosyayı geri çevirmeyen ama satıcının bilmesi gereken durumlar."""
@@ -243,6 +332,17 @@ class TrendyolStore:
                 found.append(StoreWarning(code='old_statement', text=(
                     f'Ekstrenizdeki son hareket {day_words(statement.last_day)} tarihli. Daha yeni günler için '
                     f'ekstreyi yeniden indirin.')))
+            unknown = [item for item in statement.unknown if item.amount]  # 0 TL'lik türler rakamı değiştirmez
+            if unknown:
+                names = ', '.join(f'"{item.label}"' for item in unknown[:3])
+                more = ' ve başkaları' if len(unknown) > 3 else ''
+                found.append(StoreWarning(code='unknown_rows', text=(
+                    f'Ekstrenizde tanımadığımız {sum(item.rows for item in unknown)} satır var, toplam '
+                    f'{_tl(sum(item.amount for item in unknown))}: {names}{more}. Hakedişinize kattık, ama '
+                    f'ne olduklarını bilmediğimiz için rakamlar kesin olmayabilir.')))
+        gaps = self._gaps(state)
+        if gaps:
+            found.append(StoreWarning(code='totals_differ', text=self._gap_text(gaps)))
         if state.matched_sales_percent is not None:
             count, percent = state.unlisted_products, state.matched_sales_percent
             if percent < 100 * MATCH_SHARE:

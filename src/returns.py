@@ -83,6 +83,33 @@ def _on_return_day(raw, frame, quality, rule):
     return returned.assign(date=days.loc[returned.index].fillna(returned['date']))
 
 
+def counts_by_return_day(rule):
+    """İadeler satış gününe göre değil, geldikleri güne göre mi sayılıyor?"""
+    return bool(rule) and bool(rule.get('date_column')) and rule.get('event', 'return') == 'return'
+
+
+def frame_by_return_day(path, config, rule):
+    """Hazırlanmış tablo; iade satırlarının 'date' alanı iadenin geldiği gün. Dosya hazır değilse None."""
+    raw = read_input(path, config)
+    quality = prepare(raw, config, require_sales=False)
+    if quality['status'] != 'ready':
+        return None
+    frame = quality['frame'].copy()
+    returned = _on_return_day(raw, frame, quality, _validate_rule(rule))
+    frame.loc[returned.index, 'date'] = returned['date']
+    return frame
+
+
+def return_days(path, config, rule):
+    """İadelerin geldiği günler (date listesi); okunamazsa boş."""
+    try:
+        raw = read_input(path, config)
+        days = pd.to_datetime(raw[rule['date_column']], errors='coerce', format='mixed').dropna()
+    except (OSError, ValueError, KeyError):
+        return []
+    return [day.date() for day in days]
+
+
 def return_day_note(rule):
     """Cevabın hangi tarihe göre sayıldığı (yalnızca iade günü biliniyorsa)."""
     if rule.get('date_column') and rule.get('event', 'return') == 'return':

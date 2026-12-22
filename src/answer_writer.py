@@ -927,6 +927,25 @@ MONEY_RANK = {'commission': 'en çok komisyon kesilen', 'shipping': 'en çok kar
               'discounts': 'en çok indirim yapılan'}
 
 
+ESTIMATED_ITEM = {'commission': 'komisyonu', 'shipping': 'kargoyu', 'discounts': 'indirimi'}
+
+
+def caution_lines(sel, unit):
+    """Rakam kesin değilse söyleyen satırlar (22 Aralık): tahmini ürün payı, ekstrede tanınmayan satırlar."""
+    lines = []
+    if sel.estimated:
+        why = (f'ekstre {ESTIMATED_ITEM.get(sel.answer[0].metric, "bu kesintiyi")} ürün ürün yazmıyor, satışlarınıza '
+               f'göre paylaştırdık.')
+        head = ('Bu tahmini bir hesap' if sel.estimated == 'answer' else
+                'Ürünlere dağılımı tahmini' if sel.unknown_rows is not None else  # toplam da kesin olmayabilir
+                'Toplam kesin, ürünlere dağılımı tahmini')
+        lines.append(f'{head}: {why}')
+    if sel.unknown_rows is not None:
+        lines.append(f'Bu dönemde ekstrenizde tanımadığımız {_count(sel.unknown_rows.rows)} satır var, toplam '
+                     f'{_lira(sel.unknown_rows.amount, unit)}; bu rakam kesin olmayabilir.')
+    return lines
+
+
 def is_money_series(sel):
     return sel.state == 'ok' and sel.kind in ('trend', 'ranking') and sel.answer[0].metric in MONEY_METRICS
 
@@ -1201,9 +1220,15 @@ def _returns_count_lines(sel, today, unit):
     table = sel.table
     if table is not None and table.rows[0].products == 1:
         top = table.rows[0]
-        lines.append(f'En çok iade tutarı {top.label}: {_count(top.sold_units)} taneden '
-                     f'{possessive(top.returned_units)}, {_amount("sales", top.returned_sales, unit)}.')
+        lines.append(f'En çok iade tutarı {top.label}: {_of_sold(top)}, {_amount("sales", top.returned_sales, unit)}.')
     return lines + (return_table_lines(table, unit) if table else [])
+
+
+def _of_sold(row, came=''):
+    """'22 taneden 3'ü'; satılan adet yazılmıyorsa (iadeler geldikleri güne göre) '3 iade'."""
+    if row.sold_units is None:
+        return f'{_count(row.returned_units)} iade'
+    return f'{_count(row.sold_units)} taneden {possessive(row.returned_units)}{came}'
 
 
 def is_new_rate(sel):
@@ -1217,7 +1242,8 @@ def _percent(value):
 def return_table_lines(table, unit):
     """'Döküm Tava · 13 satılan · 2 iade · 1.900 TL'."""
     return [f'{f"{row.label} {row.products} ürün" if row.products > 1 else row.label} · '
-            f'{_count(row.sold_units)} satılan · {_count(row.returned_units)} iade · '
+            f'{f"{_count(row.sold_units)} satılan · " if row.sold_units is not None else ""}'
+            f'{_count(row.returned_units)} iade · '
             f'{_amount("sales", row.returned_sales, unit)}' for row in table.rows]
 
 
@@ -1232,8 +1258,7 @@ def _returns_ranking_lines(sel, request, today, unit):
     top = rows[sel.answer[0].label]
     group = GROUP_WORD.get(request.get('group_by'), 'ürün')
     lines = [f'{_scoped(_when(sel.period, today), sel)} en çok iade gelen {group} {top.label}: '
-             f'{_count(top.sold_units)} taneden {possessive(top.returned_units)} geri geldi, '
-             f'{_amount("sales", top.returned_sales, unit)}.']
+             f'{_of_sold(top, " geri geldi")}, {_amount("sales", top.returned_sales, unit)}.']
     level = [row.label for row in rows.values() if row.returned_units == top.returned_units and row is not top]
     if level:
         lines.append(f'{_joined(level)} da {_count(top.returned_units)} iadeyle aynı sırada.')
@@ -1825,6 +1850,10 @@ def write(sel, item, today, unit='TL'):
         lines = _answer_lines(sel, item['request'], today, unit)
         lines += [line for line in (_comparison_line(sel, today, unit),
                                     sel.note and note_line(sel.note, sel, today, unit)) if line]
+    cautions = caution_lines(sel, unit)  # metnin sonuna, tablo satırlarının önüne
+    if cautions:
+        at = next((i for i, line in enumerate(lines) if ' · ' in line), len(lines))
+        lines = lines[:at] + cautions + lines[at:]
     margin = (is_ratio_answer(sel) or is_rate_ranking(sel) or is_rate_trend(sel) or is_rate_changes(sel)
               or is_breakdown(sel)) and sel.answer[0].metric == 'margin'
     hidden = [note_line(note, sel, today, unit) for note in sel.hidden_notes
