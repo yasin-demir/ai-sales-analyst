@@ -143,6 +143,28 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(len(sent), 1)
 
 
+class QuestionCountTests(unittest.TestCase):
+    """18 Aralık eval #75: model sort_by ile limit'i yazmıyor; sorudaki grup sayısı limit olur."""
+    DROP = {'period': {'type': 'relative_month', 'months_ago': 0},
+            'compare_to': {'type': 'relative_month', 'months_ago': 1}, 'group_by': 'product', 'sort_by': 'drop'}
+
+    def limit(self, question, arguments):
+        reply = model_reply(('sales', arguments))
+        return choose_tools(question, transport=lambda payload: reply)['calls'][0].get('limit')
+
+    def test_count_in_the_question_becomes_the_limit(self):
+        self.assertEqual(self.limit('Geçen aya göre en çok düşen 3 ürün hangisi?', self.DROP), 3)
+
+    def test_no_count_keeps_the_default_and_months_are_not_counts(self):
+        self.assertEqual(self.limit('Geçen aya göre düşen ürünler', self.DROP), 10)
+        ranking = {'period': {'type': 'last_n', 'n': 3, 'unit': 'month'}, 'group_by': 'product'}
+        self.assertEqual(self.limit('Son 3 ayda en çok satan ürünler', ranking), 10)
+
+    def test_totals_get_no_limit(self):
+        self.assertIsNone(self.limit('3 ürün için geçen ay satışım', {'period': {'type': 'relative_month',
+                                                                           'months_ago': 1}}))
+
+
 class AnswerWithToolsTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
@@ -309,6 +331,16 @@ class AnswerWithToolsTests(unittest.TestCase):
                                   'conversation': [{'question': 'soru', 'calls': [],
                                                     'reply': 'Ürün filtresi desteklenmiyor.'}]})
 
+    def test_text_reply_that_lists_what_it_can_do_keeps_only_its_first_sentence(self):
+        """18 Aralık deneme sayfası: 'İptal oranım kaç?' cevabı kurala rağmen desteklenen ölçüleri sayıyordu."""
+        from src.sales_tools import _plain_refusal
+        long = ('İptal oranını hesaplayamıyorum: dosyanızda iptal edilen siparişler yok. Bunun yerine şunları '
+                'sorabilirsiniz:\n- satış\n- kâr\n- iade oranı')
+        self.assertEqual(_plain_refusal(long),
+                         'İptal oranını hesaplayamıyorum: dosyanızda iptal edilen siparişler yok.')
+        ask = 'Hangi ayı soruyorsunuz? Örneğin Kasım ya da Ekim yazabilirsiniz.'
+        self.assertEqual(_plain_refusal(ask), ask)
+
 
 class CliToolsTests(unittest.TestCase):
     def setUp(self):
@@ -335,7 +367,8 @@ class CliToolsTests(unittest.TestCase):
         code, stdout, send = self.run_cli('--tools', '--no-summary', '--output', str(output), reply=reply)
         self.assertEqual(code, 0)
         # Dosya 1 Ekim'de bitiyor: Ekim'in kaydı olan tek günü Eylül'ün aynı günüyle kıyaslanır.
-        self.assertIn("Eylül'ün aynı günlerine (1 Eylül) göre satışınız 10.000 TL (%25) arttı (40.000 TL → 50.000 TL).",
+        self.assertIn("1 Ekim'de Eylül'den öndesiniz: ilk günde 10.000 TL fazla sattınız.\n1 Ekim'de 50.000 TL "
+                      "sattınız.\n1 Eylül'de 40.000 TL satmıştınız.",
                       stdout)
         self.assertIn('tools', send.call_args.args[0])
         self.assertEqual(json.loads(output.read_text(encoding='utf-8'))['status'], 'ok')

@@ -22,6 +22,9 @@ def _amounts(selection):
     values = [f.value for f in selection.answer if f.metric == 'sales' and f.value is not None]
     notes = [selection.note, *selection.hidden_notes] if selection.note else []
     values += [abs(note.value) for note in notes if hasattr(note, 'value')]
+    # Şablonun iki yuva rakamından hesapladığı farklar (17 Aralık: "Kasım'da 18.680 TL artışla toparlandınız")
+    known = [f.value for f in selection.answer if f.metric == 'sales' and f.value is not None]
+    values += [abs(b - a) for a, b in zip(known, known[1:])]
     return {fmt('sales', value, 'TL') for value in values}
 
 
@@ -81,18 +84,25 @@ class SelectionRuleTests(unittest.TestCase):
         self.assert_rejected(self.variant(31, note=loss), 'are the note')
 
     def test_note_is_the_highest_priority_candidate(self):
-        swapped = self.variant(20, note={'type': 'loss', 'label': 'Duvar Saati', 'value': -300},
-                               hidden_notes=[{'type': 'loss', 'label': 'Çaydanlık', 'value': -720}])
+        # #84 (eksik veriyle kıyas): eksik ay notu zararlardan, büyük zarar küçükten önce gelir
+        swapped = self.variant(84, note={'type': 'loss', 'label': 'Duvar Saati', 'value': -1275},
+                               hidden_notes=[{'type': 'missing_months', 'months': ['2026-08']},
+                                             {'type': 'loss', 'label': 'Çaydanlık', 'value': -1960}])
         self.assert_rejected(swapped, 'highest-priority')
-        cause_first = self.variant(20, note={'type': 'change_cause', 'label': 'Avize', 'value': 2200})
+        cause_first = self.variant(84, note={'type': 'change_cause', 'label': 'Avize', 'value': 2200})
         self.assert_rejected(cause_first, 'highest-priority')
+
+    def test_sales_answers_keep_losses_in_the_details(self):
+        loss_first = self.variant(20, note={'type': 'loss', 'label': 'Çaydanlık', 'value': -720},
+                                  hidden_notes=[{'type': 'loss', 'label': 'Duvar Saati', 'value': -300}])
+        self.assert_rejected(loss_first, 'keeps loss notes in the details')
 
     def test_small_loss_is_not_a_note(self):
         self.assert_rejected(self.variant(20, note={'type': 'loss', 'label': 'Vazo', 'value': -50}, hidden_notes=[]),
                              'at least 100')
 
     def test_extremes_follow_from_the_series(self):
-        wrong = {'type': 'extremes', 'highest': '2026-11', 'lowest': '2026-10', 'last_direction': 'up'}
+        wrong = {'type': 'extremes', 'highest': '2026-09', 'lowest': '2026-10', 'last_direction': 'up'}
         self.assert_rejected(self.variant(31, comparison=wrong), 'follow from the series')
 
     def test_chart_follows_the_kind(self):

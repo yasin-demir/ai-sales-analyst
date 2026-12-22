@@ -11,6 +11,7 @@ from eval.golden import CALLS, _month, _transport
 from eval.golden_slots import EXPECTED, expected_selection
 from src.answer_selection import _alternative_compare, load_frame, select
 from src.importing import ImportConfig
+from src.query_filters import resolve_filters
 from src.sales_tools import answer_with_tools
 
 NOVEMBER = {'start': '2026-11-01', 'end': '2026-11-30'}
@@ -40,24 +41,28 @@ class SelectorTests(unittest.TestCase):
             with self.subTest(case=case_id):
                 self.assertEqual(self.selection(calls[0]), expected_selection(case_id))
 
-    def test_comparison_gives_change_pair_chart_and_hides_the_cause_behind_a_loss(self):
+    def test_comparison_gives_change_pair_chart_cause_and_keeps_losses_in_details(self):
+        """17 Aralık kalıbı: kıyas iadeler düşülmeden; soru satış, zarar notları ayrıntıda."""
         got = self.selection({'metric': 'sales', 'period': _month(1), 'compare_to': _month(2)})
         self.assertEqual((got.kind, got.state), ('comparison', 'ok'))
-        self.assertEqual((got.comparison.before, got.comparison.after), (61030, 80070))
+        self.assertEqual((got.comparison.before, got.comparison.after), (65890, 84570))
         self.assertEqual(got.chart.type, 'pair')
-        self.assertEqual((got.note.type, got.note.label), ('loss', 'Çaydanlık'))
+        self.assertEqual((got.note.type, got.note.label, got.note.value), ('change_cause', 'Nevresim Takımı', 15600))
         self.assertEqual([(n.type, n.label) for n in got.hidden_notes],
-                         [('loss', 'Duvar Saati'), ('change_cause', 'Nevresim Takımı')])
-        self.assertEqual([b.action for b in got.buttons], ['show_changed_products'])
+                         [('loss', 'Çaydanlık'), ('loss', 'Duvar Saati')])
+        self.assertEqual([r.label for r in got.table.rows],
+                         ['Nevresim Takımı', 'Avize', 'Masa Lambası', 'Döküm Tava', 'Kahve Fincanı'])
+        self.assertEqual((got.table.total.before_units, got.table.total.after_units), (162, 188))
+        self.assertEqual([b.action for b in got.buttons], ['show_loss_products'])
 
     def test_unequal_periods_compare_with_the_same_days(self):
         """Eval #14: 8 günlük Aralık 30 günlük Kasım'la değil, 1–8 Kasım'la kıyaslanır."""
         got = self.selection({'metric': 'sales', 'period': _month(0), 'compare_to': _month(1)})
         comp = got.comparison
-        self.assertEqual((comp.before, comp.after), (20270, 16690))
+        self.assertEqual((comp.before, comp.after), (22720, 16930))  # iadeler düşülmeden
         self.assertEqual(comp.before_period.model_dump(), {'start': '2026-11-01', 'end': '2026-11-08'})
         self.assertEqual(comp.asked_period.model_dump(), NOVEMBER)
-        self.assertEqual([f.value for f in got.chart.figures], [20270, 16690])
+        self.assertEqual([f.value for f in got.chart.figures], [22720, 16930])
 
     def test_complete_months_of_different_length_are_not_aligned(self):
         got = self.selection({'metric': 'sales', 'period': _month(1), 'compare_to': _month(2)})
@@ -69,11 +74,27 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual([b.action for b in got.buttons], ['upload_file', 'show_period'])
         self.assertEqual(got.buttons[1].period.model_dump(), NOVEMBER)
 
-    def test_month_total_has_no_typical_range_and_a_loss_note(self):
+    def test_month_total_compares_with_the_previous_month_and_names_the_cause(self):
+        """17 Aralık kalıbı: satış iadeler düşülmeden, önceki ayla değişim, en çok artan ürün; zarar ayrıntıda."""
         got = self.selection({'metric': 'sales', 'period': _month(1)})
-        self.assertEqual(([f.value for f in got.answer], got.comparison), ([80070], None))
-        self.assertEqual((got.note.label, got.note.value), ('Çaydanlık', -720))
-        self.assertEqual([b.action for b in got.buttons], ['show_products', 'show_loss_products'])
+        self.assertEqual([f.value for f in got.answer], [84570])
+        self.assertEqual((got.comparison.before, got.comparison.after, got.comparison.before_period.start),
+                         (65890, 84570, '2026-10-01'))
+        self.assertEqual((got.note.type, got.note.label, got.note.value), ('change_cause', 'Nevresim Takımı', 15600))
+        self.assertEqual([(n.label, n.value) for n in got.hidden_notes], [('Çaydanlık', -720), ('Duvar Saati', -300)])
+        self.assertEqual((got.standing, got.returned.units, got.returned.sales), ('best', 11, 4500))
+        self.assertEqual([b.action for b in got.buttons], ['show_loss_products'])
+
+    def test_month_to_date_compares_with_the_same_days_of_the_previous_month(self):
+        got = self.selection({'metric': 'sales', 'period': _month(0)})
+        self.assertEqual((got.comparison.before_period.start, got.comparison.before_period.end, got.comparison.before),
+                         ('2026-11-01', '2026-11-08', 22720))
+        self.assertEqual((got.note.label, got.note.value, got.standing), ('Çaydanlık', -4200, None))
+
+    def test_no_comparison_when_the_previous_month_has_no_records(self):
+        got = self.selection({'metric': 'sales', 'period': {'type': 'month', 'month': 9}})
+        self.assertIsNone(got.comparison)
+        self.assertIsNone(got.note)
 
     def test_profit_ranking_does_not_repeat_shown_losses_as_note(self):
         got = self.selection({'metric': 'profit', 'period': _month(1), 'group_by': 'product', 'order': 'asc',
@@ -85,18 +106,203 @@ class SelectorTests(unittest.TestCase):
 
     def test_money_typical_range_is_rounded_to_two_significant_digits(self):
         got = self.selection({'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 0}})
-        self.assertEqual((got.comparison.low, got.comparison.high), (1100, 3700))
+        # 17 Aralık: tek günde satış iadeler düşülmeden, olağan aralık da öyle (iadelerle 1.100–3.700 TL idi)
+        self.assertEqual((got.comparison.low, got.comparison.high), (1200, 4100))
+
+    def test_one_day_answer_has_sales_before_returns_the_day_table_and_returns(self):
+        got = self.selection({'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 1}})
+        self.assertEqual([(f.metric, f.value) for f in got.answer], [('sales', 1530), ('orders', 4)])
+        self.assertEqual([(r.label, r.units, r.sales, r.returned_units) for r in got.table.rows],
+                         [('Vazo', 3, 780, 0), ('Kahve Fincanı', 5, 600, 1), ('Çerçeve', 1, 150, 0)])
+        self.assertEqual((got.returned.units, got.returned.sales, got.returned.label), (1, 120, 'Kahve Fincanı'))
+
+    def test_day_table_gathers_products_after_the_fifth_into_other(self):
+        got = self.selection({'metric': 'sales', 'period': {'type': 'date', 'month': 11, 'day': 18}})
+        self.assertEqual(len(got.table.rows), 5)  # 5 ürün: "Diğer" yok
+        self.assertIsNone(got.returned)
+
+    def test_return_rate_uses_the_tool_rate_previous_month_and_returned_products(self):
+        got = self.selection({'metric': 'return_rate', 'period': _month(1)})
+        self.assertEqual((got.kind, [(f.metric, f.value) for f in got.answer]),
+                         ('ratio', [('return_rate', 5.9), ('units', 188)]))
+        self.assertEqual((got.comparison.before, got.comparison.before_period.start), (4.3, '2026-10-01'))
+        self.assertEqual((got.returned.units, got.returned.sales), (11, 4500))
+        self.assertEqual([(r.label, r.sold_units, r.returned_units, r.returned_sales) for r in got.table.rows[:2]],
+                         [('Döküm Tava', 13, 2, 1900), ('Vazo', 22, 3, 780)])
+        self.assertEqual((got.table.rows[-1].label, got.table.rows[-1].products), ('Diğer', 2))
+
+    def test_return_rate_comparison_lists_returned_products(self):
+        got = self.selection({'metric': 'return_rate', 'period': _month(1), 'compare_to': _month(2)})
+        self.assertEqual((got.kind, got.comparison.before, got.comparison.after, got.returned.units),
+                         ('comparison', 4.3, 5.9, 11))
+        self.assertEqual(got.table.type, 'returns')
+
+    def test_returns_ranking_orders_by_returned_units(self):
+        got = self.selection({'metric': 'returns', 'period': _month(1), 'group_by': 'product', 'limit': 3})
+        self.assertEqual([(f.label, f.value) for f in got.answer],
+                         [('Vazo', 3), ('Döküm Tava', 2), ('Kahve Fincanı', 2)])
+
+    def test_grouped_profit_comparison_tables_the_group(self):
+        got = self.selection({'metric': 'profit', 'period': _month(1), 'compare_to': _month(2),
+                              'group_by': 'category'})
+        self.assertEqual((got.table.group, got.table.rows[0].label, got.table.rows[-1].label),
+                         ('category', 'Ev Tekstili', 'Mutfak'))
+
+    def test_profit_total_compares_and_lists_losers_first(self):
+        got = self.selection({'metric': 'profit', 'period': _month(1)})
+        self.assertEqual((got.answer[0].value, got.comparison.before), (11855, 8215))
+        self.assertEqual([(r.label, r.units, r.profit) for r in got.table.rows[:3]],
+                         [('Çaydanlık', 18, -720), ('Duvar Saati', 12, -300), ('Nevresim Takımı', 15, 3150)])
+        self.assertEqual((got.note.label, [n.label for n in got.hidden_notes]), ('Çaydanlık', ['Duvar Saati']))
+        self.assertIsNone(got.returned)
 
     def test_shapes_outside_scope_return_none(self):
-        for call in ({'metric': 'margin', 'period': _month(1)},
-                     {'metric': 'sales', 'period': _month(1), 'filters': {'region': ['Ankara']}},
-                     {'metric': 'sales', 'period': _month(1), 'compare_to': _month(2), 'group_by': 'product',
-                      'order': 'desc', 'limit': 5},
-                     # Eval #73: zararda kategori yok (boş sıralama) ve "yalnızca zarardakiler" başlığı yok
-                     {'metric': 'profit', 'period': _month(1), 'group_by': 'category', 'order': 'desc', 'limit': 10,
-                      'only': 'negative'}):
+        # süzgeçli tek gün henüz eski yolda (süzgeçli sıralama 18 Aralık'ta yeni kalıba geçti)
+        for call in ({'metric': 'sales', 'period': {'type': 'relative_day', 'days_ago': 1},
+                      'filters': {'category': ['Mutfak']}},):
             with self.subTest(call=call):
                 self.assertIsNone(self.selection(call))
+
+
+class _ScopedCase(unittest.TestCase):
+    """Seçiciyi uygulamadaki gibi çağırır: süzgeç varsa süzülmüş satırlarla."""
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.path = data.write_dataset(Path(cls.folder.name) / 'eval_data.csv')
+        cls.config = ImportConfig(mapping=dict(data.COLUMNS), mapping_reviewed=True, currency='TRY',
+                                  allow_returns=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def selection(self, call):
+        result = answer_with_tools('q', self.path, self.config, data.TODAY, transport=_transport([call]),
+                                   returns_rule=data.RETURN_RULE)
+        scoped = resolve_filters(self.path, self.config, call.get('filters'))[0]
+        return select(result['results'][0], result['v2']['results'][0], load_frame(self.path, scoped))
+
+
+class FilteredSelectorTests(_ScopedCase):
+    """Süzgeçli sorular (17 Aralık kalıbı): seçici süzülmüş satırlarla çalışır, scope süzgeci taşır."""
+
+    def test_region_total_is_computed_from_the_filtered_rows(self):
+        """Eval #36: Ankara'da Kasım; satış iadeler düşülmeden, önceki ay da Ankara."""
+        got = self.selection({'metric': 'sales', 'period': _month(1), 'filters': {'region': ['Ankara']}})
+        self.assertEqual([(s.field, s.labels) for s in got.scope], [('region', ['Ankara'])])
+        self.assertEqual((got.answer[0].value, got.comparison.before), (13050, 9750))
+        self.assertEqual((got.note.type, got.note.label), ('change_cause', 'Masa Lambası'))
+        self.assertEqual((got.returned.units, got.returned.sales), (1, 450))
+        self.assertIsNone(got.standing)  # süzgeçte "dosyanızdaki en iyi ay" söylenmez
+        self.assertEqual([b.action for b in got.buttons], ['show_orders'])
+
+    def test_single_product_has_no_cause_note_and_offers_orders(self):
+        got = self.selection({'metric': 'units', 'period': _month(1), 'filters': {'product': ['Kahve Fincanı']}})
+        self.assertEqual((got.kind, got.answer[0].value, got.comparison.before), ('count', 31, 50))
+        self.assertIsNone(got.note)
+        self.assertEqual([b.action for b in got.buttons], ['show_orders'])
+
+    def test_filtered_comparison_uses_the_same_days(self):
+        """Eval #40: İzmir'de bu ay geçen aya göre — 1–8 Aralık ile 1–8 Kasım."""
+        got = self.selection({'metric': 'sales', 'period': _month(0), 'compare_to': _month(1),
+                              'filters': {'region': ['İzmir']}})
+        comp = got.comparison
+        self.assertEqual((comp.before, comp.after, comp.before_period.end), (4200, 2820, '2026-11-08'))
+        self.assertEqual(got.scope[0].labels, ['İzmir'])
+
+    def test_filtered_profit_keeps_the_profit_table(self):
+        got = self.selection({'metric': 'profit', 'period': _month(1), 'filters': {'category': ['Mutfak']}})
+        self.assertEqual((got.answer[0].value, got.comparison.before), (2055, 2470))
+        self.assertEqual([r.label for r in got.table.rows], ['Çaydanlık', 'Döküm Tava', 'Kahve Fincanı'])
+
+
+class RatioSelectorTests(_ScopedCase):
+    """Kâr marjı ve ortalama sipariş tutarı (17 Aralık kalıbı)."""
+    def test_margin_uses_sales_after_returns_and_lists_losses(self):
+        """Eval #45: marj = kâr ÷ iadelerden sonra kalan satış; önceki ay; zarar edenler not ve tabloda."""
+        got = self.selection({'metric': 'margin', 'period': _month(1)})
+        self.assertEqual((got.kind, got.answer[0].value, got.comparison.before), ('ratio', 14.81, 13.46))
+        self.assertEqual((got.basis.sales, got.basis.profit), (80070, 11855))
+        self.assertEqual([(n.type, n.label) for n in [got.note, *got.hidden_notes]],
+                         [('loss', 'Çaydanlık'), ('loss', 'Duvar Saati')])
+        self.assertEqual([r.label for r in got.table.rows[:2]], ['Çaydanlık', 'Duvar Saati'])
+        self.assertEqual([b.action for b in got.buttons], ['show_loss_products'])
+
+    def test_average_order_value_is_before_returns(self):
+        """Eval #47: 84.570 TL ÷ 105 sipariş (iadeler düşülmeden); iade ayrı yuvada."""
+        got = self.selection({'metric': 'avg_order_value', 'period': _month(1)})
+        self.assertEqual((got.answer[0].value, got.basis.sales, got.basis.orders), (805.43, 84570, 105))
+        self.assertEqual((got.comparison.before, got.returned.sales), (834.05, 4500))
+        self.assertIsNone(got.table)
+        self.assertEqual([b.action for b in got.buttons], ['show_orders'])
+
+    def test_ratio_comparison_carries_both_bases_and_the_same_days(self):
+        """Eval #48: 8 günlük Aralık, 1–8 Kasım'la."""
+        got = self.selection({'metric': 'avg_order_value', 'period': _month(0), 'compare_to': _month(1)})
+        self.assertEqual((got.kind, got.comparison.before_period.end), ('comparison', '2026-11-08'))
+        self.assertEqual((got.basis.orders, got.before_basis.orders), (24, 31))
+        self.assertEqual(got.chart.type, 'pair')
+
+    def test_filtered_average_order_value(self):
+        got = self.selection({'metric': 'avg_order_value', 'period': _month(1), 'filters': {'region': ['Ankara']}})
+        self.assertEqual((got.basis.sales, got.basis.orders), (13050, 17))
+        self.assertEqual(got.scope[0].labels, ['Ankara'])
+
+    def test_ratio_trend_of_one_month_keeps_the_old_path(self):
+        self.assertIsNone(self.selection({'metric': 'margin', 'period': _month(1), 'group_by': 'month'}))
+
+    def test_order_value_by_city_is_a_ranking_with_orders(self):
+        got = self.selection({'metric': 'avg_order_value', 'period': _month(1), 'group_by': 'region',
+                              'order': 'desc', 'limit': 10})
+        self.assertEqual((got.kind, got.answer[0].label, got.answer[0].value), ('ranking', 'İstanbul', 919.5))
+        self.assertEqual((got.table.rows[0].orders, got.table.rows[0].sales), (20, 18390))
+
+
+class GroupedSelectorTests(_ScopedCase):
+    """19 Aralık: oran sıralaması ve kâr sıralaması kategori ve şehirde, boş taraf, oran kıyası ve oran kırılımı."""
+
+    def test_return_rate_by_category(self):
+        got = self.selection({'metric': 'return_rate', 'period': {'type': 'unspecified'}, 'group_by': 'category',
+                              'order': 'desc', 'limit': 10})
+        self.assertEqual((got.kind, got.answer[0].label, got.answer[0].value), ('ranking', 'Dekorasyon', 5.1))
+        self.assertEqual(got.table.type, 'returns')
+
+    def test_profit_by_city_ranks_cities(self):
+        got = self.selection({'metric': 'profit', 'period': {'type': 'unspecified'}, 'group_by': 'region',
+                              'order': 'desc', 'limit': 10})
+        self.assertEqual([r.label for r in got.table.rows][:2], ['İstanbul', 'Bursa'])
+
+    def test_no_losing_category_lists_all_from_the_weakest(self):
+        got = self.selection({'metric': 'profit', 'period': _month(1), 'group_by': 'category', 'order': 'desc',
+                              'limit': 10, 'only': 'negative'})
+        self.assertEqual([(r.label, r.profit) for r in got.table.rows],
+                         [('Dekorasyon', 1590), ('Mutfak', 2055), ('Aydınlatma', 3660), ('Ev Tekstili', 4550)])
+
+    def test_margin_change_by_category(self):
+        got = self.selection({'metric': 'margin', 'period': _month(1), 'compare_to': _month(2),
+                              'group_by': 'category', 'order': 'desc', 'limit': 10, 'sort_by': 'change'})
+        self.assertEqual((got.table.type, got.table.rose, got.table.fell), ('rate_changes', 2, 2))
+        self.assertEqual((got.table.rows[0].label, got.table.rows[0].before, got.table.rows[0].after),
+                         ('Dekorasyon', 10, 13.7))
+
+    def test_profit_comparison_lists_products_by_change(self):
+        got = self.selection({'metric': 'profit', 'period': _month(1), 'compare_to': _month(2)})
+        self.assertEqual((got.table.type, got.table.rows[0].label, got.table.rows[-1].label),
+                         ('profit_changes', 'Nevresim Takımı', 'Avize'))
+        self.assertNotIn('change_cause', [n.type for n in [got.note, *got.hidden_notes] if n])
+
+    def test_filtered_monthly_profit_keeps_the_missing_month_empty(self):
+        got = self.selection({'metric': 'profit', 'period': {'type': 'last_n', 'n': 6, 'unit': 'month'},
+                              'group_by': 'month', 'filters': {'product': ['Çaydanlık']}})
+        self.assertEqual([f.value for f in got.answer], [-720, -400, None, -520, -720, -720])
+
+    def test_monthly_margin_by_category(self):
+        got = self.selection({'metric': 'margin', 'period': {'type': 'unspecified'}, 'group_by': 'month',
+                              'breakdown': 'category', 'limit': 5})
+        self.assertEqual((got.kind, got.table.metric, got.answer[0].label, got.answer[0].value),
+                         ('breakdown', 'margin', 'Aydınlatma', 19.1))
+        self.assertEqual(got.table.rows[0].values[2], None)  # Ağustos kayıt yok
 
 
 class AlternativeCompareTests(unittest.TestCase):

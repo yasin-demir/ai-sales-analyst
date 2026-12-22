@@ -7,14 +7,17 @@ sayı üretmez, kod çalıştırmaz, kayıt dışı fonksiyon çağıramaz.
 from dataclasses import replace
 from datetime import date
 import json
+import re
 
 from .importing import order_options, parse_source_date, read_input
 from .answer_details import accepts_details, show_details
+from .answer_detail_parts import write_details
 from .answer_package import build_package, package_text
 from .answer_selection import load_frame, select as select_slots
+from .money_selection import select_money
 from .answer_v2 import build as build_v2
 from .answer_v2_text import coverage_notes, insufficient_text, no_records_text, outside_text
-from .answer_writer import write as write_slots
+from .answer_writer import pair_order, write as write_slots, write_pair
 from .contracts_v2 import parse_query_call
 from .insights import build_insights, insight_lines
 from .llm_openrouter import build_payload as _openrouter_payload, send
@@ -28,6 +31,7 @@ from .period_sales import period_sales_answer
 from .presentation import DETAIL_PHRASES, present as present_answer, presentable
 from .query_money import MONEY_METRICS, money_result
 from .trendyol_money_table import read_money_table
+from .trendyol_sales_table import RETURNS_RULE as TRENDYOL_RETURNS
 from .query_breakdown import BREAKDOWN_LIMIT, MAX_BREAKDOWN, breakdown_trend_answer, grouped_compare_answer
 from .query_filters import FILTER_FIELDS, FilterError, filter_note, resolve_filters
 from .query_rank import SIGNS, ranked_answer
@@ -73,6 +77,7 @@ COMPARE_DESCRIPTION = (
     "Yalnızca kullanıcı iki dönemi karşılaştırmak isterse doldur ('geçen aya göre', 'dünle bugün farkı', "
     "'Mart ile Nisan'); karşılaştırılan ÖNCEKİ/ikinci dönemi period ile aynı formda yaz. "
     "'Bu ay geçen aya göre' → period: relative_month months_ago=0, compare_to: relative_month months_ago=1. "
+    "Yeni dönem söylenmeden 'geçen aya göre' denirse de yeni dönem BU AYDIR (months_ago=0). "
     "'Ekim'i Eylül'e göre' → period: month month=10, compare_to: month month=9 (ay adı varsa month tipini kullan). "
     "'Bu ay, geçen ayın aynı günlerine göre' → period: relative_month months_ago=0, compare_to: same_days_last_month. "
     "Karşılaştırma yoksa bu alanı hiç yazma."
@@ -113,12 +118,15 @@ for _money in MONEY_METRICS:
 GROUP_BY = ('product', 'category', 'region', 'month')
 BREAKDOWNS = ('product', 'category', 'region')
 ORDERS = ('desc', 'asc')
-SORTS = ('value', 'change')
+SORTS = ('value', 'change', 'drop', 'rise')
+# Model "düşen ürünler"de yönü (order) ve süzgeci (only) birlikte kurmakta sık yanılıyor (eval #75, #77): tek değer
+# yön ile süzgeci birlikte taşır; çağrı içeride sort_by=change + order + only olur.
+CHANGE_DIRECTIONS = {'drop': ('asc', 'negative'), 'rise': ('desc', 'positive')}
 MAX_LIMIT = 50
 
 METRIC_DESCRIPTION = (
     "Hangi ölçü. sales = satış TUTARI, ciro ('ne kadar sattım', 'kaç liralık', 'en çok satan'). "
-    "units = satılan ürün ADEDİ ('kaç tane', 'kaç ürün/parça sattım'). "
+    "units = satılan ürün ADEDİ ('kaç tane', 'kaç ürün/parça sattım'); 'en çok satan' units değil sales. "
     "profit = kâr veya zarar ('ne kadar kazandım', 'kârım ne', 'zarar ettiren', 'kâr getiren'). "
     "returns = iade edilen ürünler, iade adedi ve tutarı (oran için return_rate). "
     "orders = SİPARİŞ sayısı ('kaç sipariş'). "
@@ -132,7 +140,8 @@ METRIC_DESCRIPTION = (
 )
 GROUP_BY_DESCRIPTION = (
     "Yalnızca kullanıcı ürün, kategori, bölge veya ay BAZINDA döküm/sıralama isterse yaz: "
-    "'en çok satan ürünler' → product, 'kategorilere göre satış' → category, 'bölgelere göre' → region, "
+    "'en çok satan ürünler' → product, 'kategorilere göre satış' → category, 'bölgelere göre', 'hangi şehirde' → "
+    "region, "
     "'aylık satış trendi', 'ay ay kâr', 'satışlarım aylara göre nasıl gidiyor' → month. "
     "Tek bir toplam soruluyorsa hiç yazma. Ürün/kategori bazında iki dönem karşılaştırması ('ürünlerin satışı geçen "
     "aya göre nasıl değişti') için group_by=product ve compare_to birlikte yazılır."
@@ -158,16 +167,18 @@ ONLY_DESCRIPTION = (
     "Yalnızca group_by (ay hariç) ile ve kullanıcı listeyi açıkça süzmek isterse yaz. negative = yalnızca zararda / "
     "eksi olanlar, positive = yalnızca kârda / artı olanlar. 'Sadece zarar eden ürünleri listele', 'zararda olan "
     "kategoriler hangileri' → metric=profit, group_by=product/category, only=negative. 'Kâr eden bölgeler' → "
-    "only=positive. sort_by=change ile farka uygulanır: 'geçen aya göre satışı düşen ürünler' → only=negative, "
-    "'artan ürünler' → only=positive."
+    "only=positive. düşen/artan ürünler için only değil sort_by=drop/rise yaz."
 )
 SORT_BY_DESCRIPTION = (
     "Yalnızca group_by (ay hariç) ve compare_to BİRLİKTE yazıldığında: value = yeni dönemin değerine göre sırala "
-    "(varsayılan, yazma), change = iki dönem arasındaki FARKA göre sırala. 'Geçen aya göre en çok düşen 5 ürün' → "
-    "sort_by=change, order=asc, limit=5. 'Ekim'e göre en çok artan kategoriler' → sort_by=change, order=desc."
+    "(varsayılan, yazma). drop = yalnızca DÜŞENLER, en çok düşen önce; rise = yalnızca ARTANLAR, en çok artan önce; "
+    "change = iki yön birlikte, farka göre. drop ve rise ile order ve only yazma. 'Geçen aya göre en çok düşen 5 "
+    "ürün' → sort_by=drop, limit=5 (sayıyı limit'e yaz). 'Ekim'e göre Kasım'da satışı düşen ürünler' → sort_by=drop. 'Ekim'e göre en çok "
+    "artan kategoriler' → sort_by=rise. 'Ürünlerim geçen aya göre nasıl değişti' → sort_by=change."
 )
 LIMIT_DESCRIPTION = (
-    "Yalnızca group_by (ay hariç) veya breakdown ile, kaç ürün/grup: 'en çok satan 5 ürün' → 5. Sayı söylenmediyse "
+    "Yalnızca group_by (ay hariç) veya breakdown ile, kaç ürün/grup: 'en çok satan 5 ürün' → 5, 'en çok düşen 3 ürün' "
+    "→ 3 (sort_by ile de). Sayı söylenmediyse "
     "yazma (sıralamada 10, breakdown'da 5 gösterilir)."
 )
 
@@ -212,10 +223,13 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
 - Aylık seyir ürün/kategori/bölge bazında ayrı ayrı isteniyorsa group_by=month ve breakdown kullan
   ('en çok satan 3 ürünün aylık trendi' dahil: group_by=month, breakdown=product, limit=3).
 - Ürün/kategori/bölge bazında iki dönem karşılaştırmasında group_by ile compare_to'yu aynı çağrıda yaz.
-  'En çok düşen/artan ürünler' gibi değişime göre sıralamada sort_by=change ekle (düşen → order=asc).
+  Düşen ürünler → sort_by=drop ('en çok düşen 3 ürün' → sort_by=drop, limit=3); artanlar → sort_by=rise.
+  Yalnızca 'geçen aya göre' denip yeni dönem söylenmediyse yeni dönem bu aydır (months_ago=0, compare_to months_ago=1).
+- 'En çok satan ürün' satış tutarıdır (metric=sales); adet yalnızca 'kaç tane', 'adetçe' denirse (units).
 - 'Sadece zarar eden ürünler' gibi yalnızca zararda/kârda olanlar istenirse only kullan.
 - Belirli bir ürün, kategori veya bölge (şehir) sorulursa filters kullan; adı kullanıcının yazdığı gibi yaz,
-  dosyadaki karşılığını araç bulur.
+  dosyadaki karşılığını araç bulur. filters group_by'ın yerini tutmaz: 'Masa lambası en çok hangi şehirde
+  satıyor' → filters ve group_by=region birlikte.
 - Oran sorularında oran ölçüsünü seç: kâr marjı → margin, ortalama sipariş/sepet tutarı → avg_order_value,
   iade oranı → return_rate. 'Kâr' tutarı soruluyorsa profit, yüzdesi soruluyorsa margin.
 - Pazaryerinin kestiği ve ödediği paralar için para ölçülerini seç: hesaba yatan / elde kalan para → payout,
@@ -223,8 +237,9 @@ SYSTEM_PROMPT = """Sen bir satış analiz asistanısın. Kullanıcının sorusun
   reklam, ceza → store_fees. Kazanç ve kâr açıkça soruluyorsa ('ne kadar kazandım', 'kârım', 'kâr ettim mi')
   profit seç. 'Elime ne geçti', 'bana ne kaldı' gibi kâr kelimesi geçmeyen sorular payout'tur; cevap bunun kâr
   olmadığını kendisi söyler.
-- Tahmin, iptal oranı, dönüşüm oranı gibi aracın kapsamadığı isteklerde araç çağırma; bunun desteklenmediğini
-  kısaca söyle.
+- Tahmin, iptal oranı, dönüşüm oranı gibi aracın kapsamadığı isteklerde araç çağırma; bunun hesaplanamadığını
+  tek cümleyle, nedeniyle ve 'siz' diye söyle (ör. 'İptal oranını hesaplayamıyorum: dosyanızda iptal edilen
+  siparişler yok.'). Desteklenen ölçüleri sayma.
 """
 # Yalnızca geçmiş varsa eklenir. Tek soruluk isteklerde bu satırlar modeli eksik bağlam aramaya itiyor: 10 Aralık 2026
 # denemesinde her istekte gönderildiğinde tek soruların çoğu araçsız ve boş döndü (eval 45/83); yalnızca geçmişle
@@ -355,10 +370,12 @@ def _query_call(arguments):
             if only not in SIGNS:
                 raise invalid()
             call['only'] = only
-        if sort_by not in SORTS or (sort_by == 'change' and 'compare_to' not in call):
+        if sort_by not in SORTS or (sort_by != 'value' and 'compare_to' not in call):
             raise invalid()  # fark ancak iki dönem varsa hesaplanır
-        if sort_by == 'change':
-            call['sort_by'] = sort_by
+        if sort_by in CHANGE_DIRECTIONS:
+            call['order'], call['only'] = CHANGE_DIRECTIONS[sort_by]
+        if sort_by != 'value':
+            call['sort_by'] = 'change'
     filters = _filters(_json_object(arguments.get('filters')), invalid)
     if filters:
         call['filters'] = filters
@@ -409,6 +426,32 @@ def _json_object(value):
     return value
 
 
+# Soruda açıkça söylenen grup sayısı: 'en çok düşen 3 ürün', 'ilk 5 şehir'. Model sort_by ile birlikte limit'i
+# yazmayı sürekli unutuyor (eval #75, 18 Aralık 2026: üç denemede üçünde 10 geldi); sayı sorudan alınır.
+QUESTION_COUNT = re.compile(r'\b(\d{1,2})\s+(?:ürün|kategori|bölge|şehir|il)\b', re.I)
+
+
+def question_count(question):
+    """Soruda tek bir grup sayısı varsa o sayı (1–50), yoksa ya da birden çoksa None."""
+    found = {int(n) for n in QUESTION_COUNT.findall(question)}
+    return found.pop() if len(found) == 1 and 1 <= min(found) <= MAX_LIMIT else None
+
+
+_WHICH_CITY = re.compile(r'\bhangi\s+(?:şehir|şehr|bölge|il(?:de|den|e|ler\w*)?\b)', re.I)
+
+
+def _keep_city_grouping(question, calls):
+    """'Masa lambası en çok hangi şehirde satıyor?' (22 Aralık): model ürün süzgecini yazınca group_by'ı bazen atlıyor
+    (12 denemede 5). Tek ve gruplanmamış çağrıda soru 'hangi şehir' diyorsa sıralama şehre göredir."""
+    if len(calls) != 1 or not _WHICH_CITY.search(question):
+        return
+    call = calls[0]
+    if any(call.get(key) for key in ('group_by', 'breakdown', 'compare_to')) or 'region' in (call.get('filters') or {}):
+        return
+    call.update(group_by='region', order='asc' if re.search(r'\ben az\b', question, re.I) else 'desc',
+                limit=10)  # _query_call'ın varsayılanı
+
+
 def choose_tools(question, *, model=None, transport=None, history=()):
     """Soruyu modele gönder ve doğrulanmış araç seçimini döndür. transport testlerde sahte cevap verir.
 
@@ -427,10 +470,14 @@ def choose_tools(question, *, model=None, transport=None, history=()):
         # Bozuk argüman JSON'u gibi hatalar genelde tek seferlik (bir sağlayıcının parser'ı). Bir kez daha sor;
         # ikinci cevap da geçersizse hata kullanıcıya gider ve hiçbir araç çalışmaz.
         choice = parse_tool_calls(transport(payload))
+    _keep_city_grouping(question, choice['calls'])
+    count = question_count(question)
     for call in choice['calls']:
         for field in ('period', 'compare_to'):
             if field in call:
                 call[field] = align_period_years(context, call[field])
+        if count is not None and 'limit' in call:
+            call['limit'] = min(count, MAX_BREAKDOWN if 'breakdown' in call else MAX_LIMIT)
     if choice['calls']:
         forms = [call[field] for call in choice['calls'] for field in ('period', 'compare_to') if field in call]
         ensure_question_years_used(question, forms)
@@ -475,10 +522,20 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None, mo
     def dates_for(call):
         return money_dates if call['metric'] in MONEY_METRICS and money_dates is not None else file_dates
 
-    periods = [(_whole_file_period(dates_for(call), reference_date), None) if _is_undated_ranking(call)
-               else _ordered_pair(call, reference_date) for call in calls]
+    def periods_for(call):
+        if _is_undated_ranking(call):
+            return _whole_file_period(dates_for(call), reference_date), None
+        try:
+            return _ordered_pair(call, reference_date)
+        except PeriodError:
+            if not _asks_missing_city(call, config, returns_rule):
+                raise
+            return _whole_file_period(file_dates, reference_date), None  # cevaplanamayacak soruda dönem sorulmaz
+
+    periods = [periods_for(call) for call in calls]
     # Filtreler de hesaptan önce çözülür: dosyada olmayan bir ad FilterError ile kullanıcıya sorulur.
-    scopes = [resolve_filters(path, config, call.get('filters')) for call in calls]
+    scopes = [(config, {}) if _asks_missing_city(call, config, returns_rule)
+              else resolve_filters(path, config, call.get('filters')) for call in calls]
 
     def run(call, period, config):
         bounds = {'start': period['start'], 'end': period['end']}
@@ -536,6 +593,13 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None, mo
             item['breakdown'] = call['breakdown']
         if applied:
             item['filters'] = applied
+        if _asks_missing_city(call, config, returns_rule):
+            item['answer'] = {'status': 'unavailable', 'text': NO_CITY}
+            item['unsupported'] = 'missing_field'
+            if previous is not None:
+                item['compare_to'] = previous
+            results.append(item)
+            continue
         limit_text = _order_format_limit(call, config)
         if limit_text:
             # Dosyanın sipariş biçimi bu hesabı desteklemiyor: yanlış rakam yerine nedenini ve sorulabileni söyle.
@@ -617,6 +681,36 @@ def _safe_package(item, path, config, reference_date, returns_rule, file_period=
         return []
 
 
+# Trendyol ekstresinde alıcının şehri yok (altın cevap 16a). Dağılım dosyası okunmaya başlayınca bu cevap kalkar.
+NO_CITY = ('Trendyol ekstresinde müşterinin şehri yok, o yüzden bunu göremiyorum.\n'
+           "Bu özellik yakında: Trendyol'un 90 günlük dağılım dosyasıyla şehirleri yaklaşık olarak göstereceğim.")
+NO_CITY_BUTTON = 'Geçen ay en çok satanlar'
+
+
+def _asks_missing_city(call, config, returns_rule):
+    """Trendyol tablosunda şehre göre döküm, kırılım ya da süzgeç istenmiş; tabloda şehir yok. Para ölçüleri dışarıda:
+    şehir başına komisyon dağılım dosyasında da olmayacak, query_money "yakında" demeden kendi cevabını verir."""
+    return (returns_rule == TRENDYOL_RETURNS and 'region' not in config.mapping
+            and call['metric'] not in MONEY_METRICS
+            and ('region' in (call.get('group_by'), call.get('breakdown')) or 'region' in (call.get('filters') or {})))
+
+
+def _city_answer(results, v2, path, config, reference_date, text, money_path):
+    """Şehir sorusu: dürüst cevap + sorulabilecek bir düğme. Aynı soruda başka hesap da varsa önce onun cevabı.
+    Kapsam dışıysa None."""
+    rest = [index for index, item in enumerate(results) if item['answer'].get('text') != NO_CITY]
+    if len(rest) == len(results):
+        return None
+    if not rest:
+        return {'text': NO_CITY, 'buttons': [NO_CITY_BUTTON]}
+    others = {**v2, 'results': [v2['results'][index] for index in rest]} if v2 else None
+    slotted, error = _slot_answer([results[index] for index in rest], others, path, config, reference_date, text,
+                                  money_path)
+    if slotted:
+        return {**slotted, 'text': slotted['text'] + '\n\n' + NO_CITY}
+    return {'selection_error': error} if error else {}
+
+
 def _order_format_limit(call, config):
     """Dosyanın sipariş biçimiyle henüz doğru hesaplanamayan bir istekse kullanıcıya gösterilecek metin, yoksa None.
 
@@ -653,7 +747,7 @@ def _whole_file_period(file_dates, reference_date):
     """Dosyadaki ilk kayıttan son kayda (en geç bugün) uzanan dönem. Tarih okunamazsa kullanıcıya sorulur."""
     past = [day for day in file_dates or () if day <= reference_date]
     if not past:
-        raise PeriodError('Dosyada bugüne kadar tarihli kayıt bulamadım. Hangi dönemi soruyorsun? '
+        raise PeriodError('Dosyada bugüne kadar tarihli kayıt bulamadım. Hangi dönemi soruyorsunuz? '
                           'Örneğin: bu ay, geçen ay, Mart 2025.')
     return {'start': min(past).isoformat(), 'end': max(past).isoformat(), 'rule': 'whole_file'}
 
@@ -778,7 +872,7 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
         return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
                          'conversation': _turn(history, question, [], text)}, question, config, path, 'period')
     if not choice['calls']:
-        text = choice['text'] or 'Hangi dönemi ve hangi ölçüyü istediğini biraz daha açar mısın?'
+        text = _plain_refusal(choice['text']) or 'Hangi dönemi ve hangi ölçüyü istediğinizi biraz daha açar mısınız?'
         return _with_v2({'status': 'needs_clarification', 'tool_calls': [], 'text': text,
                          'conversation': _turn(history, question, [], text)}, question, config, path, 'other')
     try:
@@ -787,9 +881,14 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     except (PeriodError, FilterError) as exc:
         # Dönem yok, geçersiz veya gelecekte: başka bir dönemin rakamını göstermek yerine kullanıcıya sor.
         # Filtre mesajı dosyadaki adları içerebilir; modele yalnızca 'açıklama istendi' gider.
-        return _with_v2({'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc),
-                         'conversation': _turn(history, question, choice['calls'], RESULT_ASKED)}, question, config,
-                        path, 'filter' if isinstance(exc, FilterError) else 'period')
+        asked = _with_v2({'status': 'needs_clarification', 'tool_calls': choice['calls'], 'text': str(exc),
+                          'conversation': _turn(history, question, choice['calls'], RESULT_ASKED)}, question, config,
+                         path, 'filter' if isinstance(exc, FilterError) else 'period')
+        options = None if isinstance(exc, FilterError) else _period_options(choice['calls'], path, config,
+                                                                           reference_date)
+        if options:
+            asked['period_options'] = options
+        return asked
     statuses = {item['answer'].get('status') for item in results}
     status = 'ok' if statuses <= {'ok'} else 'partial' if 'ok' in statuses else 'unavailable'
     # v2 zarfı metinden ÖNCE: cümleler sonucun durumuna göre yazılır (dosya dışı, kayıt yok, eksik ayla kıyas).
@@ -798,13 +897,18 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     v2, v2_error = build_v2(question, {'results': results}, config,
                             _money_dates(money_path) if money_only else _file_dates(path, config))
     v2_results = v2['results'] if v2 else [None] * len(results)
-    text = '\n\n'.join(text for text in map(_result_text, results, v2_results) if text)
+    texts = [text for text in map(_result_text, results, v2_results) if text]
+    text = '\n\n'.join(dict.fromkeys(texts))  # iki şehir sorusunun aynı cevabı bir kez yazılır
     result = {'status': status, 'tool_calls': choice['calls'], 'results': results, 'text': text,
               'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN), 'v2': v2}
     if v2_error:
         result['v2_error'] = v2_error
     if present and slots:
-        slotted, slot_error = _slot_answer(results, v2, path, config, reference_date, text)
+        city = _city_answer(results, v2, path, config, reference_date, text, money_path)
+        if city is not None:
+            result.update(city)
+            return result
+        slotted, slot_error = _slot_answer(results, v2, path, config, reference_date, text, money_path)
         if slot_error:
             result['selection_error'] = slot_error
         if slotted:
@@ -828,25 +932,149 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     return result
 
 
-def _slot_answer(results, v2, path, config, reference_date, details):
+def _slot_answer(results, v2, path, config, reference_date, details, money_path=None):
     """Yuvalı cevap (answer_selection + answer_writer): model metin yazmaz. (alanlar, hata) — kapsam dışıysa alanlar None
     ve çağıran kısa sunuma ya da şablona döner. Seçilmeyen notlar ayrıntının başına yazılır: kaybolmaz."""
+    if len(results) == 2 and v2 and len(v2['results']) == 2:
+        return _pair_answer(results, v2, path, config, reference_date, details)
     if len(results) != 1 or not v2 or len(v2['results']) != 1:
         return None, None
+    frame = money = None
     try:
-        selection = select_slots(results[0], v2['results'][0], load_frame(path, config))
+        if results[0]['metric'] in MONEY_METRICS:  # para ölçüleri ekstrenin para tablosundan
+            money = read_money_table(money_path) if money_path is not None else None
+            selection = select_money(results[0], v2['results'][0], money)
+        else:
+            # Süzgeçli soruda seçici süzülmüş satırlarla çalışır (aynı eşleştirme: run_tool_calls'ta çözüldü).
+            scoped = (resolve_filters(path, config, results[0]['request']['filters'])[0]
+                      if results[0].get('filters') else config)
+            frame = load_frame(path, scoped)
+            selection = select_slots(results[0], v2['results'][0], frame)
     except ValueError as exc:  # sözleşmeye uymayan seçim bir hatadır: cevap düşmez, eval sayar
         return None, str(exc)
     if selection is None:
         return None, None
     unit = 'TL' if (config.currency or 'TRY') == 'TRY' else config.currency
     written = write_slots(selection, results[0], reference_date, unit)
-    if written['hidden']:
-        details = 'Diğer notlar:\n' + '\n'.join(f'- {line}' for line in written['hidden']) + '\n\n' + details
+    details = _details(selection, results[0], frame, unit, written['hidden'], money, details)
     return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
             'chart': selection.chart.model_dump(mode='json') if selection.chart else None,
+            'table': selection.table.model_dump(mode='json') if selection.table else None,
             'selection': selection.model_dump(mode='json'), 'next_analysis': 'answer_details',
             'followup_details': {'text': details, 'phrases': list(DETAIL_PHRASES), 'kind': None}}, None
+
+
+def _pair_answer(results, v2, path, config, reference_date, details):
+    """Tek soruda iki ölçü (satış + kâr, kâr + kâr marjı), aynı dönem ve süzgeçle: tek cevap. Değilse (None, None)."""
+    order = pair_order([item['metric'] for item in results])
+    plain = all(not item['request'].get(key) for item in results
+                for key in ('compare_to', 'group_by', 'breakdown'))
+    requests = [item['request'] for item in results]
+    ranking = (order == ('sales', 'profit') and all(r.get('group_by') == 'product' for r in requests)
+               and not any(r.get(key) for r in requests for key in ('compare_to', 'breakdown', 'only'))
+               and len({(r.get('limit'), r.get('order', 'desc')) for r in requests}) == 1)  # iki sıralama (18 Aralık)
+    plain = plain or ranking
+    same = (results[0]['period']['start'], results[0]['period']['end'], results[0]['request'].get('filters')) == (
+        results[1]['period']['start'], results[1]['period']['end'], results[1]['request'].get('filters'))
+    if order is None or not plain or not same:
+        return None, None
+    ranked = sorted(zip(results, v2['results']), key=lambda pair: order.index(pair[0]['metric']))
+    scoped = (resolve_filters(path, config, results[0]['request']['filters'])[0]
+              if results[0].get('filters') else config)
+    frame = load_frame(path, scoped)
+    try:
+        selections = [select_slots(item, v2_item, frame) for item, v2_item in ranked]
+    except ValueError as exc:
+        return None, str(exc)
+    if any(sel is None or sel.state != 'ok' for sel in selections):
+        return None, None
+    unit = 'TL' if (config.currency or 'TRY') == 'TRY' else config.currency
+    written = write_pair(*selections, reference_date, unit)
+    if written is None:
+        return None, None
+    # tablosu cevapta olan: kâr + marjda marj; adet/sipariş + kârda kâr listesi (satırda adet var)
+    main = (selections[1] if ranking or order in (('profit', 'margin'), ('units', 'profit'), ('orders', 'profit'))
+            else selections[0])
+    details = _details(main, ranked[selections.index(main)][0], frame, unit,
+                       written['hidden'], None, details)
+    return {'text': written['text'], 'buttons': written['buttons'], 'details': details,
+            'chart': main.chart.model_dump(mode='json') if main.chart else None,
+            'table': main.table.model_dump(mode='json') if main.table else None,
+            'selection': main.model_dump(mode='json'),
+            'selections': [sel.model_dump(mode='json') for sel in selections], 'next_analysis': 'answer_details',
+            'followup_details': {'text': details, 'phrases': list(DETAIL_PHRASES), 'kind': None}}, None
+
+
+OPTION_PERIODS = (('Bu ay', {'type': 'relative_month', 'months_ago': 0}),
+                  ('Geçen ay', {'type': 'relative_month', 'months_ago': 1}),
+                  ('Son 3 ay', {'type': 'last_n', 'n': 3, 'unit': 'month'}),
+                  ('Bu yıl', {'type': 'year_to_date'}))
+
+
+def _period_options(calls, path, config, reference_date):
+    """Dönemsiz "Ne kadar sattım?" (18 Aralık): dört dönem ve rakamları, kullanıcı birini seçsin. Rakam yeni kalıbın
+    toplamıyla aynı (satış, adet, sipariş iadeler düşülmeden; kâr iadeler düşülmüş). Dosyada kaydı olmayan dönem
+    yazılmaz; tek sorulu, süzgeçsiz sayı ve tutar soruları dışında None."""
+    from .answer_selection import _before_returns, _in, _number
+    if len(calls) != 1:
+        return None
+    call = calls[0]
+    if ((call.get('period') or {}).get('type') != 'unspecified' or call.get('metric') not in ('sales', 'units',
+                                                                                               'orders', 'profit')
+            or any(call.get(key) for key in ('group_by', 'compare_to', 'filters', 'breakdown'))):
+        return None
+    try:
+        frame = load_frame(path, config)
+    except (ValueError, KeyError, OSError):
+        return None
+    if frame is None or 'date' not in frame or (call['metric'] == 'profit' and 'profit' not in frame):
+        return None
+    options, first = [], str(frame['date'].min())[:10]
+    for label, spec in OPTION_PERIODS:
+        span = resolve_period_spec(spec, reference_date)
+        start, end = max(span['start'].isoformat(), first), span['end'].isoformat()  # dosyanın başından önce yok
+        rows = _in(frame, start, end)
+        if rows.empty:
+            continue
+        options.append({'label': label, 'period': spec, 'span': {'start': start, 'end': end},
+                        'metric': call['metric'], 'value': _number(_before_returns(rows, call['metric']))})
+    return options or None
+
+
+_OFFER_WORDS = ('yardımcı olabil', 'sorabilirsiniz', 'hesaplayabilirim', 'bakabilirim', 'gösterebilirim',
+                'şunları', 'desteklenen', 'yapabileceklerim')
+_FIRST_SENTENCE = re.compile(r'^(.{20,}?[.!?])(?:\s|$)', re.S)
+
+
+def _plain_refusal(text):
+    """Araçsız cevap tek cümle (18 Aralık: model 'desteklenen ölçüleri sayma' kuralına her zaman uymuyor): metin
+    bir liste ya da 'şunları sorabilirsiniz' gibi bir teklifle devam ediyorsa yalnızca ilk cümle kalır. Soru soran
+    netleştirme metinleri (tek paragraf, liste yok) olduğu gibi kalır."""
+    if not text:
+        return text
+    text = text.strip()
+    lines = text.splitlines()
+    listed = any(re.match(r'\s*(?:[-•*]|\d+[.)])\s', line) for line in lines[1:])
+    first = _FIRST_SENTENCE.match(text)
+    if first is None:
+        return text
+    rest = text[first.end():].lower()
+    if listed or any(word in rest for word in _OFFER_WORDS):
+        return first.group(1).strip()
+    return text
+
+
+def _details(selection, item, frame, unit, hidden, money, old):
+    """Ayrıntı: üç parça (answer_detail_parts); yazılamazsa eski şablon, seçilmeyen notlar başında."""
+    try:
+        new = write_details(selection, item, frame, unit, hidden, money)
+    except (KeyError, ValueError, TypeError, ZeroDivisionError):
+        new = None
+    if new:
+        return new
+    if hidden:
+        return 'Diğer notlar:\n' + '\n'.join(f'- {line}' for line in hidden) + '\n\n' + old
+    return old
 
 
 def _with_v2(result, question, config, path, missing=None):

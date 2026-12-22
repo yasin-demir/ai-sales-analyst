@@ -38,8 +38,9 @@ Gerisi grafikte ve düğmelerin açtığı ayrıntıda.
 **Grafik:** Kıyas → iki dönem yan yana çubuk; trend → çizgi (kaydı olmayan ay boşluk, 0 değil);
 ilk N / dağılım → yatay çubuk; tek sayı ve veri yok → grafik yok. Grafiğin rakamlarını Python verir.
 
-**Düğme:** Cevap türüne göre: sayı → "Siparişleri göster"; toplam → "Ürünlere göre göster";
-kıyas → "Hangi ürünler değişti"; zarar → "Zarar eden ürünleri göster"; veri yok → "Dosya yükle".
+**Düğme:** Cevap türüne göre: sayı → "Siparişleri göster"; toplam ve kıyas → zarar eden varsa "Zarar eden
+ürünleri göster", yoksa "Siparişleri göster" (ürün listesi cevapta çizildiği için "Ürünlere göre göster" yok,
+18 Aralık); iade oranı → "Ay ay iade oranı"; kâr marjı → "Zarar eden ürünleri göster"; veri yok → "Dosya yükle".
 
 **Geçerli eski kararlar (12 Aralık):** "göster yaz" satırı, "kâr sütunundan" notu ve "birebir tekrar eden kayıtlar"
 notu cevapta yok (ayrıntıda ve dosya yüklenirken bir kez). "İki katından fazla" yalnızca Python yazarsa serbest.
@@ -49,12 +50,22 @@ notu cevapta yok (ayrıntıda ve dosya yüklenirken bir kez). "İki katından fa
 ## 1. Dün kaç sipariş aldım? (#13)
 **Niyet:** sayı
 
+17 Aralık 2026 kalıbı (TASLAK #3): satış iadeler düşülmeden, iade ayrı cümlede, altında o günün ürün tablosu
+(" · " satırları; web'de tablo olarak çizilir).
+
 ```text
-Dün (7 Aralık Pazartesi) 4 sipariş aldınız, toplam 1.410 TL.
-Normalde günde 3–4 sipariş alıyorsunuz.
+Dün, 7 Aralık Pazartesi, 4 sipariş aldınız: 9 ürün, 1.530 TL.
+Normal bir gün; genelde günde 3–4 sipariş alıyorsunuz.
+Bir Kahve Fincanı iade edildi.
+Vazo · 3 adet · 780 TL
+Kahve Fincanı · 5 adet, 1'i iade · 600 TL
+Çerçeve · 1 adet · 150 TL
+Satış · 9 adet · 1.530 TL
+İade · 1 adet · −120 TL
+Kalan · 8 adet · 1.410 TL
 ```
 
-Olmazsa olmaz: `4 sipariş` · `1.410 TL` · `3–4 sipariş`
+Olmazsa olmaz: `4 sipariş` · `9 ürün` · `1.530 TL` · `3–4 sipariş` · `Kahve Fincanı iade edildi`
 
 Yasak: `Satılan ürünler` · `zarar` · `3,3`
 
@@ -65,17 +76,21 @@ Düğme: Siparişleri göster
 ## 2. Geçen ay en çok satan 5 ürün hangisi? (#20)
 **Niyet:** isimler
 
+17 Aralık 2026 kalıbı (TASLAK #5): tutar iadeler düşülmeden, adet tabloda; soru iki türlü anlaşılabildiği için adette
+önde olan da yazılır. Zarar notu (Çaydanlık 720 TL) soru satış olduğu için ayrıntıda; "Zarar eden ürünleri göster"
+düğmesi duruyor.
+
 ```text
-Kasım'da en çok satan 5 ürününüz:
-1. Nevresim Takımı 19.500 TL
-2. Masa Lambası 12.600 TL
-3. Çaydanlık 10.800 TL
-4. Döküm Tava 10.450 TL
-5. Avize 6.600 TL
-Çaydanlık 3. sırada ama Kasım'da size 720 TL zarar ettirdi.
+Kasım'da en çok para getiren ürün Nevresim Takımı oldu: 15 tane, 19.500 TL.
+Adette ise Kahve Fincanı önde: 31 tane; tutarda ilk 5'te değil.
+1. Nevresim Takımı · 15 adet · 19.500 TL
+2. Masa Lambası · 29 adet, 1'i iade · 13.050 TL
+3. Döküm Tava · 13 adet, 2'si iade · 12.350 TL
+4. Çaydanlık · 19 adet, 1'i iade · 11.400 TL
+5. Avize · 3 adet · 6.600 TL
 ```
 
-Olmazsa olmaz: `Nevresim Takımı` · `Masa Lambası` · `Çaydanlık` · `Döküm Tava` · `Avize` · `19.500 TL` · `6.600 TL` · `720 TL`
+Olmazsa olmaz: `Nevresim Takımı` · `Masa Lambası` · `Çaydanlık` · `Döküm Tava` · `Avize` · `19.500 TL` · `6.600 TL` · `Kahve Fincanı`
 
 Yasak: `sıradan`
 
@@ -86,14 +101,22 @@ Düğme: Tüm ürünleri göster · Zarar eden ürünleri göster
 ## 3. Aylık satış trendimi göster (#31)
 **Niyet:** aylara göre seri + yön
 
+17 Aralık 2026 kalıbı (TASLAK #9): satış iadeler düşülmeden, ay satırlarında adet; ilk satır yön ve en iyi ay,
+ikincisi son ayın hareketi, üçüncüsü eksik ve bitmemiş ay.
+
 ```text
-Tam aylara göre satışınız (Aralık henüz 8 günlük, listede yok):
-Haziran 67.990 TL · Temmuz 70.200 TL · Ağustos kayıt yok · Eylül 81.460 TL · Ekim 61.030 TL · Kasım 80.070 TL
-En yüksek ay Eylül, en düşük ay Ekim; Kasım'da satışınız yeniden yükseldi.
-Ağustos için dosyada kayıt yok; o ay satış yaptıysanız Ağustos verisini yükleyin.
+Satışınız genel olarak yukarı gidiyor; Kasım dosyanızdaki en iyi ay oldu.
+Ekim'de bir düşüş vardı, Kasım'da 18.680 TL artışla toparlandınız.
+Ağustos için dosyada kayıt yok; Aralık henüz bitmediği için listede yok.
+Haziran · 177 adet · 70.790 TL
+Temmuz · 165 adet · 71.150 TL
+Ağustos · kayıt yok
+Eylül · 184 adet · 83.550 TL
+Ekim · 162 adet · 65.890 TL
+Kasım · 188 adet · 84.570 TL
 ```
 
-Olmazsa olmaz: `67.990 TL` · `70.200 TL` · `81.460 TL` · `61.030 TL` · `80.070 TL` · `Ağustos`
+Olmazsa olmaz: `70.790 TL` · `71.150 TL` · `83.550 TL` · `65.890 TL` · `84.570 TL` · `18.680 TL` · `Ağustos`
 
 Yasak: ` 0 TL` · `%25,08`
 
@@ -122,11 +145,11 @@ Düğme: Dosya yükle · Kasım'ı göster
 
 ```text
 Bu karşılaştırmayı yapamıyorum: Ağustos için dosyada kayıt yok, Haziran–Ağustos eksik kalır.
-Eylül–Kasım'da 222.560 TL sattınız.
+Eylül–Kasım'da 234.010 TL sattınız.
 Ağustos verisini yüklerseniz karşılaştırmayı yapabilirim.
 ```
 
-Olmazsa olmaz: `Ağustos` · `222.560 TL`
+Olmazsa olmaz: `Ağustos` · `234.010 TL`
 
 Yasak: `Fark:` · `%`
 

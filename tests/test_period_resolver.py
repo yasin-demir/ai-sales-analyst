@@ -88,6 +88,12 @@ class AlignPeriodYearsTests(unittest.TestCase):
         self.assertEqual(invented['start']['year'], 2023)  # modelin cevabı değişmez
         self.assertEqual(bounds(aligned), ('2026-10-01', '2026-10-15'))
 
+    def test_a_month_form_takes_the_year_the_model_wrote_inside_start(self):
+        """18 Aralık deneme sayfası: 'Mart 2025' ay formunda yıl start'ın içinde geldi, Mart 2026 okunuyordu."""
+        spec = {'type': 'month', 'month': 3, 'start': {'month': 3, 'day': 1, 'year': 2025}}
+        aligned = align_period_years("Mart 2025'te kaç sipariş aldım?", spec)
+        self.assertEqual(bounds(aligned), ('2025-03-01', '2025-03-31'))
+
     def test_a_single_asked_year_is_placed_when_the_model_drops_it(self):
         cases = [
             ('Mart 2025te kaç sipariş aldım?', {'type': 'month', 'month': 3},

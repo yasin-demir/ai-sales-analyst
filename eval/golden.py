@@ -3,7 +3,7 @@
 Altın cevaplar örnektir; ölçüt birebir metin değil, listeler (12 Aralık 2026 kararı):
   Olmazsa olmaz  cevapta mutlaka geçmesi gerekenler (rakamlar, ürün adları) — soruya özel, .md dosyasında
   Yasak          hiç geçmemesi gerekenler — soruya özel (.md) + her cevap için ortak (aşağıda, COMMON)
-  Satır sınırı   en fazla 3 satır metin; liste satırları sayılmaz (13 Aralık kalıbı)
+  Satır sınırı   en fazla 4 satır metin; liste ve tablo satırları sayılmaz (17 Aralık kalıbı; 13 Aralık'ta 3)
   Düğme          düğme yazıları sırasıyla aynı olmalı
   Grafik         türü aynı olmalı (yok / çizgi / yatay çubuk / çubuk); grafiğin rakamları yuva testlerinde
                  (tests/test_answer_selection.py) ölçülür
@@ -42,7 +42,7 @@ COMMON = (
     ('tekrar eden kayıt notu (karar 6)', re.compile(r'birebir tekrar eden')),
 )
 CHANGE = re.compile(r'%\d[\d,]*\s*(?:artış|düşüş|yüksek|düşük|fazla|arttı|düştü|azaldı)')
-MAX_LINES = 3
+MAX_LINES = 4
 LIST_LINE = re.compile(r'^\d+\. | · ')  # numaralı liste satırı ya da " · " ile ayrılmış seri
 AMOUNT = re.compile(r'\d[\d.,]*\s*(?:TL|sipariş|adet)')
 

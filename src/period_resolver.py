@@ -15,7 +15,7 @@ PERIOD_TYPES = (
     'range', 'last_n', 'same_days_last_month', 'unspecified',
 )
 UNITS = ('day', 'week', 'month')
-UNSPECIFIED_QUESTION = 'Hangi dönemi soruyorsun? Örneğin: bu ay, geçen ay, Mart 2025, son 7 gün.'
+UNSPECIFIED_QUESTION = 'Hangi dönemi soruyorsunuz? Örneğin: bu ay, geçen ay, Mart 2025, son 7 gün.'
 # Yıl söylenmeyen bir tarihin en son geçmişteki hâlini ararken geriye bakılacak en fazla yıl (29 Şubat için yeterli).
 _YEAR_SEARCH = 8
 
@@ -48,7 +48,7 @@ def _make_date(year, month, day):
 def _integer(form, key, minimum=0, maximum=None):
     value = form.get(key)
     if type(value) is not int or value < minimum or (maximum is not None and value > maximum):
-        raise PeriodError(f"Dönemi tam anlayamadım ('{key}' eksik veya hatalı). Dönemi biraz daha açık yazar mısın? "
+        raise PeriodError(f"Dönemi tam anlayamadım ('{key}' eksik veya hatalı). Dönemi biraz daha açık yazar mısınız? "
                           'Örneğin: 18 Kasım, Mart 2025, son 7 gün.')
     return value
 
@@ -156,7 +156,7 @@ def resolve_period_spec(spec, reference_date):
 
 _YEAR_IN_TEXT = re.compile(r'(?<!\d)(19\d{2}|20\d{2})(?!\d)')
 _TYPES_WITH_YEAR = ('date', 'month', 'year', 'range')
-YEAR_QUESTION = 'Sorudaki yılı döneme yerleştiremedim. Dönemi yılıyla birlikte yazar mısın? Örneğin: Mart 2025.'
+YEAR_QUESTION = 'Sorudaki yılı döneme yerleştiremedim. Dönemi yılıyla birlikte yazar mısınız? Örneğin: Mart 2025.'
 
 
 def question_years(question):
@@ -178,6 +178,12 @@ def align_period_years(question, spec):
         return spec
     asked = question_years(question)
     spec = deepcopy(spec)
+    if spec.get('type') in ('month', 'date') and spec.get('year') is None:
+        # Model yılı bazen ay formunun içine değil start/end içine yazıyor: {'month': 3, 'start': {'year': 2025}}
+        for key in ('start', 'end'):
+            if isinstance(spec.get(key), dict) and spec[key].get('year') is not None:
+                spec['year'] = spec[key]['year']
+                break
     parts = _year_parts(spec)
     for part in parts:
         if part.get('year') is not None and part['year'] not in asked:
@@ -204,7 +210,7 @@ _MONTH_STEMS = ('ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran',
                 'temmuz', 'agustos', 'eylul', 'ekim', 'kasim', 'aralik')
 _MONTH_IN_TEXT = re.compile(r'\b(' + '|'.join(_MONTH_STEMS) + r')')  # ay adı kelime başında
 _ASCII = str.maketrans('çğıöşüâî', 'cgiosuai')
-MONTH_QUESTION = 'Sorudaki ayı döneme yerleştiremedim. Ayı açıkça yazar mısın? Örneğin: Ekim 2026 ile Eylül 2026.'
+MONTH_QUESTION = 'Sorudaki ayı döneme yerleştiremedim. Ayı açıkça yazar mısınız? Örneğin: Ekim 2026 ile Eylül 2026.'
 
 
 def question_months(question):

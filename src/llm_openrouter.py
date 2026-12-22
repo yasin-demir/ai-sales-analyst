@@ -69,24 +69,31 @@ def build_payload(system_prompt, question, tools, model=None, history=()):
     return payload
 
 
-def send(payload, *, api_key=None, timeout=60):
-    """Yükü OpenRouter'a gönder ve OpenAI formatındaki cevabı olduğu gibi döndür. Hata gövdesi ekrana yazılmaz."""
+TIMEOUT = 25  # saniye; normal cevap 4–9 sn. 18 Aralık 2026: 6 istekten biri sağlayıcıda 60 sn asılı kaldı.
+ATTEMPTS = 2   # asılı kalan ya da kopan istek bir kez yeniden gönderilir (okuma isteği, tekrarı zararsız)
+
+
+def send(payload, *, api_key=None, timeout=TIMEOUT):
+    """Yükü OpenRouter'a gönder ve OpenAI formatındaki cevabı olduğu gibi döndür. Hata gövdesi ekrana yazılmaz.
+    Bağlantı koparsa ya da cevap timeout içinde gelmezse bir kez daha dener."""
     load_env_file()
     api_key = (api_key or os.environ.get('OPENROUTER_API_KEY', '')).strip()
     if not api_key:
         raise ValueError('Set OPENROUTER_API_KEY in .env or the environment; do not put keys in the question.')
-    request = Request(API_URL, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
-                      headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
-                      method='POST')
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            body = json.loads(response.read().decode('utf-8'))
-    except HTTPError as exc:
-        status = exc.code
-        exc.close()
-        hints = {401: 'API key is invalid', 402: 'account has no credits', 404: 'model or provider not found',
-                 429: 'rate limited, try again shortly'}
-        raise RuntimeError(f'OpenRouter request failed (HTTP {status}): {hints.get(status, "see openrouter.ai/activity")}.') from None
-    except (URLError, TimeoutError, OSError, ValueError):
-        raise RuntimeError('Cannot reach OpenRouter or the response is invalid; no tool was executed.') from None
-    return body
+    data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    for attempt in range(ATTEMPTS):
+        request = Request(API_URL, data=data,
+                          headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
+                          method='POST')
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode('utf-8'))
+        except HTTPError as exc:
+            status = exc.code
+            exc.close()
+            hints = {401: 'API key is invalid', 402: 'account has no credits', 404: 'model or provider not found',
+                     429: 'rate limited, try again shortly'}
+            raise RuntimeError(f'OpenRouter request failed (HTTP {status}): {hints.get(status, "see openrouter.ai/activity")}.') from None
+        except (URLError, TimeoutError, OSError, ValueError):
+            if attempt + 1 == ATTEMPTS:
+                raise RuntimeError('Cannot reach OpenRouter or the response is invalid; no tool was executed.') from None
