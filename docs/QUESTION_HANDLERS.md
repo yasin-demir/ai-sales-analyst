@@ -20,7 +20,7 @@ Ortak girişte kalan sorumluluklar: parametre/tür doğrulaması, gerekli alan k
 
 Kaynak değiştirilmeden önce 74 sentetik senaryonun tam çıktısı `tests/fixtures/question_outputs_before_handlers.json` dosyasına kaydedildi. Dosya ayrıca önceki kaynak dosyasının SHA-256 değerini ve kullanılan pandas sürümünü içerir.
 
-Senaryolar altı analiz türünü, filtreleri, para birimlerini, boş/eksik veriyi, isteğe bağlı kâr/sipariş alanlarını, sıralama eşitliklerini, tanımsız marjı, ürün anahtarlarını, eksik dönemleri, sıfır/negatif bazları ve geçersiz istekleri kapsar. Karşılaştırma sayısal değerler, kayıt sırası, durumlar, uyarı metinleri/sırası ve hata türü/mesajı üzerinde yapılır; yaklaşık eşitlik veya sayısal yuvarlama kullanılmaz. Sözlük alan sırası karşılaştırmanın parçası değildir.
+Senaryolar o günkü altı analiz türünü (`discount_profitability` sonradan eklendi), filtreleri, para birimlerini, boş/eksik veriyi, isteğe bağlı kâr/sipariş alanlarını, sıralama eşitliklerini, tanımsız marjı, ürün anahtarlarını, eksik dönemleri, sıfır/negatif bazları ve geçersiz istekleri kapsar. Karşılaştırma sayısal değerler, kayıt sırası, durumlar, uyarı metinleri/sırası ve hata türü/mesajı üzerinde yapılır; yaklaşık eşitlik veya sayısal yuvarlama kullanılmaz. Sözlük alan sırası karşılaştırmanın parçası değildir.
 
 `tests/test_question_handler_compatibility.py` ayrıca kaynak veri/isteklerin değiştirilmediğini ve ortak filtreleme/para birimi ayrımının işleyiciden önce uygulandığını kontrol eder. İşleyici seçimi ve boş/geçersiz veride işleyicilerin çağrılmaması da test edilir.
 

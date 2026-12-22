@@ -53,14 +53,19 @@ LABELS = {
     'Kupon İptal': ('discount', None),
     'İndirim': ('discount', None),
     'İndirim İptal': ('discount', None),
+    'Kurumsal Fatura - Trendyol Kupon': ('discount', None),
+    'Kurumsal Fatura - Trendyol Kupon İptali': ('discount', None),
     'Komisyon Faturası': ('fee', 'commission'),
     'Kargo Fatura': ('fee', 'shipping'),
     'Platform Hizmet Bedeli': ('fee', 'service'),
     'Fatura Kontör Satış Bedeli': ('fee', 'service'),
     'Reklam Bedeli': ('fee', 'advertising'),
+    'Müşteri Duyuruları Faturası': ('fee', 'advertising'),
     'Tedarik Edememe': ('fee', 'penalty'),
     'Kusurlu Ürün Faturası': ('fee', 'penalty'),
     'Yanlış Ürün Faturası': ('fee', 'penalty'),
+    'Eksik Ürün Faturası': ('fee', 'penalty'),
+    'Termin Gecikme Bedeli': ('fee', 'penalty'),
     'Uluslararası Hizmet Bedeli': ('fee', 'international'),
     'Yurtdışı Operasyon Iade Bedeli': ('fee', 'international'),
     'YURT DISI OPERASYON BEDELI': ('fee', 'international'),
@@ -73,6 +78,12 @@ LABELS = {
     'Virman Ödemesi': ('other', None),
     'Tedarikçi Faturası': ('other', None),
     'TEX Tazmin - İade- %0': ('other', None),
+    # 2025 ekstresinde çıkan düzeltmeler (karar 22 Aralık): ilk dördünün toplamı 0 TL.
+    'Hakediş Negatif Düzeltme': ('other', None),
+    'Komisyon Pozitif Düzeltme': ('other', None),
+    'İşlem Düzeltme Kaydı - Alacak': ('other', None),
+    'İşlem Düzeltme Kaydı - Borç': ('other', None),
+    'Kurumsal Yanlış KDV- İade- %10': ('other', None),
 }
 ROW_TYPES = {normalized(label): kind for label, kind in LABELS.items()}
 
@@ -86,6 +97,8 @@ class Statement:
     sheet: str
     # Tabloda olmayan, 'other' sayılan Fiş Türleri (kullanıcıya "bunlar ne?" diye sorulabilir).
     unknown_labels: list = field(default_factory=list)
+    # Excel hücrelerinden ayrıca toplanan rakamlar (file_totals); kurulan tablolar bununla karşılaştırılır.
+    totals: dict = field(default_factory=dict)
 
     @property
     def first_day(self):
@@ -102,6 +115,20 @@ def row_type(label):
     return (*known, True) if known else ('other', None, False)
 
 
+def is_unknown(movements):
+    """Fiş Türü tablomuzda olmayan hareketler (True/False sütunu)."""
+    known = {label: row_type(label)[2] for label in movements['source_label'].unique()}
+    return ~movements['source_label'].map(known).astype(bool)
+
+
+def unknown_types(movements):
+    """Tanınmayan türler: [{'label', 'rows', 'amount'}], tutar mutlak toplam, büyükten küçüğe."""
+    rows = movements[is_unknown(movements)]
+    found = [{'label': str(label), 'rows': len(part), 'amount': round(float(part['amount'].abs().sum()), 2)}
+             for label, part in rows.groupby('source_label')]
+    return sorted(found, key=lambda item: (-item['amount'], item['label']))
+
+
 def _amount(value, row_number, header):
     """Borç / Alacak hücresi: boş = 0; metinde Türkçe biçim (1.234,56) de olur."""
     try:
@@ -109,6 +136,23 @@ def _amount(value, row_number, header):
     except ValueError:
         raise StatementError(f"{row_number}. satırdaki '{header}' değeri sayı değil: {value!r}") from None
     return amount or 0.0
+
+
+def file_totals(raw, header_index, position):
+    """Dosyanın kendi toplamları, doğrudan Excel hücrelerinden: {'rows', 'sales', 'returns', 'balance'}.
+
+    Bilerek `movements` ve LABELS kullanılmaz: satır atlayan ya da türü yanlış okuyan bir hata burada tekrarlanmasın,
+    karşılaştırmada ortaya çıksın. balance: Trendyol'un banka ödemeleri dışındaki her şeyin Alacak − Borç toplamı.
+    """
+    cells = raw.iloc[header_index + 1:]
+    labels = cells.iloc[:, position['label']].map(_text)
+    filled = labels.notna()
+    amounts = sum(sign * cells.loc[filled].iloc[:, position[name]].map(lambda value: round(100 * (number(value) or 0)))
+                  for name, sign in (('credit', 1), ('debit', -1)))
+    names = labels[filled].map(normalized)
+    lira = lambda chosen: round(int(amounts[chosen].sum()) / 100, 2)  # noqa: E731
+    return {'rows': int(filled.sum()), 'sales': lira(names == normalized('Satış')),
+            'returns': lira(names == normalized('İade')), 'balance': lira(names != normalized('Ödeme'))}
 
 
 def _day(value, row_number, header, required):
@@ -160,7 +204,8 @@ def read_statement(path):
     movements = pd.DataFrame(rows, columns=list(COLUMNS))
     movements['date'] = pd.to_datetime(movements['date'])
     movements['order_date'] = pd.to_datetime(movements['order_date'])
-    return Statement(movements=movements, sheet=sheet_name, unknown_labels=unknown)
+    return Statement(movements=movements, sheet=sheet_name, unknown_labels=unknown,
+                     totals=file_totals(raw, header_index, position))
 
 
 def totals(movements):

@@ -54,7 +54,7 @@ Analitik sonuçlar tüm para birimlerinde toplam satır sınırına tabidir. Son
 | 504 | Hesaplama süre aşımı; alt süreç kapatıldı |
 | 422 | Geçersiz dosya/eşleştirme/istek |
 
-Sahiplik, veri ömrü ve çalışan sorguda silme politikaları [yaşam döngüsü belgesindeki](OWNERSHIP_AND_LIFECYCLE.md) gibi devam eder. Metrikler ve hesaplama formülleri bu paketle değişmedi.
+Sahiplik, veri ömrü ve çalışan sorguda silme politikaları [yaşam döngüsü belgesindeki](OWNERSHIP_AND_LIFECYCLE.md) gibi devam eder.
 
 Grafik üretimi sayısal endpoint'ten ayrıdır. HTML rapor işleri ayrı alt süreçte ve süreç içinde kilitle seri çalışır; ayrıntılar [render belgesindedir](RENDERING.md).
 

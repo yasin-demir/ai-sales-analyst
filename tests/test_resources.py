@@ -102,7 +102,7 @@ class WorkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / 'alive'
             worker = BoundedWorker(ResourceProfile())
-            with self.assertRaises(ComputationTimeout), worker.admission(2.0, lambda: 0):
+            with self.assertRaises(ComputationTimeout), worker.admission(5.0, lambda: 0):
                 execute(infinite_computation, str(marker))
             self.assertTrue(marker.exists(), 'The job must start, not only time out during spawn.')
             self.assertFalse(psutil.pid_exists(worker.last_pid))

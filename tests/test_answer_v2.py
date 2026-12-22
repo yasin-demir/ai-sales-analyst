@@ -1,7 +1,7 @@
 """v2 sözleşmesi, 2. adım: sonuç durumu (state), kapsam (coverage) ve zarf durumu.
 
 Altın örnekler gerçek motordan geçer (eval verisi, bugün = 8 Aralık 2026; dosya 1 Haziran – 8 Aralık, Ağustos'ta
-kayıt yok). Model çağrılmaz: sahte transport sabit araç çağrısı döndürür. Kararlar: learning/V2_GECIS_PLANI.md 3b.
+kayıt yok). Model çağrılmaz: sahte transport sabit araç çağrısı döndürür.
 """
 import copy
 import json

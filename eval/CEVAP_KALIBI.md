@@ -1,7 +1,6 @@
-# Altın cevaplar — yeni kalıp (16 Aralık taslağı, 17 Aralık'ta kullanıcıyla yeniden kuruldu)
+# Cevap kalıbı
 
-Durum: kalıp kullanıcı onaylı (17 Aralık). Faz 1'de `ALTIN_CEVAPLAR.md`'nin yerine geçer; 13 Aralık kalıbı arşive
-gider.
+Durum: yürürlükte (17 Aralık 2026). Otomatik ölçülen beş örnek `ALTIN_CEVAPLAR.md` dosyasındadır.
 
 Rakamların hepsi eval dosyasından hesaplandı (`eval/data.py`; bugün = 8 Aralık 2026 Salı, dosya 1 Haziran – 8 Aralık,
 Ağustos kayıtsız; para soruları eval para dosyasından). Hiçbir rakam tahmin değildir. Her cevabın metni
@@ -16,9 +15,8 @@ Ağustos kayıtsız; para soruları eval para dosyasından). Hiçbir rakam tahmi
    Satıcının kafasında satış ve iade iki ayrı olay; biz iadeyi satışın içine gömüyorduk.
 2. Kurallarla düzeltilen sürüm (satırda en fazla 2 rakam, fiş) okunur oldu ama hâlâ rapor gibiydi: ilk cümle rakam
    veriyor, soruyu cevaplamıyordu.
-3. Kullanıcı sordu: "Bu dosyaları ve soruları Claude'a doğrudan verseydim nasıl cevaplardın?" O cevaplar
-   anlaşılır bulundu. Kullanıcının eklemesi: **cevap + altında bir tablo ya da grafik.** Bu kalıp o ikisinin
-   birleşimi.
+3. Aynı sorular bir insana sorulmuş gibi, konuşma diliyle cevaplandı ve bu cevaplar daha anlaşılır bulundu. Kalıp,
+   bu dille **altındaki tek bir tablo ya da grafiğin** birleşimidir.
 
 ### Bir cevap
 
@@ -36,6 +34,9 @@ Düğme   1–2 tane: cevabın doğal devamı.
 - **Satış = aldığınız siparişler**, iadeler düşülmeden. İade ayrı bir cümledir: "188 üründen 11'i iade geldi,
   elinizde 80.070 TL kaldı." Aynı dönem için her cevapta aynı satış rakamı görünür; hakediş fişi de bu satışla
   başlar.
+- **Satış tutarı yazan her cevap iadelerden sonra kalanı da yazar** (22 Aralık kararı): toplamda, kıyasın
+  iki döneminde, sıralamanın birincisinde ve satırlarında, aylık gidişte. İade yoksa yazılmaz. İade, satıldığı
+  siparişin gününe yazılır; "bu ay kaç iade geldi" sorusu ise iadenin geldiği güne göre sayar.
 - **Soru iki türlü anlaşılıyorsa ikisi de cevaplanır:** "en çok satan" tutarda ve adette.
 - **Gerekeni söyle, fazlasını değil.** "Dün kaç sipariş aldım?" cevabı iki satır olabilir.
 - **Kuralın gizlediğini söyle:** iki ürün zarar ediyorsa ikisi de yazılır.
@@ -160,7 +161,7 @@ Düğme: `Son 7 günde en çok satanlar`
 ```text
 Dün, 7 Aralık Pazartesi, 4 sipariş aldınız: 9 ürün, 1.530 TL.
 Normal bir gün; genelde günde 3–4 sipariş alıyorsunuz.
-Bir Kahve Fincanı iade edildi.
+Bir Kahve Fincanı iade edildi; elinizde 1.410 TL kaldı.
 ```
 Görsel: 2b'deki ürün tablosu.
 
@@ -170,8 +171,8 @@ Düğme: `Bu haftayı göster`
 
 ```text
 Bu ay geçen aydan geridesiniz: ilk 8 günde 5.790 TL az sattınız.
-1–8 Aralık'ta 48 ürün sattınız: 16.930 TL.
-1–8 Kasım'da 60 ürün satmıştınız: 22.720 TL.
+1–8 Aralık'ta 48 ürün sattınız: 16.930 TL; iadelerden sonra 16.690 TL kaldı.
+1–8 Kasım'da 60 ürün satmıştınız: 22.720 TL; iadelerden sonra 20.270 TL kalmıştı.
 Satışı en çok düşen ürün Çaydanlık: 12 yerine 5 tane sattınız, 4.200 TL az.
 ```
 Görsel: farkı yapan ürünler
@@ -194,13 +195,13 @@ Adette ise Kahve Fincanı önde: 31 tane; tutarda ilk 5'te değil.
 ```
 Görsel: sıralı tablo
 
-| | Ürün | Adet | Tutar |
-|---|---|---|---|
-| 1 | Nevresim Takımı | 15 | 19.500 TL |
-| 2 | Masa Lambası | 29 | 13.050 TL |
-| 3 | Döküm Tava | 13 | 12.350 TL |
-| 4 | Çaydanlık | 19 | 11.400 TL |
-| 5 | Avize | 3 | 6.600 TL |
+| | Ürün | Adet | Tutar | Kalan |
+|---|---|---|---|---|
+| 1 | Nevresim Takımı | 15 | 19.500 TL | 19.500 TL |
+| 2 | Masa Lambası | 29, 1'i iade | 13.050 TL | 12.600 TL |
+| 3 | Döküm Tava | 13, 2'si iade | 12.350 TL | 10.450 TL |
+| 4 | Çaydanlık | 19, 1'i iade | 11.400 TL | 10.800 TL |
+| 5 | Avize | 3 | 6.600 TL | 6.600 TL |
 
 Düğme: `Tüm ürünleri göster`, `Nevresim Takımı'nın aylık satışı`
 
@@ -210,6 +211,7 @@ Düğme: `Tüm ürünleri göster`, `Nevresim Takımı'nın aylık satışı`
 Kasım'da 4 ürününüzün satışı Ekim'e göre düştü.
 Satışı en çok düşen ürün Avize: 7 yerine 3 tane sattınız, 8.800 TL az.
 Yine de toplam satışınız Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: 15.600 TL.
+Kasım'da 84.570 TL sattınız; iadelerden sonra 80.070 TL kaldı.
 ```
 Ürün adına ek gelmez ("Avize'de" yerine "ürün Avize:"). Toplam liste ile aynı yöndeyse: "Toplam satışınız da Ekim'den
 … az." Model bu soruda sort_by=drop yazar (artanlar: rise); yön ve "yalnızca düşenler" süzgecini kod kurar.
@@ -260,6 +262,7 @@ Düğme: `Kategorilerin aylık satışı`
 ```text
 Satışınız genel olarak yukarı gidiyor; Kasım dosyanızdaki en iyi ay oldu.
 Ekim'de bir düşüş vardı, Kasım'da 18.680 TL artışla toparlandınız.
+Kasım'da 84.570 TL sattınız; iadelerden sonra 80.070 TL kaldı.
 Ağustos için dosyada kayıt yok; Aralık henüz bitmediği için listede yok.
 ```
 Görsel: aylık çubuk (TL), etikette adet — Haziran 177 adet, 70.790 TL · Temmuz 165 adet, 71.150 TL ·

@@ -1,13 +1,14 @@
 """Trendyol Cari Hesap Ekstresi okuyucusu. Dosyalar sentetik: gerçek ekstrenin sütunları, uydurma satırlar."""
 import tempfile
 import unittest
+import unittest.mock
 from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 from openpyxl import Workbook
 
-from src.trendyol_statement import COLUMNS, StatementError, read_statement, row_type, totals
+from src.trendyol_statement import COLUMNS, StatementError, read_statement, row_type, totals, unknown_types
 
 
 HEADER = ['İşlem Tarihi', 'Kalem No/Fatura No', 'Ülke', 'Barkod', 'Fiş Türü', 'Dekont NO', 'Açıklama', 'Borç',
@@ -54,6 +55,38 @@ def write_xlsx(folder, rows, header=HEADER, sheet='Detay', notice=None):
     path = Path(folder) / 'ekstre.xlsx'
     workbook.save(path)
     return path
+
+
+class ControlTests(unittest.TestCase):
+    def read(self, rows):
+        with tempfile.TemporaryDirectory() as folder:
+            return read_statement(write_xlsx(folder, rows))
+
+    def test_the_control_totals_come_from_the_cells(self):
+        self.assertEqual(self.read(ROWS).totals, {'rows': 16, 'sales': 1500.5, 'returns': -500.5, 'balance': 644.75})
+
+    def test_the_control_does_not_repeat_a_wrong_row_type(self):
+        with unittest.mock.patch('src.trendyol_statement.row_type', lambda label: ('other', None, False)):
+            statement = self.read(ROWS)
+        self.assertEqual(totals(statement.movements).get('sale'), None)
+        self.assertEqual(statement.totals['sales'], 1500.5)
+
+    def test_the_types_found_in_the_2025_statement_have_a_group(self):
+        groups = {'Eksik Ürün Faturası': ('fee', 'penalty'), 'Termin Gecikme Bedeli': ('fee', 'penalty'),
+                  'Müşteri Duyuruları Faturası': ('fee', 'advertising'),
+                  'Kurumsal Fatura - Trendyol Kupon': ('discount', None),
+                  'Kurumsal Fatura - Trendyol Kupon İptali': ('discount', None),
+                  'Hakediş Negatif Düzeltme': ('other', None), 'Komisyon Pozitif Düzeltme': ('other', None),
+                  'İşlem Düzeltme Kaydı - Alacak': ('other', None), 'İşlem Düzeltme Kaydı - Borç': ('other', None),
+                  'Kurumsal Yanlış KDV- İade- %10': ('other', None)}
+        for label, group in groups.items():
+            with self.subTest(label=label):
+                self.assertEqual(row_type(label), (*group, True))
+
+    def test_unknown_types_are_counted_and_rare_known_ones_are_not(self):
+        rows = [*ROWS, row(datetime(2026, 1, 23), 'Yeni Bedel', debit=40), row(datetime(2026, 1, 24), 'Yeni Bedel', credit=10)]
+        self.assertEqual(unknown_types(self.read(rows).movements), [{'label': 'Yeni Bedel', 'rows': 2, 'amount': 50.0}])
+        self.assertEqual(unknown_types(self.read(ROWS).movements), [])
 
 
 class StatementTests(unittest.TestCase):

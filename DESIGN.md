@@ -1,5 +1,5 @@
 ---
-name: Satış Asistanı
+name: AI Sales Analyst
 description: Trendyol satıcısının dosyalarından sade, doğru ve anlaşılır satış cevapları
 colors:
   surface: "#ffffff"
@@ -70,10 +70,10 @@ components:
     padding: "8px 12px"
 ---
 
-<!-- SEED: 16 Aralık 2026'da kullanıcıyla birlikte, kod yazılmadan önce kuruldu. Web arayüzü (P4) yazılınca
-gerçek değerlere göre yeniden gözden geçirilecek. Onay bekliyor. -->
+> Bu kurallar web arayüzünden önce, 16 Aralık 2026'da yazıldı. Arayüz henüz yok; yazılınca gerçek ekranda yeniden
+> gözden geçirilecek.
 
-# Tasarım sistemi: Satış Asistanı
+# Tasarım sistemi
 
 ## Overview
 
@@ -105,8 +105,8 @@ alınmıştır; ilk iki kategorik renk (mavi, turuncu) o palette doğrulanmış 
 ### Grafik
 - **Para (TL)** her grafikte mavi (`series-money`): satış, hakediş, komisyon tutarı.
 - **Adet** her grafikte turuncu (`series-units`). Kullanıcı rengi bir kez öğrenir: mavi para, turuncu adet.
-- **Kesintiler** (komisyon, kargo, stopaj…) şimdilik gri (`cost-gray`); 17 Aralık'ta kullanıcı her kalemin kendi
-  sabit rengini önerdi, Faz 3'te karara bağlanacak. Kesinti kötü bir şey değil, işin gideridir;
+- **Kesintiler** (komisyon, kargo, stopaj…) şimdilik gri (`cost-gray`); her kaleme kendi sabit rengini vermek web
+  arayüzünde karara bağlanacak. Kesinti kötü bir şey değil, işin gideridir;
   kırmızı değildir.
 - **Normal aralık bandı** çok açık gri (`normal-band`).
 - **Zarar** kırmızı (`loss`), **artış** yeşil (`gain`), ama ikisi de **asla tek başına değil**: her zaman ok ve kelimeyle
@@ -116,8 +116,8 @@ alınmıştır; ilk iki kategorik renk (mavi, turuncu) o palette doğrulanmış 
 Aynı roller, koyu zemine göre ayrı seçilmiş tonlarla: zemin `#191919`, yazı `#efefef`, ikincil yazı `#9c9c9c`,
 para `#338ced`, adet `#e76624`, eylem `#84b9f3`. Otomatik ters çevirme değildir.
 
-**Doğrulama notu:** dataviz doğrulayıcısı bu makinede çalıştırılamadı (Node.js yok). Mavi ve turuncu, referans paletin
-doğrulanmış ilk iki rengidir. Gri, bant ve durum renkleri web arayüzü yazılırken doğrulayıcıyla kontrol edilecek.
+**Doğrulama notu:** Mavi ve turuncu, referans paletin doğrulanmış ilk iki rengidir. Gri, bant ve durum renklerinin
+karşıtlığı web arayüzü yazılırken ölçülecek.
 
 ## Typography
 

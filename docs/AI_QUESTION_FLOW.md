@@ -1,8 +1,8 @@
-# İlk AI soru akışı: son iki tamamlanmış ay
+# İlk soru akışı: son iki tamamlanmış ay
 
 > **Not:** Bu belge projenin ilk ve dar kapsamlı soru akışını anlatır. Bu akış `ask-ai` komutunda `--tools` verilmediğinde hâlâ çalışır. Güncel soru akışı (`ask-ai --tools`, tek `query` aracı, OpenRouter) için bkz. [mimari](ARCHITECTURE.md).
 
-API anahtarı olmadan çalışan Ollama seçeneği de eklendi ve gerçek modelle kontrol edildi. Kurulum, kullanım ve kabul sonuçları için [yerel model rehberine](LOCAL_MODEL_SETUP.md) bakın. Aşağıdaki OpenAI talimatları yalnızca bulut seçeneği içindir.
+Bu akış API anahtarı olmadan, yerel Ollama ile de çalışır. Kurulum, kullanım ve kabul sonuçları için [yerel model rehberine](LOCAL_MODEL_SETUP.md) bakın. Aşağıdaki OpenAI talimatları yalnızca bulut seçeneği içindir.
 
 ## Uygulanan adımlar
 
@@ -33,7 +33,7 @@ Desteklenmeyen soru:
 {"status":"unsupported","message":"Bu sürüm yalnızca son iki tamamlanmış ayda satış-kâr karşılaştırmasını ve sipariş/ortalama tutar ayrıştırmasını destekler."}
 ```
 
-API şeması bu kararı bir `decision` nesnesine sarar; uygulama bu sarmalayıcıyı açıp alanları ayrıca doğrular. Modelin ilave tarih, filtre veya fonksiyon adı eklemesine izin verilmez. Son iki tamamlanmış ayı açıkça belirten satış değişimi soruları sipariş ve ortalama sipariş tutarı ayrıştırmasını da alır. Dönemi belirtmeyen sürücü soruları açıklama ister; sistem kendiliğinden dönem seçmez. Açık bölge/ürün filtreleri, özel tarih aralıkları, MTD, tahmin ve aritmetik ayrıştırmanın ötesinde nedensellik iddiaları bu ilk AI sürümünün kapsamı dışındadır. Deterministik CLI'nin mevcut kapsamı daha geniştir.
+API şeması bu kararı bir `decision` nesnesine sarar; uygulama bu sarmalayıcıyı açıp alanları ayrıca doğrular. Modelin ilave tarih, filtre veya fonksiyon adı eklemesine izin verilmez. Son iki tamamlanmış ayı açıkça belirten satış değişimi soruları sipariş ve ortalama sipariş tutarı ayrıştırmasını da alır. Dönemi belirtmeyen sürücü soruları açıklama ister; sistem kendiliğinden dönem seçmez. Açık bölge/ürün filtreleri, özel tarih aralıkları, MTD, tahmin ve aritmetik ayrıştırmanın ötesinde nedensellik iddiaları bu ilk AI sürümünün kapsamı dışındadır. Bu soruların çoğunu güncel akış (`--tools`) cevaplar.
 
 ## AI olmadan çalıştırma
 
@@ -55,7 +55,7 @@ Standart Python kütüphanesiyle HTTPS isteği kullanılır; ek SDK kurulumu ger
 .\.venv\Scripts\python.exe -m src.cli ask-ai examples/completed_months_sales.csv --config examples/completed_months_mapping.json --reference-date 2026-11-06 --question "Son iki tamamlanmış ayda satış ve kâr nasıl değişti?" --output work/ai_answer.json
 ```
 
-Satış değişimini sipariş sayısı ve ortalama sipariş tutarıyla açıklayan bir soru da sorabilirsin:
+Satış değişimini sipariş sayısı ve ortalama sipariş tutarıyla açıklayan bir soru da sorabilirsiniz:
 
 ```powershell
 .\.venv\Scripts\python.exe -m src.cli ask-ai examples/order_change_sales.csv --config examples/order_change_mapping.json --reference-date 2026-03-05 --question "Son iki tamamlanmış ayda satış artışı sipariş sayısından mı, ortalama sipariş tutarından mı kaynaklandı?" --output work/ai_sales_drivers.json
@@ -65,7 +65,7 @@ Sentetik örnekte ocakta 10 siparişin ortalaması 100 TRY, şubatta 8 siparişi
 
 Soru metni OpenAI'ya gönderilir; müşteri/satış satırları gönderilmez. `store=false` kullanılır. Bu ayar sağlayıcının tüm veri saklama politikalarına ilişkin bir garanti değildir. Yanıt eksik, reddedilmiş veya geçersizse analiz çalıştırılmaz. Bağlantı zaman aşımı 30 saniyedir; otomatik tekrar yoktur.
 
-`needs_clarification` çıktısında soru gösterilir. Bu sürüm tek komutluk bir akıştır: kullanıcı açıklamasını sonraki komutta tam soru olarak verir. Sohbet geçmişi, masaüstü sohbet ekranı, FastAPI ve MCP bu değişikliğe dahil değildir.
+`needs_clarification` çıktısında soru gösterilir. Bu sürüm tek komutluk bir akıştır: kullanıcı açıklamasını sonraki komutta tam soru olarak verir. Sohbet için `--tools --interactive` kullanın.
 
 CLI çıkışları: başarılı analiz 0; açıklama gereksinimi, kapsam dışı soru veya veri yetersizliği 2; geçersiz istek/ayar/bağlantı hatası 1. `--output` kaynak veri veya eşleştirme dosyasının üzerine yazamaz.
 

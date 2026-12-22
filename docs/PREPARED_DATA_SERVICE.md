@@ -1,6 +1,6 @@
 # Hazırlanmış veri hizmeti
 
-HTTP kullanımında bu iç depo artık [oturum sahipliği ve yaşam döngüsü katmanının](OWNERSHIP_AND_LIFECYCLE.md) arkasındadır. API yalnızca doğrulanmış oturum bağlamını kullanan `OwnedDatasetService` üzerinden erişir. Aşağıdaki doğrudan Python örnekleri güvenilir yerel/çevrimdışı kullanım içindir.
+HTTP kullanımında bu iç depo [oturum sahipliği ve yaşam döngüsü katmanının](OWNERSHIP_AND_LIFECYCLE.md) arkasındadır. API yalnızca doğrulanmış oturum bağlamını kullanan `OwnedDatasetService` üzerinden erişir. Aşağıdaki doğrudan Python örnekleri güvenilir yerel/çevrimdışı kullanım içindir.
 
 `src/datasets.py` içindeki `DatasetService`, yönetilen bir kaynak kopyasından birden fazla sürümlü sorgu çalıştırır. `src/dataset_contracts.py` yükleme, önizleme, onay ve hazırlama meta verilerinin Pydantic modellerini içerir.
 
@@ -10,7 +10,7 @@ HTTP kullanımında bu iç depo artık [oturum sahipliği ve yaşam döngüsü k
 2. **Önizleme:** `preview(dataset_id, options=..., rows=...)` sütunları, toplam kayıt sayısını, örnek satırları ve eşleştirme önerilerini döndürür. CSV ayıracı/kodlaması ve Excel sayfası açık okuma ayarlarıdır. Önizleme sayısı varsayılan 5, üst sınırı 50'dir. Bu adım onay veya analitik hazırlama yapmaz.
 3. **Onay:** `approve_mapping(dataset_id, config)` yalnızca `mapping_reviewed=True` içeren, geçerli ve o dosyanın sütunlarına karşılık gelen ayarları kabul eder. Öneriler tek başına onay sayılmaz. Eşleştirme ve bütün içe aktarma ayarları kopyalanarak saklanır.
 4. **Hazırlama:** `prepare(dataset_id)` son onaylı eşleştirmeyi kullanır. İstenirse `mapping_revision=...` ile eski bir onay seçilebilir. Normalizasyon ve kalite doğrulaması bir kez yapılır. Aynı onay/hazırlayıcı sürümü tekrar istendiğinde aynı hazırlama kimliği döner.
-5. **Sorgu:** `query(preparation_id, request)` belirli, değişmez bir hazırlama kaydına bağlı çalışır. Son onay değişse bile eski kimlik eski veriyi ve eski ayarları kullanır. Mevcut altı analiz türü ve kesin soru sözleşmeleri kullanılır.
+5. **Sorgu:** `query(preparation_id, request)` belirli, değişmez bir hazırlama kaydına bağlı çalışır. Son onay değişse bile eski kimlik eski veriyi ve eski ayarları kullanır. Yedi analiz türü ve kesin soru sözleşmeleri kullanılır.
 
 ## Kimlik ve sürüm kuralları
 
@@ -78,4 +78,4 @@ Mevcut tek seferlik `answer_file_question` ve CLI komutları kendi dosya akış�
 .\.venv\Scripts\python.exe tools/export_question_schemas.py --check
 ```
 
-Testler yükleme sırasında hash/kopya tutarlılığını, kaynak izolasyonunu, adım ayrımını, önbellek kullanımını, altı analizde eski dosya yanıtıyla eşitliği, A/B/A ayar geçmişini, yeniden başlatmayı, hazırlayıcı sürüm değişimini, mutasyona karşı korumayı, eşzamanlı sorgu/hazırlamayı, atomik yazma hatalarını, kalite/exclusion durumlarını ve native Excel hücrelerini kapsar. Sıcak sorguda dosya açma, okuma, normalizasyon veya hash çağrısı yapılırsa başarısız olan özel bir test bulunur.
+Testler yükleme sırasında hash/kopya tutarlılığını, kaynak izolasyonunu, adım ayrımını, önbellek kullanımını, analizlerde dosya yanıtıyla eşitliği, A/B/A ayar geçmişini, yeniden başlatmayı, hazırlayıcı sürüm değişimini, mutasyona karşı korumayı, eşzamanlı sorgu/hazırlamayı, atomik yazma hatalarını, kalite/exclusion durumlarını ve native Excel hücrelerini kapsar. Sıcak sorguda dosya açma, okuma, normalizasyon veya hash çağrısı yapılırsa başarısız olan özel bir test bulunur.

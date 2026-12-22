@@ -17,6 +17,7 @@ from pydantic import Field, StrictBool, StrictInt
 
 from .contracts import (ContractModel, ImportSettings, PositiveInt, QuestionRequest, Text,
                         ContractViolation)
+from .contracts_v2 import Month
 from .dataset_contracts import (DatasetDetail, DatasetId, DatasetInfo, MappingInfo, PreparedAnswer,
                                 PreparedInfo, PreviewInfo, ReaderOptions, ReportInfo)
 from .datasets import (DatasetNotFound, MappingNotApproved, SourceIntegrityError,
@@ -25,6 +26,9 @@ from .owned_datasets import OwnedDatasetService
 from .sessions import AuthenticationRequired, SessionCredentials, SessionContext, utc_now
 from .resources import ResourceProfile, ResourceLimit, QueueFull, ComputationTimeout
 from .report_jobs import RenderFailure
+from .trendyol_files import FileRefused
+from .trendyol_answers import AnswerRefused, TrendyolAnswer, TrendyolOverview, TrendyolQuestion
+from .trendyol_store import StoreEmpty, StoreStatus
 
 
 class EmptyBody(ContractModel):
@@ -65,7 +69,8 @@ class PreviewBody(ContractModel):
 
 # API uygulamasını, oturum deposunu ve yerel HTTP yollarını oluştur.
 def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
-               cleanup_interval=30, upload_limit=None, limits=None):
+               cleanup_interval=30, upload_limit=None, limits=None, transport=None):
+    # transport: testlerde modelin yerine geçer; verilmezse sorular OpenRouter'a gider.
     root = root or Path(__file__).resolve().parents[1] / 'work' / 'api-store'
     # Varsayılan ya da verilen kaynak sınırlarını doğrula. Tüm API işlemleri aynı profil üzerinden denetlenir.
     limits = ResourceProfile.model_validate(limits or {}) if not isinstance(limits, ResourceProfile) else limits
@@ -75,7 +80,8 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
     if cleanup_interval <= 0 or type(upload_limit) is not int or upload_limit <= 0:
         raise ValueError('Cleanup interval and upload limit must be positive.')
     # Oturum ve veri sahipliğini HTTP fonksiyonlarının ortak kullanacağı serviste tut.
-    service = OwnedDatasetService(root, clock=clock, dataset_ttl=dataset_ttl, session_ttl=session_ttl, limits=limits)
+    service = OwnedDatasetService(root, clock=clock, dataset_ttl=dataset_ttl, session_ttl=session_ttl, limits=limits,
+                                  transport=transport)
 
     # API ömrü boyunca temizlik işini başlat ve kapanışta kaynakları bırak.
     @asynccontextmanager
@@ -102,7 +108,7 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
                 await task
             service.close()
 
-    app = FastAPI(title='Local Sales Analyst', version='0.3.0', lifespan=lifespan)
+    app = FastAPI(title='Local Sales Analyst', version='0.4.0', lifespan=lifespan)
     app.state.datasets = service
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', '[::1]'])
 
@@ -136,6 +142,15 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
     app.add_exception_handler(SourceIntegrityError, error_handler(409, 'Managed source or report is unavailable.'))
     app.add_exception_handler(PreparationVersionMismatch, error_handler(409))
     app.add_exception_handler(ContractViolation, error_handler(500, 'Internal response contract failure.'))
+    async def file_refused(request, exc):
+        return JSONResponse({'detail': exc.text, 'code': exc.code}, status_code=422)
+    app.add_exception_handler(FileRefused, file_refused)
+    async def answer_refused(request, exc):
+        return JSONResponse({'detail': exc.text, 'code': exc.code}, status_code=exc.status)
+    app.add_exception_handler(AnswerRefused, answer_refused)
+    async def store_empty(request, exc):
+        return JSONResponse({'detail': str(exc), 'code': 'files_missing'}, status_code=409)
+    app.add_exception_handler(StoreEmpty, store_empty)
     app.add_exception_handler(ValueError, error_handler(422, 'Invalid dataset settings or request.'))
     app.add_exception_handler(OSError, error_handler(503, 'Storage operation failed.'))
     app.add_exception_handler(sqlite3.Error, error_handler(503, 'Session storage is unavailable.'))
@@ -164,12 +179,11 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
         service.revoke_session(context)
         return Response(status_code=204)
 
-    # HTTP isteğindeki kaynak dosyayı geçerli oturum adına sakla.
-    @app.post('/v1/datasets', status_code=201, response_model=DatasetInfo,
-              openapi_extra={'requestBody': {'required': True, 'content': {
-                  'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}}}})
-    async def upload(request: Request, context: Auth,
-                     filename: Annotated[str, Header(alias='X-Filename', min_length=1, max_length=255)]):
+    binary_body = {'requestBody': {'required': True, 'content': {
+        'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}}}}
+
+    # Gövdeyi sınırı aşmadan geçici dosyaya al, sonra `save(akış)` işini iş parçacığında çalıştır.
+    async def receive(request, context, save):
         received = 0
         with service.reserve_upload(context), SpooledTemporaryFile(max_size=min(1024 * 1024, upload_limit), mode='w+b') as temporary:
             async for chunk in request.stream():
@@ -178,7 +192,40 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
                     return JSONResponse({'detail': 'Upload exceeds the configured byte limit.'}, status_code=413)
                 temporary.write(chunk)
             temporary.seek(0)
-            return await run_in_threadpool(service.upload, context, temporary, filename=filename)
+            return await run_in_threadpool(save, temporary)
+
+    # HTTP isteğindeki kaynak dosyayı geçerli oturum adına sakla.
+    @app.post('/v1/datasets', status_code=201, response_model=DatasetInfo, openapi_extra=binary_body)
+    async def upload(request: Request, context: Auth,
+                     filename: Annotated[str, Header(alias='X-Filename', min_length=1, max_length=255)]):
+        return await receive(request, context,
+                             lambda stream: service.upload(context, stream, filename=filename))
+
+    # Trendyol dosyası yükle: ekstre mi, ürün listesi mi olduğunu sunucu tanır. Dosya adı istenmez.
+    @app.post('/v1/trendyol/files', response_model=StoreStatus, openapi_extra=binary_body)
+    async def upload_trendyol(request: Request, context: Auth):
+        return await receive(request, context, lambda stream: service.trendyol.add(context, stream))
+
+    # Yüklenen iki dosyanın durumu: ne var, ne eksik, neye dikkat etmeli.
+    @app.get('/v1/trendyol', response_model=StoreStatus)
+    def trendyol_status(context: Auth):
+        return service.trendyol.status(context)
+
+    # Yüklenen Trendyol verisine Türkçe soru: cümleler, düğmeler, tablo ve grafik tarifi. Sunucu resim çizmez.
+    @app.post('/v1/trendyol/questions', response_model=TrendyolAnswer)
+    def ask_trendyol(body: TrendyolQuestion, context: Auth):
+        return service.trendyol_answers.ask(context, body)
+
+    # Açılış ekranının rakamları: bütün dosya ya da tek ay (?month=2026-11). Modele gitmez.
+    @app.get('/v1/trendyol/overview', response_model=TrendyolOverview)
+    def trendyol_overview(context: Auth, month: Month | None = None):
+        return service.trendyol_answers.overview(context, month)
+
+    # Satıcının Trendyol verisini tamamen sil.
+    @app.delete('/v1/trendyol', status_code=204)
+    def delete_trendyol(context: Auth):
+        service.trendyol.delete(context)
+        return Response(status_code=204)
 
     # Oturumun erişebildiği veri kümesinin bilgilerini döndür.
     @app.get('/v1/datasets/{dataset_id}', response_model=DatasetDetail)

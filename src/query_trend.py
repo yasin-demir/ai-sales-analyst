@@ -183,7 +183,9 @@ def returns_trend_answer(path, config, period, rule, *, whole_file=False):
     candidates = [row for row in rows if not row['partial']] or rows
     if total and len(candidates) > 1:
         high = max(candidates, key=lambda row: row['value'])
-        lines.append(f'En çok iade gelen ay: {high["label"]} ({high["value"]} {noun}).')
+        # Tam ayların hepsi sıfırsa ya da bitmemiş ay şimdiden geçtiyse "en çok" demek yanlış olur.
+        if high['value'] == max(row['value'] for row in rows):
+            lines.append(f'En çok iade gelen ay: {high["label"]} ({high["value"]} {noun}).')
     summary = f'Dönem toplamı: {total} {noun} iade'
     lines.append(summary + (f', {_amount(total_amount, unit)}.' if total_amount is not None else '.'))
 

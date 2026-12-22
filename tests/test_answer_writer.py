@@ -8,7 +8,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import pandas as pd
+
 from eval import data
+from eval.answer_rules import slot_text_problems
 from eval.golden import CALLS, LIST_LINE, _month, _transport, golden_cases, problems
 from eval.golden_slots import EXPECTED, expected_selection
 from src.answer_writer import period_name, suffix, write
@@ -350,7 +353,8 @@ class SlotAnswerTests(unittest.TestCase):
         result = self.answer({'metric': 'orders', 'period': _month(1), 'group_by': 'region'}, present=True)
         lines = result['text'].split('\n')
         self.assertEqual(lines[0], "Kasım'da en çok sipariş gelen şehir Bursa oldu: 27 sipariş, 46 ürün, 24.460 TL.")
-        self.assertEqual(lines[1], "1. Bursa · 27 sipariş · 46 adet, 2'si iade · 24.460 TL")
+        self.assertEqual(lines[1:3], ["Bu ürünlerin 2'si iade edildi; elinizde 24.080 TL kaldı.",
+                                      "1. Bursa · 27 sipariş · 46 adet, 2'si iade · 24.460 TL · kalan 24.080 TL"])
 
     def test_returns_count_gives_amount_previous_month_and_the_list(self):
         result = self.answer({'metric': 'returns', 'period': _month(1)}, present=True)
@@ -375,6 +379,30 @@ class SlotAnswerTests(unittest.TestCase):
                           'En çok zarar ettiren Çaydanlık: 18 tanede 720 TL.', 'Çaydanlık · 18 adet · −720 TL'])
         self.assertEqual(result['buttons'], ['Tüm ürünleri göster'])
 
+    def test_every_answer_with_a_sales_amount_also_gives_what_is_left_after_returns(self):
+        """22 Aralık 2026 kararı: satış iadeler düşülmeden, yanında kalan; bütün soru türlerinde aynı rakam."""
+        frame = data.load(self.path)
+        rows = frame.loc[pd.to_datetime(frame['date']).dt.strftime('%Y-%m') == '2026-11', 'sales']
+        self.assertEqual((rows[rows > 0].sum(), rows.sum()), (84570, 80070))  # dosyadan ayrıca hesap
+        november, october = {'type': 'month', 'month': 11}, {'type': 'month', 'month': 10}
+        summer = {'type': 'last_n', 'n': 3, 'unit': 'month'}
+        calls = [
+            {'metric': 'sales', 'period': november}, {'metric': 'units', 'period': november},
+            {'metric': 'orders', 'period': november},
+            {'metric': 'sales', 'period': november, 'compare_to': october},
+            {'metric': 'orders', 'period': november, 'compare_to': october},
+            {'metric': 'sales', 'period': november, 'compare_to': october, 'group_by': 'category', 'sort_by': 'change'},
+            {'metric': 'avg_order_value', 'period': november, 'compare_to': october},
+            {'metric': 'sales', 'period': summer, 'group_by': 'month'},
+        ]
+        for call in calls:
+            with self.subTest(call=call):
+                text = [line for line in self.answer(call, present=True)['text'].splitlines() if ' · ' not in line]
+                self.assertTrue(any('80.070 TL' in line for line in text), text)
+                self.assertEqual(slot_text_problems('\n'.join(text)), [])
+        options = self.answer({'metric': 'sales', 'period': {'type': 'unspecified'}}, present=True)['period_options']
+        self.assertIn(('Geçen ay', 84570, 80070), [(o['label'], o['value'], o['remaining']) for o in options])
+
     def test_filtered_answers_name_the_filter_in_the_first_line(self):
         """17 Aralık kalıbı: süzgeç dönemden sonra; ürün adına ek yok ("Masa Lambası ürününden")."""
         month = {'type': 'month', 'month': 11}
@@ -390,7 +418,7 @@ class SlotAnswerTests(unittest.TestCase):
               "Ekim'den 6.720 TL az; satışı en çok düşen ürün Avize: 8.800 TL."]),
             ({'metric': 'units', 'period': month, 'filters': {'product': ['Kahve Fincanı']}},
              ["Kasım'da Kahve Fincanı ürününden 31 adet sattınız: 3.720 TL.", "Ekim'den 19 adet az.",
-              '2 Kahve Fincanı iade edildi.']),
+              '2 Kahve Fincanı iade edildi; elinizde 3.480 TL kaldı.']),
             ({'metric': 'orders', 'period': month, 'filters': {'region': ['Ankara']}},
              ["Kasım'da Ankara'dan 17 sipariş aldınız: 30 ürün, 13.050 TL.", "Ekim'den 5 sipariş az."]),
             ({'metric': 'orders', 'period': month, 'filters': {'product': ['Masa Lambası']}},
@@ -399,11 +427,13 @@ class SlotAnswerTests(unittest.TestCase):
              ["Kasım'da Mutfak kategorisinde 2.055 TL kâr ettiniz; Ekim'de 2.470 TL kâr etmiştiniz."]),
             ({'metric': 'sales', 'period': _month(0), 'compare_to': _month(1), 'filters': {'region': ['İzmir']}},
              ["Bu ay İzmir'de geçen aydan geridesiniz: ilk 8 günde 1.380 TL az sattınız.",
-              "1–8 Aralık'ta 4 ürün sattınız: 2.820 TL.", "1–8 Kasım'da 10 ürün satmıştınız: 4.200 TL."]),
+              "1–8 Aralık'ta 4 ürün sattınız: 2.820 TL.",
+              "1–8 Kasım'da 10 ürün satmıştınız: 4.200 TL; iadelerden sonra 2.650 TL kalmıştı."]),
             ({'metric': 'units', 'period': month, 'compare_to': {'type': 'month', 'month': 10},
               'filters': {'region': ['Ankara'], 'product': ['Masa Lambası']}},
              ["Kasım'da Ankara'da Masa Lambası ürününde Ekim'den öndesiniz: 6 adet fazla sattınız.",
-              "Kasım'da 9 adet sattınız: 4.050 TL.", "Ekim'de 3 adet satmıştınız: 1.350 TL."]),
+              "Kasım'da 9 adet sattınız: 4.050 TL; iadelerden sonra 3.600 TL kaldı.",
+              "Ekim'de 3 adet satmıştınız: 1.350 TL; iadelerden sonra 900 TL kalmıştı."]),
         ]
         for call, lines in cases:
             with self.subTest(filters=call['filters'], metric=call['metric']):
@@ -436,7 +466,8 @@ class SlotAnswerTests(unittest.TestCase):
             ({'metric': 'avg_order_value', 'period': _month(0), 'compare_to': _month(1)},
              ['Bu ay ilk 8 günde sipariş başına ortalama 705 TL sattınız; geçen ayın aynı günlerinde 733 TL '
               'idi, hemen hemen aynı.',
-              "1–8 Aralık'ta 24 siparişte 16.930 TL sattınız.", "1–8 Kasım'da 31 siparişte 22.720 TL satmıştınız."]),
+              "1–8 Aralık'ta 24 siparişte 16.930 TL sattınız; iadelerden sonra 16.690 TL kaldı.",
+              "1–8 Kasım'da 31 siparişte 22.720 TL satmıştınız; iadelerden sonra 20.270 TL kalmıştı."]),
         ]
         for call, lines in cases:
             with self.subTest(call=call):

@@ -83,6 +83,33 @@ def _on_return_day(raw, frame, quality, rule):
     return returned.assign(date=days.loc[returned.index].fillna(returned['date']))
 
 
+def counts_by_return_day(rule):
+    """İadeler satış gününe göre değil, geldikleri güne göre mi sayılıyor?"""
+    return bool(rule) and bool(rule.get('date_column')) and rule.get('event', 'return') == 'return'
+
+
+def frame_by_return_day(path, config, rule):
+    """Hazırlanmış tablo; iade satırlarının 'date' alanı iadenin geldiği gün. Dosya hazır değilse None."""
+    raw = read_input(path, config)
+    quality = prepare(raw, config, require_sales=False)
+    if quality['status'] != 'ready':
+        return None
+    frame = quality['frame'].copy()
+    returned = _on_return_day(raw, frame, quality, _validate_rule(rule))
+    frame.loc[returned.index, 'date'] = returned['date']
+    return frame
+
+
+def return_days(path, config, rule):
+    """İadelerin geldiği günler (date listesi); okunamazsa boş."""
+    try:
+        raw = read_input(path, config)
+        days = pd.to_datetime(raw[rule['date_column']], errors='coerce', format='mixed').dropna()
+    except (OSError, ValueError, KeyError):
+        return []
+    return [day.date() for day in days]
+
+
 def return_day_note(rule):
     """Cevabın hangi tarihe göre sayıldığı (yalnızca iade günü biliniyorsa)."""
     if rule.get('date_column') and rule.get('event', 'return') == 'return':
@@ -177,8 +204,9 @@ GROUP_WORDS = {  # group → (tablo başlığı, "X ürünü için", "X ürünü
 }
 
 
-def product_returns_answer(path, config, period, rule, *, event='return', group='product'):
-    """İade veya iptal satırlarını ürün (ya da kategori, bölge) ve para birimine göre topla."""
+def product_returns_answer(path, config, period, rule, *, event='return', group='product', known_days=()):
+    """İade veya iptal satırlarını ürün (ya da kategori, bölge) ve para birimine göre topla.
+    known_days: dosyada satırı olmasa da kapsandığı bilinen günler (ekstrenin günleri); o günlerde satır yoksa iade yoktur."""
     result = {'status': 'unavailable', 'period': period, 'products': []}
     label = 'iptal' if event == 'cancellation' else 'iade'
     heading = 'İ' + label[1:]
@@ -233,7 +261,8 @@ def product_returns_answer(path, config, period, rule, *, event='return', group=
         notes.append(f"Veri kontrolünden geçemeyen {len(quality['excluded_records'])} dosya satırı hesaba katılmadı.")
     selected = apply_filters(returned, window)
     # İade günü ayrı tutuluyorsa dönemde satış olmasa da iade gelmiş olabilir: "işlem yok" yalnızca ikisi de yoksa.
-    if selected.empty and apply_filters(frame, window).empty:
+    known = any(period['start'] <= day.isoformat() <= period['end'] for day in known_days)
+    if selected.empty and not known and apply_filters(frame, window).empty:
         text = '\n'.join([f'{bounds} döneminde dosyada işlem satırı bulunmuyor.', *notes])
         return {**result, 'status': 'insufficient_data', 'text': text}
     if selected.empty:

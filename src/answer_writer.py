@@ -7,7 +7,7 @@ Her tür × durum için tek kalıp (eval/ALTIN_CEVAPLAR.md "Kalıp" ve "Yazım")
 Hitap "siz", tam cümle; yüzde yazılırsa yönü ve tutarı da yazılır; tarih bir kez; ISO tarih yok.
 Seçilmeyen notlar (hidden_notes) aynı kalıpla yazılır ve ayrıntıya gider.
 
-Bir gün cevabı yeni kalıpla (17 Aralık 2026, eval/ALTIN_CEVAPLAR_TASLAK_16ARALIK.md): ilk satır rakam ve adet,
+Bir gün cevabı yeni kalıpla (17 Aralık 2026, eval/CEVAP_KALIBI.md): ilk satır rakam ve adet,
 ikinci satır hüküm (olağan aralığa göre iyi / normal / zayıf gün), üçüncü satır iade ya da günü taşıyan ürün; altında
 o günün ürün tablosu. Diğer türler sırayla bu kalıba geçecek.
 """
@@ -183,6 +183,9 @@ def _figure(sel, metric):
     return next((f.value for f in sel.answer if f.metric == metric), None)
 
 
+WEAK_DAY, NORMAL_DAY = 'Zayıf bir gün', 'Normal bir gün'  # late_orders eksik günde başına 'Şimdilik' koyar
+
+
 def _verdict(sel, today, unit):
     """'Normal bir gün; genelde günde 3–4 sipariş alıyorsunuz.' Hüküm olağan aralıktan; bugün henüz bitmedi."""
     comp = sel.comparison
@@ -192,7 +195,7 @@ def _verdict(sel, today, unit):
     if (today - date.fromisoformat(sel.period.start)).days == 0:
         lead = 'Gün henüz bitmedi'
     else:
-        lead = 'İyi bir gün' if value > comp.high else 'Zayıf bir gün' if value < comp.low else 'Normal bir gün'
+        lead = 'İyi bir gün' if value > comp.high else WEAK_DAY if value < comp.low else NORMAL_DAY
     if comp.metric in ('orders', 'units'):
         span = _count(comp.low) if comp.low == comp.high else f'{_count(comp.low)}–{_count(comp.high)}'
         habit = f'{span} sipariş alıyorsunuz' if comp.metric == 'orders' else f'{span} ürün satıyorsunuz'
@@ -203,14 +206,19 @@ def _verdict(sel, today, unit):
     return f'{lead}; genelde günde {habit}.'
 
 
+def _left(sales, back, unit, verb='kaldı'):
+    """'; iadelerden sonra 80.070 TL kaldı' — iade yoksa boş. Satış tutarı yazan cümlenin sonuna eklenir."""
+    return f'; iadelerden sonra {_amount("sales", sales - back.sales, unit)} {verb}' if back is not None else ''
+
+
 def _returns_line(sel, unit):
-    """'Bir Kahve Fincanı iade edildi; elinizde 1.410 TL kaldı.' — kalan yalnızca tutar sorusunda."""
+    """'Bir Kahve Fincanı iade edildi; elinizde 1.410 TL kaldı.' — cevap satış tutarını yazıyorsa kalan da yazılır."""
     sales, back = _figure(sel, 'sales'), sel.returned
     if back is None:
         return None
     who = (('Bir ' if back.units == 1 else f'{_count(back.units)} ') + back.label if back.label
            else f'{_count(back.units)} ürün')
-    if sel.answer[0].metric == 'sales' and sales is not None:
+    if sales is not None:
         return f'{who} iade edildi; elinizde {_amount("sales", sales - back.sales, unit)} kaldı.'
     return f'{who} iade edildi.'
 
@@ -404,19 +412,22 @@ def _did_count(metric, value, unit, more, thing='ürün'):
     return f'{_change_amount(metric, value, unit, thing)} {word} sattınız'
 
 
-def _side_line(head, comp, total, side, unit, thing='ürün'):
-    """'1–8 Aralık'ta 48 ürün sattınız: 16.930 TL.' · geçmiş dönem: '… satmıştınız', '… almıştınız'."""
+def _side_line(head, comp, total, side, unit, thing='ürün', back=None):
+    """'1–8 Aralık'ta 48 ürün sattınız: 16.930 TL; iadelerden sonra 16.690 TL kaldı.' · geçmiş dönem: '…
+    satmıştınız', '… almıştınız'. Sipariş sorusunda kalan ayrı satırda (satırda en fazla 3 rakam)."""
     past = side == 'before'
     value = comp.before if past else comp.after
     sell, take = ('satmıştınız', 'almıştınız') if past else ('sattınız', 'aldınız')
     if total is None:
         if comp.metric == 'orders':
             return f'{head} {_count(value)} sipariş {take}.'
-        return f'{head} {_change_amount(comp.metric, value, unit, thing)} {sell}.'
-    units, sales = getattr(total, f'{side}_units'), _amount('sales', getattr(total, f'{side}_sales'), unit)
+        left = _left(value, back, unit, 'kalmıştı' if past else 'kaldı') if comp.metric == 'sales' else ''
+        return f'{head} {_change_amount(comp.metric, value, unit, thing)} {sell}{left}.'
+    units, amount = getattr(total, f'{side}_units'), getattr(total, f'{side}_sales')
+    sales = _amount('sales', amount, unit)
     if comp.metric == 'orders':
         return f'{head} {_count(value)} sipariş {take}: {_count(units)} {thing}, {sales}.'
-    return f'{head} {_count(units)} {thing} {sell}: {sales}.'
+    return f'{head} {_count(units)} {thing} {sell}: {sales}{_left(amount, back, unit, "kalmıştı" if past else "kaldı")}.'
 
 
 def _comparison_lines(sel, today, unit):
@@ -440,8 +451,15 @@ def _comparison_lines(sel, today, unit):
                  f'{within}{_did_count(comp.metric, abs(comp.after - comp.before), unit, more, thing)}.')
     total = table.total if table is not None else None
     lines = [first,
-             _side_line(suffix(period_name(comp.after_period, today), 'loc'), comp, total, 'after', unit, thing),
-             _side_line(suffix(period_name(comp.before_period, today), 'loc'), comp, total, 'before', unit, thing)]
+             _side_line(suffix(period_name(comp.after_period, today), 'loc'), comp, total, 'after', unit, thing,
+                        sel.returned),
+             _side_line(suffix(period_name(comp.before_period, today), 'loc'), comp, total, 'before', unit, thing,
+                        sel.before_returned)]
+    if comp.metric == 'orders' and total is not None and (sel.returned or sel.before_returned):
+        left = lambda sales, back: _amount('sales', sales - (back.sales if back else 0), unit)  # noqa: E731
+        lines.append(f'İadelerden sonra {suffix(period_name(comp.after_period, today), "loc")} '
+                     f'{left(total.after_sales, sel.returned)}, {suffix(period_name(comp.before_period, today), "loc")} '
+                     f'{left(total.before_sales, sel.before_returned)} kaldı.')
     if sel.note is not None and sel.note.type == 'change_cause':
         row = next((r for r in table.rows if r.label == sel.note.label), None) if table else None
         more = sel.note.value > 0
@@ -490,6 +508,11 @@ def _extreme(table, metric, up):
     return pick(rows, key=lambda r: getattr(r, f'after_{metric}') - getattr(r, f'before_{metric}')) if rows else None
 
 
+def _sold_and_left(head, sales, back, unit):
+    """['Kasım'da 84.570 TL sattınız; iadelerden sonra 80.070 TL kaldı.'] — iade yoksa boş liste."""
+    return [f'{head} {_amount("sales", sales, unit)} sattınız{_left(sales, back, unit)}.'] if back is not None else []
+
+
 def _changes_lines(sel, today, unit):
     """Gruplu kıyas. Tek yön: 'Kasım'da 4 ürününüzün satışı Ekim'e göre düştü.' · en çok düşen · toplamın yönü.
     İki yön: 'Kasım'da Ekim'den 18.680 TL fazla sattınız: 6 ürünün satışı arttı, 4 ürünün satışı düştü.' · en çok
@@ -505,6 +528,9 @@ def _changes_lines(sel, today, unit):
     days = _days(comp.after_period)
     within = '' if comp.asked_period is None else 'ilk günde ' if days == 1 else f'ilk {days} günde '
     rows = change_table_lines(table, unit, metric) if table else []
+    if metric == 'sales':
+        head = _scoped(suffix(period_name(comp.after_period, today), 'loc'), sel)
+        rows = _sold_and_left(head, comp.after, sel.returned, unit) + rows
     if sel.others is not None:  # iki yön birden
         up = sel.direction == 'rise'
         first_up, first_count, second_count = up, sel.movers, sel.others
@@ -625,14 +651,14 @@ def _profit_ranking_lines(sel, request, today, unit):
     elif only:
         total = sum(f.value for f in sel.answer)
         verb = 'zarar ettirdi' if loss else 'kâr getirdi'
-        lines = [f'{when} {_count(len(sel.answer))} {group} {verb}: toplam {_amount('profit', abs(total), unit)}.']
+        lines = [f'{when} {_count(len(sel.answer))} {group} {verb}: toplam {_amount("profit", abs(total), unit)}.']
         if len(sel.answer) > 1:
             lines.append(f'En çok {"zarar ettiren" if loss else "kâr getiren"} {top.label}: '
-                         f'{_count(top.units)} {piece} {_amount('profit', abs(top.profit), unit)}.')
+                         f'{_count(top.units)} {piece} {_amount("profit", abs(top.profit), unit)}.')
     else:
         verb = RANK_VERB.get(('profit', request.get('order', 'desc')), 'en çok kâr getiren')
         lines = [f'{when} {verb} {group} {top.label} oldu: {_count(top.units)} {piece} '
-                 f'{_amount('profit', abs(top.profit), unit)} {"zarar" if loss else "kâr"}.']
+                 f'{_amount("profit", abs(top.profit), unit)} {"zarar" if loss else "kâr"}.']
     if sel.note is not None and sel.note.type != 'loss':
         lines.append(note_line(sel.note, sel, today, unit))
     return lines + profit_table_lines(sel.table, unit)
@@ -647,7 +673,13 @@ def rank_table_lines(table, unit):
     def units(row):
         return f'{_count(row.units)} adet' + (f", {possessive(row.returned_units)} iade" if row.returned_units else '')
     return [f'{i}. {row.label} · ' + (f'{_count(row.orders)} sipariş · ' if row.orders is not None else '')
-            + f'{units(row)} · {_amount("sales", row.sales, unit)}' for i, row in enumerate(table.rows, 1)]
+            + f'{units(row)} · {_amount("sales", row.sales, unit)}{_row_left(row, unit)}'
+            for i, row in enumerate(table.rows, 1)]
+
+
+def _row_left(row, unit):
+    """Tablo satırının sonu: ' · kalan 12.600 TL'; iade yoksa boş."""
+    return f' · kalan {_amount("sales", row.sales - row.returned_sales, unit)}' if row.returned_units else ''
 
 
 def _ranking_lines(sel, request, today, unit):
@@ -660,6 +692,9 @@ def _ranking_lines(sel, request, today, unit):
     orders = f'{_count(top.orders)} sipariş, ' if metric == 'orders' and top.orders is not None else ''
     lines = [f'{head} {LEAD_VERB[(metric, order)]} {group} {top.label} oldu: '
              f'{orders}{_count(top.units)} {piece}, {_amount("sales", top.sales, unit)}.']
+    if top.returned_units:
+        lines.append(f'{"Bunların" if piece == "tane" else "Bu ürünlerin"} {possessive(top.returned_units)} iade edildi; '
+                     f'elinizde {_amount("sales", top.sales - top.returned_sales, unit)} kaldı.')
     leader = sel.other_leader
     if leader is not None:
         shown = {row.label for row in sel.table.rows}
@@ -693,7 +728,9 @@ def month_table_lines(table, unit):
         if row.sales is None:
             return f'{month} · kayıt yok'
         orders = f'{_count(row.orders)} sipariş · ' if row.orders is not None else ''
-        return f'{month} · {orders}{_count(row.units)} adet · {_amount("sales", row.sales, unit)}'
+        back = f", {possessive(row.returned_units)} iade" if row.returned_units else ''
+        return (f'{month} · {orders}{_count(row.units)} adet{back} · {_amount("sales", row.sales, unit)}'
+                f'{_row_left(row, unit)}')
     return [line(row) for row in table.rows]
 
 
@@ -734,6 +771,10 @@ def _trend_lines(sel, today, unit):
         else:
             lines.append(f'{name(last, "loc")} {name(before, "abl")} '
                          f'{_did_count(metric, diff, unit, last.value > before.value)}.')
+    row = next(r for r in sel.table.rows if r.label == last.label)
+    if metric == 'sales' and row.returned_units:
+        lines.append(f'{name(last, "loc")} {_amount("sales", row.sales, unit)} sattınız; iadelerden sonra '
+                     f'{_amount("sales", row.sales - row.returned_sales, unit)} kaldı.')
     tail = []
     missing = sel.note.months if sel.note is not None and sel.note.type == 'missing_months' else []
     if missing:
@@ -751,6 +792,7 @@ def _trend_lines(sel, today, unit):
 # --- aylık kırılım (17 Aralık kalıbı) ---------------------------------------------------------------------------
 
 # Grup adı: yalın, 2. çoğul iyelik
+GROUP_PLURAL = {'product': 'ürünler', 'category': 'kategoriler', 'region': 'şehirler'}
 BREAKDOWN_NOUN = {'product': ('ürün', 'ürününüz'), 'category': ('kategori', 'kategoriniz'), 'region': ('şehir', 'şehriniz')}
 
 
@@ -798,11 +840,14 @@ def _breakdown_lines(sel, today, unit):
         top = f'en çok satan {mine}'
     amount = _breakdown_value(metric, leader.value, unit)
     if len(sel.answer) > 1:  # satışta adet de: '15 adet, 19.500 TL'
-        amount = f'{_count(sel.answer[1].value)} adet, {amount}'
+        amount = f'{_count(sel.answer[1].value)} adet, {amount}{_left(leader.value, sel.returned, unit)}'
     if table.picked:
-        head = f'Bu {_count(table.picked)} {word} içinde {lead} {top.replace(mine, word)} {leader.label}: {amount}.'
+        head = f'Bu {GROUP_PLURAL[table.group]} içinde {lead} {top.replace(mine, word)} {leader.label}: {amount}.'
     else:
         head = f'{_scoped(lead[:1].upper() + lead[1:], sel)} {top} {leader.label}: {amount}.'
+    if metric in ('sales', 'units', 'orders') and not leader.value:  # seçilen ürünlerin hiçbiri o ay satılmamış
+        plural = GROUP_PLURAL[table.group]
+        head = f'Bu {plural}{"ın" if plural.endswith("lar") else "in"} {lead} hiç satışı yok.'
     lines = [head]
     verb = {'sales': ' sattınız', 'units': ' sattınız', 'profit': ' kâr ettiniz'}.get(metric, '')
     span = f'{name(first, "abl")} {name(last, "dat")} '
@@ -925,6 +970,25 @@ MONEY_NOUN = {'payout': 'hesabınıza geçen', 'commission': 'kesilen komisyon',
               'store_fees': 'mağaza geneli kesintileriniz'}
 MONEY_RANK = {'commission': 'en çok komisyon kesilen', 'shipping': 'en çok kargo gideri olan',
               'discounts': 'en çok indirim yapılan'}
+
+
+ESTIMATED_ITEM = {'commission': 'komisyonu', 'shipping': 'kargoyu', 'discounts': 'indirimi'}
+
+
+def caution_lines(sel, unit):
+    """Rakam kesin değilse söyleyen satırlar (22 Aralık): tahmini ürün payı, ekstrede tanınmayan satırlar."""
+    lines = []
+    if sel.estimated:
+        why = (f'ekstre {ESTIMATED_ITEM.get(sel.answer[0].metric, "bu kesintiyi")} ürün ürün yazmıyor, satışlarınıza '
+               f'göre paylaştırdık.')
+        head = ('Bu tahmini bir hesap' if sel.estimated == 'answer' else
+                'Ürünlere dağılımı tahmini' if sel.unknown_rows is not None else  # toplam da kesin olmayabilir
+                'Toplam kesin, ürünlere dağılımı tahmini')
+        lines.append(f'{head}: {why}')
+    if sel.unknown_rows is not None:
+        lines.append(f'Bu dönemde ekstrenizde tanımadığımız {_count(sel.unknown_rows.rows)} satır var, toplam '
+                     f'{_lira(sel.unknown_rows.amount, unit)}; bu rakam kesin olmayabilir.')
+    return lines
 
 
 def is_money_series(sel):
@@ -1085,10 +1149,10 @@ def _margin_side(head, basis, unit, past=False):
             f'{"etmiştiniz" if past else "ettiniz"}.')
 
 
-def _aov_side(head, basis, unit, past=False):
-    """'Kasım'da 105 siparişte 84.570 TL sattınız.' · geçmiş dönem: '… satmıştınız.'"""
+def _aov_side(head, basis, unit, past=False, back=None):
+    """'Kasım'da 105 siparişte 84.570 TL sattınız; iadelerden sonra 80.070 TL kaldı.' · geçmiş dönem: '… satmıştınız'."""
     return (f'{head} {_count(basis.orders)} siparişte {_amount("sales", basis.sales, unit)} '
-            f'{"satmıştınız" if past else "sattınız"}.')
+            f'{"satmıştınız" if past else "sattınız"}{_left(basis.sales, back, unit, "kalmıştı" if past else "kaldı")}.')
 
 
 def margin_table_lines(table, unit):
@@ -1169,8 +1233,10 @@ def _ratio_comparison_lines(sel, today, unit):
         first = (f'{lead} {within}sipariş başına ortalama {_lira_round(comp.after, unit)} sattınız; {then} '
                  f'{_lira_round(comp.before, unit)} idi, {move}.')
         side = _aov_side
-    lines = [first, side(suffix(period_name(comp.after_period, today), 'loc'), sel.basis, unit),
-             side(suffix(period_name(comp.before_period, today), 'loc'), sel.before_basis, unit, past=True)]
+    back = lambda returned: {} if metric == 'margin' else {'back': returned}  # noqa: E731
+    lines = [first, side(suffix(period_name(comp.after_period, today), 'loc'), sel.basis, unit, **back(sel.returned)),
+             side(suffix(period_name(comp.before_period, today), 'loc'), sel.before_basis, unit, past=True,
+                  **back(sel.before_returned))]
     if sel.note is not None and sel.note.type == 'missing_months':
         lines.append(note_line(sel.note, sel, today, unit))
     return lines
@@ -1201,9 +1267,15 @@ def _returns_count_lines(sel, today, unit):
     table = sel.table
     if table is not None and table.rows[0].products == 1:
         top = table.rows[0]
-        lines.append(f'En çok iade tutarı {top.label}: {_count(top.sold_units)} taneden '
-                     f'{possessive(top.returned_units)}, {_amount("sales", top.returned_sales, unit)}.')
+        lines.append(f'En çok iade tutarı {top.label}: {_of_sold(top)}, {_amount("sales", top.returned_sales, unit)}.')
     return lines + (return_table_lines(table, unit) if table else [])
+
+
+def _of_sold(row, came=''):
+    """'22 taneden 3'ü'; satılan adet yazılmıyorsa (iadeler geldikleri güne göre) '3 iade'."""
+    if row.sold_units is None:
+        return f'{_count(row.returned_units)} iade'
+    return f'{_count(row.sold_units)} taneden {possessive(row.returned_units)}{came}'
 
 
 def is_new_rate(sel):
@@ -1217,7 +1289,8 @@ def _percent(value):
 def return_table_lines(table, unit):
     """'Döküm Tava · 13 satılan · 2 iade · 1.900 TL'."""
     return [f'{f"{row.label} {row.products} ürün" if row.products > 1 else row.label} · '
-            f'{_count(row.sold_units)} satılan · {_count(row.returned_units)} iade · '
+            f'{f"{_count(row.sold_units)} satılan · " if row.sold_units is not None else ""}'
+            f'{_count(row.returned_units)} iade · '
             f'{_amount("sales", row.returned_sales, unit)}' for row in table.rows]
 
 
@@ -1232,8 +1305,7 @@ def _returns_ranking_lines(sel, request, today, unit):
     top = rows[sel.answer[0].label]
     group = GROUP_WORD.get(request.get('group_by'), 'ürün')
     lines = [f'{_scoped(_when(sel.period, today), sel)} en çok iade gelen {group} {top.label}: '
-             f'{_count(top.sold_units)} taneden {possessive(top.returned_units)} geri geldi, '
-             f'{_amount("sales", top.returned_sales, unit)}.']
+             f'{_of_sold(top, " geri geldi")}, {_amount("sales", top.returned_sales, unit)}.']
     level = [row.label for row in rows.values() if row.returned_units == top.returned_units and row is not top]
     if level:
         lines.append(f'{_joined(level)} da {_count(top.returned_units)} iadeyle aynı sırada.')
@@ -1411,13 +1483,23 @@ def note_line(note, sel, today, unit):
 def _gap_lines(sel, item, today, unit):
     """Eksik veriyle kıyas: neden yapılamadığı, dönemin kendi rakamı, ne yapılırsa yapılabileceği."""
     months = sel.note.months if sel.note is not None and sel.note.type == 'missing_months' else []
-    listed = months_text(months, today) if months else 'Bazı aylar'
+    listed = months_text(months, today) if months else None
     spans = [item['compare_to'], item['period']]
     gapped = [s for s in spans if set(_month_list(s['start'], s['end'])) & set(months)]
     which = ('iki dönem de' if len(gapped) == 2 else period_name(gapped[0], today) if gapped else 'bir dönem')
     first = sel.answer[0]
-    return [f'Bu karşılaştırmayı yapamıyorum: {listed} için dosyada kayıt yok, {which} eksik kalır.',
-            f'{_when(sel.period, today)} {_did(first.metric, first.value, unit)}.',
+    own = (f'{_when(sel.period, today)} {_did(first.metric, first.value, unit)}'
+           f'{_left(first.value, sel.returned, unit) if first.metric == "sales" else ""}.')
+    before = item['compare_to']
+    if not months and (item.get('previous_answer') or {}).get('status') in ('ok', 'partial'):
+        # Kayıt var ama fark yine de hesaplanamadı (ör. para birimleri farklı): nedenini hesap söyler.
+        return [f'Bu karşılaştırmayı yapamıyorum. {item["comparison"]["text"]}', own]
+    if not months:  # kıyaslanan gün(ler) boş, ayın kendisi dolu: söylenecek bir ay adı yok
+        when = 'O gün' if before['start'] == before['end'] else 'O günlerde'
+        return [f'Bu karşılaştırmayı yapamıyorum: {period_name(before, today)} için dosyada '
+                f'{"bu seçimle " if item.get("filters") else ""}kayıt yok.', own,
+                f'{when} satış yaptıysanız verisini yükleyin.']
+    return [f'Bu karşılaştırmayı yapamıyorum: {listed} için dosyada kayıt yok, {which} eksik kalır.', own,
             f'{listed} verisini yüklerseniz karşılaştırmayı yapabilirim.']
 
 
@@ -1443,6 +1525,12 @@ def button_text(button, sel, today):
         return (f'{period_name(button.compare_to, today)} ile '
                 f'{suffix(period_name(button.period, today), "acc")} karşılaştır')
     return BUTTON_TEXT[button.action]
+
+
+def _button_fields(buttons, sel, today):
+    """Düğme yazıları ve aynı sırada ne yaptıkları (API ekrana ikisini birlikte verir)."""
+    return {'buttons': [button_text(b, sel, today) for b in buttons],
+            'button_specs': [b.model_dump(mode='json') for b in buttons]}
 
 
 # --- tek soruda iki ölçü (17 Aralık kalıbı) -----------------------------------------------------------------------
@@ -1511,7 +1599,7 @@ def write_pair(first, second, today, unit='TL'):
             lines += table_lines(sales.table, unit, sales.returned) if sales.table else []
         else:  # adet ya da sipariş + kâr (18 Aralık): tek liste kâr listesi, satırda adet
             lines += profit_table_lines(profit.table, unit) if profit.table else []
-        return {'text': '\n'.join(lines), 'buttons': [button_text(b, sales, today) for b in _pair_buttons(sales, profit)],
+        return {'text': '\n'.join(lines), **_button_fields(_pair_buttons(sales, profit), sales, today),
                 'hidden': hidden}
     profit, margin = first, second
     if not (is_new_profit(profit) and is_ratio_answer(margin) and margin.kind == 'ratio'):
@@ -1528,7 +1616,7 @@ def write_pair(first, second, today, unit='TL'):
     if missing is not None:
         lines.append(note_line(missing, margin, today, unit))
     lines += margin_table_lines(margin.table, unit) if margin.table is not None else []
-    return {'text': '\n'.join(lines), 'buttons': [button_text(b, margin, today) for b in margin.buttons],
+    return {'text': '\n'.join(lines), **_button_fields(margin.buttons, margin, today),
             'hidden': [PROFIT_SOURCE, MARGIN_BASIS]}
 
 
@@ -1553,10 +1641,96 @@ def _ranking_pair(sales, profit, today, unit):
         missing = [label for label in sold if label not in earned]
         if missing:
             lines.append(f'Satışta ilk {len(sold)}\'te olup kârda olmayan: {", ".join(missing)}.')
+    if first_sale.returned_units:
+        lines.append(f'{first_sale.label} satışından iadeler düşülünce elinizde '
+                     f'{_amount("sales", first_sale.sales - first_sale.returned_sales, unit)} kaldı.')
     lines += profit_table_lines(profit.table, unit, with_sales=True)
     buttons = [b for b in _pair_buttons(sales, profit) if b.action != 'show_products']
-    return {'text': '\n'.join(lines), 'buttons': [button_text(b, profit, today) for b in buttons],
+    return {'text': '\n'.join(lines), **_button_fields(buttons, profit, today),
             'hidden': [PROFIT_SOURCE]}
+
+
+# Trendyol'da satışla birlikte sorulan ikinci ölçü (22 Aralık). Satış sipariş gününe, iade ve hakediş işlem gününe göre.
+SALES_PAIRS = ('orders', 'returns', 'payout')
+PAIR_BASIS_LINE = ('Satış sipariş gününe, alacağınız para ekstredeki işlem gününe göre sayıldı; aradaki farkın hepsi '
+                   'kesinti değildir.')
+MAX_LINES = 4  # eval/answer_rules.py: metinde en fazla 4 satır
+
+
+def is_sales_pair(metrics):
+    return len(metrics) == 2 and 'sales' in metrics and any(metric in SALES_PAIRS for metric in metrics)
+
+
+def _sales_and_orders_lines(sales, orders, today, unit):
+    """'Kasım'da 42 sipariş aldınız: 48 ürün, 16.930 TL.' · iki ölçünün değişimi · iade ve kalan."""
+    when, money = _when(orders.period, today), _amount('sales', _figure(sales, 'sales'), unit)
+    if orders.period.start[:4] == str(today.year):
+        lines = [_first_line(when, orders, unit) + '.']
+    else:  # yıl da yazılınca satırda dört rakam olurdu
+        lines = [f'{_scoped(when, orders, "orders")} {_count(orders.answer[0].value)} sipariş aldınız: {money}.']
+    a, b = orders.comparison, sales.comparison
+    if a is not None and b is not None and a.type == b.type == 'change' and a.before_period == b.before_period:
+        before = period_name(a.before_period, today)
+        if significant(a.metric, a.before, a.after) or significant(b.metric, b.before, b.after):
+            lines.append(f'{suffix(before, "dat")} göre {_moved_count("orders", a, unit)}, '
+                         f'{_moved("satışınız", b, unit)}.')
+        else:
+            lines.append(f'Sipariş sayınız da satışınız da {suffix(before, "ins")} hemen hemen aynı.')
+    returned = _returns_line(sales, unit)
+    return lines + ([returned] if returned else [])
+
+
+def second_figure_line(sel, today, unit):
+    """Satışın yanında sorulan iade ya da hakediş, tek cümle."""
+    when = _scoped(_when(sel.period, today), sel)
+    if sel.answer[0].metric == 'payout':
+        if sel.answer[0].value < 0:
+            return (f"{when} Trendyol'dan alacağınız yok: kesintiler ve iadeler satıştan "
+                    f'{_lira(-sel.answer[0].value, unit)} fazla.')
+        return (f"{when} Trendyol'dan {_lira(sel.answer[0].value, unit)} alacaksınız; bu para kâr değil, ürünleri "
+                'alırken ödediğiniz para henüz düşülmedi.')
+    if not sel.answer[0].value:
+        return f'{when} hiç iade gelmedi.'
+    return (f'{when} size {_count(sel.answer[0].value)} {_thing(sel)} iade geldi: '
+            f'{_amount("sales", sel.returned.sales, unit)}.')
+
+
+def _returns_differ_line(sales, returns):
+    """Satıştan düşülen iade ile dönemde gelen iade neden farklı; tutarlar aynıysa None."""
+    taken = sales.returned.sales if sales.returned is not None else 0
+    came = returns.returned.sales if returns.returned is not None else 0
+    if abs(taken - came) < 0.5:
+        return None
+    apart = 'bu yüzden iki rakamı birbirinden çıkarmayın.'
+    if came > taken:
+        return f'Gelen iadelerin bir kısmı daha önceki satışlarınızdan olabilir; {apart}'
+    return f'Satıştan düşülen iadelerin {"bir kısmı" if came else "hepsi"} bu dönemden sonra geldi; {apart}'
+
+
+def write_sales_pair(sales, other, today, unit='TL', late=None):
+    """Trendyol'da satış + sipariş / iade / hakediş tek cevapta, en çok 4 satır. late: eksik son günler cümlesi.
+    Sığmayan açıklama ayrıntıya ('hidden') gider; late ve kesin olmayan rakam uyarısı hep metindedir."""
+    metric, hidden = other.answer[0].metric, []
+    if metric == 'orders':
+        lines, extra = _sales_and_orders_lines(sales, other, today, unit), []
+    else:
+        lines = [f'{_scoped(_when(sales.period, today), sales, "sell")} '
+                 f'{_amount("sales", _figure(sales, "sales"), unit)} sattınız'
+                 f'{_left(_figure(sales, "sales"), sales.returned, unit)}.', second_figure_line(other, today, unit)]
+        # ürün dağılımının tahmini olması yazılmaz: bu cevapta hakedişin ürün tablosu yok
+        lines += caution_lines(other.model_copy(update={'estimated': None}) if other.estimated == 'table' else other,
+                               unit)
+        extra = [PAIR_BASIS_LINE if metric == 'payout' else _returns_differ_line(sales, other)]
+    if sales.note is not None and sales.note.type == 'missing_months':
+        extra.insert(0, note_line(sales.note, sales, today, unit))
+    for line in filter(None, extra):
+        (lines if len(lines) + bool(late) < MAX_LINES else hidden).append(line)
+    if late and len(lines) < MAX_LINES:
+        lines.append(late)
+    elif late:
+        lines[0] += ' ' + late
+    lines += table_lines(sales.table, unit, sales.returned) if sales.table else []
+    return {'text': '\n'.join(lines), **_button_fields(_pair_buttons(sales, other), sales, today), 'hidden': hidden}
 
 
 RATE_NOUN = {'margin': ('kâr marjı', 'Kâr marjınız'), 'return_rate': ('iade oranı', 'İade oranınız'),
@@ -1587,11 +1761,13 @@ def _rate_ranking_lines(sel, request, today, unit):
             sel.answer, key=lambda f: (f.value, f.label))
         lines = [f'{head}{_lira_round(top.value, unit)}; {_count(row.orders)} siparişte '
                  f'{_amount("sales", row.sales, unit)}.']
+        if row.returned_units:
+            lines.append(f'Bu satıştan iadeler düşülünce {_amount("sales", row.sales - row.returned_sales, unit)} kalıyor.')
         if low.label != top.label:
             lines.append(f'{"En yüksek" if request.get("order") == "asc" else "En düşük"} {low.label}: '
                          f'{_lira_round(low.value, unit)}.')
         return lines + note + [f'{i}. {f.label} · {_lira_round(f.value, unit)} · {_count(rows[f.label].orders)} sipariş · '
-                               f'{_amount("sales", rows[f.label].sales, unit)}'
+                               f'{_amount("sales", rows[f.label].sales, unit)}{_row_left(rows[f.label], unit)}'
                                for i, f in enumerate(sel.answer, 1) if f.label in rows]
     if metric == 'margin':
         basis = (f'; {_amount("sales", row.sales, unit)} satıştan {_amount("profit", abs(row.profit), unit)} '
@@ -1825,6 +2001,10 @@ def write(sel, item, today, unit='TL'):
         lines = _answer_lines(sel, item['request'], today, unit)
         lines += [line for line in (_comparison_line(sel, today, unit),
                                     sel.note and note_line(sel.note, sel, today, unit)) if line]
+    cautions = caution_lines(sel, unit)  # metnin sonuna, tablo satırlarının önüne
+    if cautions:
+        at = next((i for i, line in enumerate(lines) if ' · ' in line), len(lines))
+        lines = lines[:at] + cautions + lines[at:]
     margin = (is_ratio_answer(sel) or is_rate_ranking(sel) or is_rate_trend(sel) or is_rate_changes(sel)
               or is_breakdown(sel)) and sel.answer[0].metric == 'margin'
     hidden = [note_line(note, sel, today, unit) for note in sel.hidden_notes
@@ -1838,5 +2018,5 @@ def write(sel, item, today, unit='TL'):
                       'dahil değil.')
     if sel.state == 'ok' and sel.answer and sel.answer[0].metric in MONEY_METRICS:
         hidden.append(BASIS_LINE)
-    return {'text': '\n'.join(lines), 'buttons': [button_text(b, sel, today) for b in sel.buttons],
+    return {'text': '\n'.join(lines), **_button_fields(sel.buttons, sel, today),
             'hidden': hidden}

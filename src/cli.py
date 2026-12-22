@@ -29,7 +29,7 @@ def main(argv=None):
     ask.add_argument('file',type=Path);ask.add_argument('--config',type=Path,required=True)
     ask.add_argument('--request',type=Path,required=True);ask.add_argument('--output',type=Path,required=True)
     for name,help_text in [('compare-months','Compare the last two completed calendar months without AI'),
-                           ('ask-ai','Interpret a question using OpenAI or a local Ollama model')]:
+                           ('ask-ai','Answer a Turkish question: --tools uses OpenRouter; without it, the older OpenAI/Ollama flow')]:
         command=commands.add_parser(name,help=help_text)
         command.add_argument('file',type=Path)
         command.add_argument('--config',type=Path,required=name!='ask-ai')
@@ -124,7 +124,7 @@ def main(argv=None):
                 raise ValueError('Reference date must use YYYY-MM-DD.')
             if args.command=='ask-ai':
                 if (args.interactive or args.returns_rule) and args.provider=='openai':
-                    raise ValueError('--interactive and --returns-rule require --provider ollama.')
+                    raise ValueError('--interactive and --returns-rule require --tools or --provider ollama.')
                 options = {'model': args.model}
                 if args.one_row_per_order:
                     options['one_row_per_order'] = True

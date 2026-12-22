@@ -124,6 +124,24 @@ def _value(rows, spec):
     return round(_signed(float(rows['amount'].sum()), spec), 2)
 
 
+def unknown_rows(frame, *spans):
+    """Dönemlerde ekstrenin tanımadığımız satırları → {'rows', 'amount'} (mutlak toplam) ya da None. 0 TL'lik satır
+    rakamı değiştirmez, sayılmaz."""
+    rows = frame[(frame['level'] == STORE) & frame['unknown'] & (frame['amount'] != 0)]
+    picked = [_in(rows, span['start'], span['end']) for span in spans if span]
+    found = pd.concat(picked) if picked else rows.iloc[:0]
+    found = found[~found.index.duplicated()]
+    if found.empty:
+        return None
+    return {'rows': len(found), 'amount': round(float(found['amount'].abs().sum()), 2)}
+
+
+def _unknown_note(frame, *spans):
+    found = unknown_rows(frame, *spans)
+    return '' if found is None else (f"\n\nDikkat: ekstrenizde bu dönemde tanımadığımız {found['rows']} satır var, "
+                                     f"toplam {_tl(found['amount'])}; bu rakam kesin olmayabilir.")
+
+
 def _estimated_note(rows, spec):
     estimated = _value(rows[rows['estimated']], spec)
     if abs(estimated) < 0.5:
@@ -159,12 +177,16 @@ def money_result(path, metric, period, *, group_by=None, breakdown=None, order='
 
     frame = read_money_table(path)
     rows = _rows(frame, spec, by_product, filters)
+    note = _unknown_note(frame, period, previous)
     if group_by == 'month':
-        return {'answer': _trend(frame, rows, spec, period, whole_file)}
+        answer = _trend(frame, rows, spec, period, whole_file)
+        return {'answer': {**answer, 'text': answer['text'] + note}}
     if group_by in ('product', 'category'):
         store = _rows(frame, spec, False)
-        return {'answer': _ranking(rows, store, spec, metric, period, group_by, order, limit, only)}
+        answer = _ranking(rows, store, spec, metric, period, group_by, order, limit, only)
+        return {'answer': {**answer, 'text': answer['text'] + note}}
     result = {'answer': _total(rows, spec, metric, period, by_product)}
+    result['answer']['text'] += note
     if previous is not None:
         result['previous_answer'] = _total(rows, spec, metric, previous, by_product)
         result['comparison'] = _compare(spec, result['answer'], result['previous_answer'])

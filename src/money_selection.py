@@ -1,4 +1,4 @@
-"""Para ölçülerinin yuvaları (17 Aralık 2026 kalıbı, eval/ALTIN_CEVAPLAR_TASLAK_16ARALIK.md #12, #13).
+"""Para ölçülerinin yuvaları (17 Aralık 2026 kalıbı, eval/CEVAP_KALIBI.md #12, #13).
 
 Girdi: run_tool_calls'ın bir para ölçüsü sonucu, onun v2 sonucu ve Trendyol ekstresinin para tablosu
 (trendyol_money_table.read_money_table). Rakamlar aracın kendi hesabıyla (query_money) aynı satırlardan toplanır.
@@ -13,8 +13,8 @@ sıralama (ürüne bağlanabilen kalemlerde) — 18 Aralık. Ürün ya da katego
 bağlanabilen kalemlerde, 19 Aralık): yalnız o ürünlerin satırları; komisyon oranı yazılmaz.
 """
 from .answer_selection import _aligned, _extremes, _full_months, _month_end, _previous, _span
-from .contracts_v2 import MAX_TABLE_ROWS, Selection
-from .query_money import FILTER_COLUMNS, ITEM_LABELS, SPECS, _in, _rows, _value
+from .contracts_v2 import MAX_TABLE_ROWS, Selection, UnknownRows
+from .query_money import FILTER_COLUMNS, ITEM_LABELS, SPECS, _in, _rows, _value, unknown_rows
 
 OTHER = 'Diğer'
 RECEIPT = ('sales', 'returns', 'commission', 'shipping')  # fişte ayrı satır; gerisi "Diğer kesintiler"
@@ -189,6 +189,34 @@ def _payout_comparison(item, frame, fields, period):
 
 
 def select_money(item, v2_result, frame):
+    """Bir para sonucunun yuvaları ve güvenilirliği (tahmini mi, tanınmayan satır var mı); kapsam dışıysa None."""
+    selection = _select_money(item, v2_result, frame)
+    if selection is None:
+        return None
+    spans = [selection.period.model_dump()]
+    if selection.comparison is not None and selection.comparison.type == 'change':
+        spans.append(selection.comparison.before_period.model_dump())
+    unknown = unknown_rows(frame, *spans)
+    return selection.model_copy(update={
+        'estimated': _estimated(selection, item, frame, spans),
+        'unknown_rows': UnknownRows(rows=unknown['rows'], amount=_number(unknown['amount'])) if unknown else None})
+
+
+def _estimated(selection, item, frame, spans):
+    """'answer': gösterilen rakam ürün satırlarından ve tahmini; 'table': toplam ekstreden, yalnız dağılım tahmini."""
+    spec, ranking = SPECS[item['metric']], selection.kind == 'ranking'
+    if item['metric'] not in PRODUCT_LINKED or not (ranking or selection.scope or selection.table):
+        return None
+    filters = {scope.field: scope.labels for scope in selection.scope} or None
+    rows = _rows(frame, spec, True, filters)
+    guessed = sum(_in(rows[rows['estimated']], span['start'], span['end'])['amount'].abs().sum()
+                  for span in (spans if selection.scope else spans[:1]))
+    if guessed < 0.5:
+        return None
+    return 'answer' if ranking or selection.scope else 'table'
+
+
+def _select_money(item, v2_result, frame):
     """Bir para sonucunun yuvaları ya da kapsam dışıysa None. frame: para tablosu."""
     request, metric = item['request'], item['metric']
     group = request.get('group_by')

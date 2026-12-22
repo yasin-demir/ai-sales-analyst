@@ -1,16 +1,32 @@
-# Model seçimi (8 Aralık 2026)
+# Model seçimi
 
 Bu belge, `query` tool'unu seçen beyin için şu ayarların neden seçildiğini anlatır:
 
 - **Model:** `deepseek/deepseek-v4-flash` (OpenRouter)
-- **Sağlayıcı:** yalnızca fp8/bf16 çalıştıranlar
+- **Sağlayıcı:** yalnızca Cohere ve DeepInfra; ikisi de isteği saklamaz (ZDR) ve modeli fp8/bf16 çalıştırır
 - **`max_tokens`:** 2048
 
 Ayarlar `src/llm_openrouter.py` içindedir.
 
+## Bugünkü sonuç
+
+| Tarih | Soru sayısı | Değişiklik | Doğru |
+|---|---|---|---|
+| 8 Aralık 2026 | 62 | Model seçildi, fp4 sağlayıcılar çıkarıldı | 62/62 |
+| 11 Aralık 2026 | 83 | Yalnızca ZDR sağlayıcılar: Cohere / DeepInfra | 81/83 / 82/83 |
+| 22 Aralık 2026 | 122 | Trendyol para soruları ve yeni cevap kalıbı | 121/122 |
+
+22 Aralık çalıştırması $0.014 tuttu (soru başı yaklaşık $0.0001) ve 145 saniye sürdü. Kalan soruda (#68) model istenen kırılımı atlayıp dönem soruyor; yanlış rakam üretmiyor.
+
+**11 Aralık: ZDR.** Önceki sağlayıcı Baidu isteği saklamama güvencesi vermiyordu. İstek artık `zdr: true` ile yalnızca iki sağlayıcıya gider. Diğer ZDR sağlayıcıları 2–4 kat pahalı olduğu için dışarıda bırakıldı. Bedeli şu: ikisi birden çalışmazsa kullanıcı bağlantı hatası görür.
+
+**18 Aralık: süre sınırı.** Altı istekten biri sağlayıcıda 60 saniye asılı kaldı. İstek artık 25 saniyede kesilir ve bir kez yeniden gönderilir.
+
+Aşağıdaki bölümler modelin ilk seçildiği 8 Aralık ölçümünü anlatır.
+
 ## Nasıl ölçüldü
 
-Ölçüm `python -m eval` ile yapıldı. Değerlendirme seti 62 Türkçe sorudan oluşur: dönem, karşılaştırma, sıralama, trend, filtre, oran ve davranış soruları. Her soru gerçek modele sorulur ve üç şey kontrol edilir:
+Ölçüm `python -m eval` ile yapıldı. O günkü değerlendirme seti 62 Türkçe sorudan oluşuyordu: dönem, karşılaştırma, sıralama, trend, filtre, oran ve davranış soruları. Her soru gerçek modele sorulur ve üç şey kontrol edilir:
 
 1. **Çağrı:** Model doğru argument'leri yazdı mı?
 2. **Rakam:** Sonuçtaki sayı, `eval/data.py`'nin bağımsız pandas hesabıyla aynı mı?
@@ -18,7 +34,7 @@ Ayarlar `src/llm_openrouter.py` içindedir.
 
 Test verisi sabittir (sabit seed). Bugün 2026-12-08 kabul edilir.
 
-## Sonuçlar
+## 8 Aralık sonuçları
 
 | Kurulum | Doğru (62 soru) | 62 soru maliyeti | Sağlayıcı |
 |---|---|---|---|
@@ -53,7 +69,7 @@ DeepSeek V4 Flash, eski ayarla aynı fiyata (soru başı yaklaşık $0.0001) tam
 ## Yeniden üretmek
 
 ```powershell
-.venv\Scripts\python -m eval
+.venv\Scripts\python -m eval --present --summary
 ```
 ```powershell
 .venv\Scripts\python -m eval --model z-ai/glm-5.3-flash --quant fp4
@@ -61,6 +77,8 @@ DeepSeek V4 Flash, eski ayarla aynı fiyata (soru başı yaklaşık $0.0001) tam
 ```powershell
 .venv\Scripts\python -m eval --model z-ai/glm-5.3-flash --quant fp8,bf16
 ```
+
+Yukarıdaki tablo bütün sağlayıcılara açık ayarla ölçüldü. Bugünkü kod yalnızca Cohere ve DeepInfra'ya izin verdiği için başka model veya fp4 denemesi sağlayıcı bulamayabilir; önce `src/llm_openrouter.py` içindeki `only` listesi değiştirilmelidir.
 
 Her çalıştırma `eval/reports/` altına bir HTML ve bir JSON raporu yazar. Bu klasör git'e girmez.
 

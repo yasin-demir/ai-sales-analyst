@@ -1,4 +1,6 @@
-# Genel CSV/XLSX akışı
+# Genel veri rehberi
+
+> Trendyol ekstresi ve ürün listesi bu eşleştirmeyi gerektirmez: [Trendyol dosyaları](FIRST_API_FLOW.md#trendyol-dosyaları).
 
 Bu akış, alan anlamları onaylanmış satış kayıtlarını analiz eder. Rastgele muhasebe, anket, sağlık veya satışla ilgisi olmayan veri setlerini kendiliğinden anlamaz. Her kayıt, kullanıcının belirttiği düzeyde tek bir gözlem kabul edilir; ham satırlar kendiliğinden sipariş sayılmaz.
 

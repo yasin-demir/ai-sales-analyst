@@ -10,6 +10,7 @@ import pandas as pd
 from src.importing import prepare, read_input
 from src.sales_tools import NO_CITY, NO_CITY_BUTTON, answer_with_tools
 from src.trendyol_sales_table import HEADERS, NOT_LISTED, RETURN_DATE, build_sales_table, write_sales_table
+from src.trendyol_money_table import build_money_table, write_money_table
 from src.trendyol_statement import COLUMNS, row_type
 
 TODAY = date(2026, 3, 10)
@@ -255,6 +256,49 @@ class MissingCityTests(unittest.TestCase):
         answer = self.reply({'metric': 'orders', 'group_by': 'region', 'period': self.JANUARY},
                             returns_rule={'method': 'negative_sales'})
         self.assertNotIn('Trendyol', answer['text'])
+
+
+class ReturnDayAndEstimateTests(unittest.TestCase):
+    """İade geldiği gün sayılır (satıldığı gün değil); ürüne dağıtılan kesinti tahmini diye söylenir."""
+    @classmethod
+    def setUpClass(cls):
+        temporary = TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        cls.folder = Path(temporary.name)
+        cls.table = build_sales_table(MOVES, PRODUCTS)
+        cls.path = write_sales_table(cls.table, cls.folder / 'sales.csv')
+        cls.money = write_money_table(build_money_table(MOVES, PRODUCTS), cls.folder / 'money.csv')
+
+    def text(self, path=None, **arguments):
+        return answer_with_tools('q', path or self.path, self.table.config, TODAY,
+                                 returns_rule=self.table.returns_rule, money_path=self.money, present=True,
+                                 transport=lambda payload: model_reply(**arguments))['text']
+
+    def test_a_return_belongs_to_the_month_it_came_back(self):
+        month = lambda number: {'type': 'month', 'month': number}  # noqa: E731
+        self.assertIn('hiç iade gelmedi', self.text(metric='returns', period=month(1)))
+        february = self.text(metric='returns', period=month(2))
+        self.assertIn('1 ürün iade edildi: 500 TL', february)
+        self.assertNotIn('satılan', february)
+        ranked = self.text(metric='returns', period=month(2), group_by='product')
+        self.assertIn('en çok iade gelen ürün Vazo: 1 iade, 500 TL', ranked)
+
+    def test_a_return_in_a_month_without_any_sale_is_counted(self):
+        path = write_sales_table(build_sales_table(MOVES[MOVES['order_id'] != '4'], PRODUCTS), self.folder / 'late.csv')
+        period = {'type': 'month', 'month': 2}
+        self.assertIn('500 TL', self.text(path, metric='returns', period=period))
+        self.assertIn('500 TL', self.text(path, metric='returns', period=period, filters={'product': ['Vazo']}))
+
+    def test_the_return_rate_stays_on_the_month_of_the_sale(self):
+        text = self.text(metric='return_rate', period={'type': 'month', 'month': 1})
+        self.assertIn('4 üründen 1', text)
+
+    def test_shared_out_fees_are_called_estimates(self):
+        period = {'type': 'month', 'month': 1}
+        self.assertIn('Toplam kesin, ürünlere dağılımı tahmini', self.text(metric='commission', period=period))
+        for extra in ({'group_by': 'product'}, {'filters': {'product': ['Lamba']}}):
+            self.assertIn('Bu tahmini bir hesap', self.text(metric='commission', period=period, **extra))
+        self.assertNotIn('tahmini', self.text(metric='payout', period=period))
 
 
 if __name__ == '__main__':

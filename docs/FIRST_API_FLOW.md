@@ -1,4 +1,6 @@
-# İlk API akışı
+# API akışı
+
+İki yol vardır. **Trendyol satıcısı** iki dosyasını yükler ve Türkçe soru sorar: [Trendyol dosyaları](#trendyol-dosyaları). **Diğer CSV ve Excel dosyalarında** sütunlar onaylanır ve yapılandırılmış soru gönderilir; aşağıdaki adımlar bunu anlatır. Oturum açma iki yolda da aynıdır.
 
 API'yi proje kökünden başlatın:
 
@@ -86,3 +88,41 @@ Geçerli istekte boş seçim ve veri yetersizliği API hatası değildir; HTTP `
 ```
 
 İlk komut yükleme → inceleme → onay → hazırlama → aynı veride iki farklı sorgu → silme akışını, elle hesaplanmış değerleri ve mevcut analiz katmanıyla tam sonuç karşılaştırmasını doğrular. İkinci komut geçici bir Uvicorn sunucusunda gerçek TCP üzerinden aynı hazırlamada özet ve aylık seri, boş/yetersiz sonuçlar, oturum izolasyonu ve silmeyi kontrol eder.
+
+## Trendyol dosyaları
+
+Trendyol satıcısı eşleştirme yapmaz: yıllık cari hesap ekstresini ve ürün listesini yükler, sunucu hangisinin hangisi olduğunu sütun başlıklarından anlar. Her oturumun tek bir Trendyol verisi vardır.
+
+| İşlem | İstek | Sonuç |
+|---|---|---|
+| Yükle | `POST /v1/trendyol/files` (gövde: Excel dosyası) | `200`, `status`: `incomplete` ya da `ready`; `outcome`: `added`, `replaced`, `duplicate`; `message`, `missing`, `warnings` |
+| Durum | `GET /v1/trendyol` | Yüklenen dosyalar ve dönemleri, eksik dosya, uyarılar |
+| Soru | `POST /v1/trendyol/questions` (gövde: `{"question": "Geçen ay ne kadar sattım?"}`) | `status`, `text`, `buttons`, `selection` (rakamlar, `table`, `chart`), `details`, `period_options` |
+| Genel bakış | `GET /v1/trendyol/overview` ya da `?month=2026-11` | `sales`, `payout`, `monthly`, `top_products`, `notes` |
+| Sil | `DELETE /v1/trendyol` | `204`, satıcının bütün Trendyol verisi silinir |
+
+Kabul edilmeyen dosya `422` döner: `detail` kullanıcıya gösterilecek Türkçe metin, `code` nedeni (`orders`, `sales_report`, `distribution`, `missing_columns`, `no_sales`, `unreadable`, `not_excel`, `old_excel`, `empty`, `too_big`, `unknown_file`). Önceki dosyalar değişmez.
+
+İki dosya da yüklenince `check` alanı ekstrenin kendi toplamlarını (doğrudan Excel hücrelerinden) kurulan tablolarla karşılaştırır: `matches` ve kullanıcıya gösterilecek `text`. Fark varsa sorular yine açıktır, ama `totals_differ` uyarısı çıkar.
+
+Uyarı kodları (`warnings`): `short_period`, `old_statement`, `different_store`, `unlisted_products`, `unknown_rows` (ekstrede tanımadığımız satır türü), `totals_differ`. Tanınmayan satırı olan dönemin para cevapları da "bu rakam kesin olmayabilir" der. Sunucu kaydına yalnızca türün adı, satır sayısı ve tutarı yazılır; satıcı ya da oturum bilgisi yazılmaz.
+
+Yüklenen Excel saklanmaz; yalnızca okunan sütunlar oturum bitene kadar tutulur. Alıcı adı ve adresi taşıyan sipariş dosyası geri çevrilir.
+
+### Soru
+
+- Modele yalnızca soru metni, araç tanımı ve sohbetin son üç turu (soru + seçilen araç) gider. Dosyanın satırları ve hesaplanan rakamlar gitmez.
+- Model beklenirken hesaplama kuyruğu tutulmaz; başka bir satıcının isteği o sırada çalışabilir.
+- Takip sorusu ("Peki Ekim?") oturumun sohbetine bağlanır. `"new_conversation": true` sohbeti sıfırlar.
+- "Ne kadar sattım, elime ne geçti?" gibi iki rakam isteyen soruya ikisi birden kısa cevapla döner.
+- Dönem ekstrenin son 7 gününe değiyorsa `text` rakamın artabileceğini söyler; dönem sorulurken gösterilen seçeneklerde de aynı uyarı çıkar. Siparişler ekstreye birkaç gün geç geçer.
+- `text` yalnızca cümlelerdir; tablo `selection.table`, grafik tarifi `selection.chart` alanındadır. Sunucu resim çizmez.
+- Düğmenin `label` alanı soru olarak geri gönderilir; `action: "upload_file"` yükleme ekranını açar.
+- Hatalar Türkçe `detail` ve sabit `code` taşır: `files_missing` (409), `model_unavailable` (503), `not_answered` (422), `unknown_month` (404).
+
+### Genel bakış
+
+- Modele gitmez; soru cevaplarıyla aynı hesabı kullanır.
+- Satış, iadeler düşülmeden yazılır; `returned` iadeleri, `remaining` kalanı verir. Satış sipariş gününe, hakediş ekstredeki işlem gününe göredir.
+- `payout.flow` satıştan hakedişe inen kalemlerdir ve toplamı hakediştir. `deduction_rate`, kesintilerin (satış − iade) içindeki yüzdesidir.
+- Ekstrenin ilk ayından önce verilmiş siparişler satış rakamlarına girmez: o ayların yalnızca bir kısmı dosyadadır. Tutarları `notes` içinde yazılır.

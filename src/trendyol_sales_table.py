@@ -45,6 +45,12 @@ class SalesTable:
     notes: list = field(default_factory=list)
 
 
+def sales_config():
+    """Yazılan satış tablosunun ayarı; her tabloda aynı, bu yüzden dosyayla birlikte saklanması gerekmez."""
+    return ImportConfig(mapping=dict(HEADERS), mapping_reviewed=True, date_format='%Y-%m-%d', currency='TRY',
+                        allow_returns=True)
+
+
 def _quantities(rows, order_lines):
     """Her satırın adedi; iade eksi.
 
@@ -99,13 +105,10 @@ def build_sales_table(movements, products=None, order_lines=None):
         HEADERS['sales']: rows['amount'].round(2),
     })
     frame[HEADERS['quantity']] = _quantities(rows, order_lines).astype(int)
-    mapping = dict(HEADERS)
     frame[RETURN_DATE] = rows['date'].dt.strftime('%Y-%m-%d').where(rows['kind'] == 'return')
     frame = frame.sort_values([HEADERS['date'], HEADERS['order_id']], kind='stable').reset_index(drop=True)
 
-    config = ImportConfig(mapping=mapping, mapping_reviewed=True, date_format='%Y-%m-%d', currency='TRY',
-                          allow_returns=True)
-    return SalesTable(frame=frame, config=config, returns_rule=dict(RETURNS_RULE), notes=notes)
+    return SalesTable(frame=frame, config=sales_config(), returns_rule=dict(RETURNS_RULE), notes=notes)
 
 
 def write_sales_table(table, path):

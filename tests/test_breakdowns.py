@@ -71,13 +71,15 @@ class BreakdownTests(unittest.TestCase):
         """#66: 'en çok satan 3 ürün': ilk ve en çok artan/düşen bu üçün içinden."""
         result = self.answer(limit=3)
         lines = self.lines(result)
-        self.assertEqual(lines[0], "Bu 3 ürün içinde Kasım'da en çok satan ürün Masa Lambası: 29 adet, 13.050 TL.")
+        self.assertEqual(lines[0], "Bu ürünler içinde Kasım'da en çok satan ürün Masa Lambası: 29 adet, 13.050 TL; "
+                                   'iadelerden sonra 12.600 TL kaldı.')
         self.assertEqual([row['label'] for row in result['table']['rows']], ['Avize', 'Döküm Tava', 'Masa Lambası'])
 
     def test_filtered_breakdown_names_the_filter_and_its_empty_month(self):
         """#68: süzgeçte kaydı olmayan ay 'dosyada kayıt yok' değil."""
         lines = self.lines(self.answer(filters={'category': ['Mutfak']}))
-        self.assertEqual(lines[0], "Kasım'da Mutfak kategorisinde en çok satan ürününüz Döküm Tava: 13 adet, 12.350 TL.")
+        self.assertEqual(lines[0], "Kasım'da Mutfak kategorisinde en çok satan ürününüz Döküm Tava: 13 adet, 12.350 TL; "
+                                   'iadelerden sonra 10.450 TL kaldı.')
         self.assertEqual(lines[3], 'Ağustos için Mutfak kategorisinde kayıt yok; Aralık henüz 8 günlük, listede yok.')
 
     def test_margin_breakdown_writes_percents(self):

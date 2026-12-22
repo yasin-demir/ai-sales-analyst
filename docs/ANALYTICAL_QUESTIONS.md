@@ -2,7 +2,7 @@
 
 Sürüm 1 Pydantic istek/yanıt modelleri `src/contracts.py` içindedir. Dosya köprüsü istekleri girdi okunmadan önce, üretilen yanıtları da döndürmeden önce doğrular. Bkz. [sözleşme rehberi](API_CONTRACT_V1.md) ve `docs/schemas/` altındaki dışa aktarılmış JSON şemaları. [Yerel HTTP prototipi](OWNERSHIP_AND_LIFECYCLE.md) aynı sözleşmeleri hazırlanmış veri kümeleri ve doğrulanmış oturum sahipliğiyle kullanır.
 
-`src/questions.py` içindeki fonksiyonlar, genel içe aktarıcının ürettiği standart ve doğrulanmış alanlar üzerinde çalışır. Doğal dildeki niyeti tahmin etmez, kârı satıştan türetmez, para birimlerini birleştirmez ve üretilmiş kod çalıştırmaz. Yerel FastAPI katmanı bu fonksiyonları kimliği doğrulanmış, hazırlanmış veri sorguları üzerinden çağırır. İsteğe bağlı bir CLI doğal dil bağdaştırıcısı da bunları dar kapsamlı "son iki tamamlanmış ay" senaryosu için kullanır; bkz. [AI soru akışı](AI_QUESTION_FLOW.md).
+`src/questions.py` içindeki fonksiyonlar, genel içe aktarıcının ürettiği standart ve doğrulanmış alanlar üzerinde çalışır. Doğal dildeki niyeti tahmin etmez, kârı satıştan türetmez, para birimlerini birleştirmez ve üretilmiş kod çalıştırmaz. Yerel FastAPI katmanı bu fonksiyonları kimliği doğrulanmış, hazırlanmış veri sorguları üzerinden çağırır. Serbest Türkçe sorular bu fonksiyonları değil `query` aracını kullanır; bkz. [mimari](ARCHITECTURE.md).
 
 ## Desteklenen sorular
 
@@ -54,6 +54,6 @@ python -m src.cli analyze examples/synthetic_sales.csv --config examples/synthet
 
 Üç istek örneği ve bütün örnek satış satırları sentetiktir. İstek çıktısı; isteğin, ayarların, filtrelerin, karşılaştırmanın veya kaynak dosyanın üzerine yazılamaz. `ask` komutu kullanılamayan veya yetersiz veri için 2 çıkış kodu döndürür; boş seçimler ve sıralamalar geçerli, açık cevaplardır. Yerel masaüstü uygulaması isteğe bağlı bir analiz kapsamı/dönem penceresi sunar. İçe aktarma ayarları ile analitik kapsam ayrı kavramlardır.
 
-## Sonraki sınır
+## API'de kullanım
 
-Bu sürüm, API'den önce gereken sorgu fonksiyonlarını ve rapor entegrasyonunu tamamlar. FastAPI uç noktaları `answer_file_question` fonksiyonunu veya saf soru fonksiyonlarını çağırabilir, aynı istek alanlarını doğrulayabilir ve aynı sonuç sözleşmesini döndürebilir. Bu adım için rastgele doğal dil yorumlaması veya modelin ürettiği aritmetik gerekmez.
+Aynı istek gövdesi `POST /v1/datasets/{id}/questions` ucunda da çalışır ve aynı sonuç sözleşmesini döndürür. Bkz. [API akışı](FIRST_API_FLOW.md).

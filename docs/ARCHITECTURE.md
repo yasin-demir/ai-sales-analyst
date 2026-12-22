@@ -17,7 +17,7 @@ Kullanıcı
    │  "Geçen ay en çok satan 3 ürün hangisi?"
    ▼
 ┌──────────────┐
-│ Kapı         │  cli.py (bugün)  ·  api.py / web arayüzü (planlanan)
+│ Kapı         │  cli.py  ·  api.py (Trendyol dosyaları)  ·  web arayüzü (planlanan)
 └──────────────┘
    │  answer_with_tools(soru, dosya, ayarlar, bugün)
    ▼
@@ -30,12 +30,12 @@ Kullanıcı
 │  4. resolve_period    dönem formu → gerçek tarihler                  │
 │     resolve_filters   "Ankara'da" → dosyadaki gerçek etiket          │
 │  5. run_tool_calls    argument'lere göre hesap fonksiyonunu seç       │
-│  6. hesap             dosyayı oku, hesapla, Türkçe cevabı yaz         │
-│  7. summarize         (özet açıksa) modelden 1-3 cümle, sayı bekçisi │
+│  6. hesap             dosyayı oku ve hesapla                          │
+│  7. cevap             yuvaları seç, kısa metni ve düğmeleri yaz       │
 └──────────────────────────────────────────────────────────────────────┘
    │
    ▼
-Cevap: kısa özet + tablo + dayanak + uyarılar
+Cevap: kısa metin + en fazla bir tablo ya da grafik + düğmeler + ayrıntı
 ```
 
 ---
@@ -83,7 +83,7 @@ Tek bir araç vardır. Bilgi aracın adında değil, argument'lerinde taşınır
 
 | Argument | Zorunlu | Değerler | Görevi |
 |---|---|---|---|
-| `metric` | ✅ | `enum`: sales, units, profit, returns, orders, margin, avg_order_value, return_rate | Hangi ölçü |
+| `metric` | ✅ | `enum`, satış dosyasından: sales, units, profit, returns, orders, margin, avg_order_value, return_rate; Trendyol ekstresinden: payout, commission, shipping, discounts, tax, store_fees | Hangi ölçü |
 | `period` | ✅ | 10 tipli form: relative_month, relative_day, date, month, year, year_to_date, range, last_n, same_days_last_month, unspecified | Hangi dönem |
 | `compare_to` | | `period` ile aynı form | Karşılaştırılan önceki dönem |
 | `group_by` | | `enum`: product, category, region, month | Sıralama veya aylık trend |
@@ -92,7 +92,7 @@ Tek bir araç vardır. Bilgi aracın adında değil, argument'lerinde taşınır
 | `limit` | | 1–50 | Kaç satır |
 | `filters` | | product / category / region ad listeleri | Belirli bir ürün, kategori veya şehirle sınırlama |
 | `only` | | `enum`: negative, positive | Sıralamada yalnızca zararda (düşen) veya kârda (artan) olanlar |
-| `sort_by` | | `enum`: value, change | Gruplu karşılaştırmada yeni değere veya farka göre sıralama |
+| `sort_by` | | `enum`: value, change, drop, rise | Gruplu karşılaştırmada yeni değere, farka, düşene veya artana göre sıralama |
 
 - **`enum`**, modelin yazabileceği değerleri sınırlar. Böylece model kelime uyduramaz.
 - **`required`**, her çağrıda yazılması gereken alanları belirtir. Dönem söylenmemişse model `period.type = "unspecified"` yazar.
@@ -145,6 +145,7 @@ Hangi hesabın çalışacağını önce `group_by` (ve `breakdown`, `compare_to`
 | ↳ ve `compare_to` var | `grouped_compare_answer` | `query_breakdown.py` |
 | `group_by` yok | `METRICS[metric]` (tek toplam) | `period_sales.py`, `period_profit.py`... |
 | `metric` bir oran (margin, avg_order_value, return_rate) | `ratio_*` karşılıkları | `query_ratios.py` |
+| `metric` bir para ölçüsü (payout, commission, shipping...) | `money_result` | `query_money.py` |
 
 Örnek soruda `group_by = "product"` olduğu için `ranked_answer` çalışır. Diğer argument'ler o fonksiyona bilgi olarak geçer: `metric` neye göre sıralanacağını, `order` sıralamanın yönünü, `limit` de kaç satır gösterileceğini belirler.
 
@@ -178,17 +179,30 @@ Modelin doğru seçim yaptığı varsayılmaz, ölçülür.
 .venv\Scripts\python -m eval
 ```
 
-83 sabit soru gerçek modele sorulur. Her soru için üç kontrol yapılır:
+122 sabit soru gerçek modele sorulur (22 Aralık 2026 sonucu: 121/122). Her soru için üç kontrol yapılır:
 
 1. **Çağrı:** Model beklenen argument'leri mi yazdı?
 2. **Rakam:** Sonuç, `eval/data.py` içinde ayrı ve bağımsız yazılmış bir pandas hesabıyla aynı mı?
 3. **Davranış:** Cevaplanamayacak sorularda hesap yerine kullanıcıya soruyor mu?
 
-Bir açıklama, model ya da hesap kodu değiştiğinde set baştan sona tekrar çalıştırılır ve sonuçlar karşılaştırılır. Örnek: 8 Aralık 2026 değerlendirmesi, en ucuz sağlayıcıların modeli fp4'e sıkıştırdığını ve bunun hatalara yol açtığını gösterdi. Sağlayıcılar fp8/bf16 ile sınırlandı (`docs/MODEL_SELECTION.md`).
+Bir açıklama, model ya da hesap kodu değiştiğinde set baştan sona tekrar çalıştırılır ve sonuçlar karşılaştırılır. Örnek: 8 Aralık 2026 değerlendirmesi, en ucuz sağlayıcıların modeli fp4'e sıkıştırdığını ve bunun hatalara yol açtığını gösterdi. Sağlayıcılar fp8/bf16 ile sınırlandı ([model seçimi](MODEL_SELECTION.md)).
 
-## Kısa özet ve sayı bekçisi
+Cevap metninin okunabilirliği ayrıca denetlenir: en fazla 4 satır ve satırda en fazla 3 rakam. Kurallar [cevap kalıbında](../eval/CEVAP_KALIBI.md), denetimi `eval/answer_rules.py` içindedir.
 
-Hesap bittikten sonra modele tek bir ek istek gider (`src/summary.py`). İstekte araç yoktur; yalnızca soru ve Python'un yazdığı cevap bulunur. Model bu cevabı 1-3 cümleyle özetler. Model yine hesap yapmaz: özetteki rakamlar cevaptan kopyalanır.
+## 9. Cevabın yazılması
+
+Hesap bitince cevabı da Python yazar:
+
+1. **Seçim** (`answer_selection.py`, `money_selection.py`): sonuçtan cevabın yuvaları doldurulur: ana rakam, kıyas, iade, not, tablo, grafik. Burada metin yoktur; yuvaların biçimi `contracts_v2.Selection` ile denetlenir.
+2. **Metin** (`answer_writer.py`): yuvalardan 2–4 kısa satır ve düğmeler yazılır. İlk satır sorunun cevabıdır.
+3. **Geç gelen siparişler** (`late_orders.py`): dönem ekstrenin son 7 gününe değiyorsa rakamın artabileceği söylenir.
+4. **Ayrıntı** (`answer_detail_parts.py`): listenin uzun hâli, notlar ve hesabın nasıl yapıldığı.
+
+Aynı cevap `contracts_v2.AnswerResponse` olarak da üretilir; içinde her sonucun durumu ve kapsamı vardır. API metni, tabloyu ve grafik tarifini ayrı alanlarda döndürür.
+
+## 10. Kısa özet ve sayı bekçisi
+
+Kısa kalıbı henüz olmayan sorularda modele tek bir ek istek gidebilir (`src/summary.py`). Yuvalardan yazılan cevaplarda ve API'de bu istek yapılmaz. İstekte araç yoktur; yalnızca soru ve Python'un yazdığı cevap bulunur. Model bu cevabı 1-3 cümleyle özetler. Model yine hesap yapmaz: özetteki rakamlar cevaptan kopyalanır.
 
 **Sayı bekçisi.** Özetteki her rakam, modele gönderilen cevapta veya soruda **değer olarak** birebir geçmelidir. `1.500 TL` ile `1500 TL` veya `%60` ile `%60,00` aynı değer sayılır; `1,6 kat`, yuvarlanmış `%59,9` veya iki ayın modelce toplanmış hali sayılmaz. Bekçi şu durumlarda özeti atar ve kullanıcı yalnızca şablon cevabı görür: tanınmayan bir rakam, "4 bin" gibi kısaltma, 600 karakteri aşan metin, yarım kalmış veya araç çağıran cevap, bağlantı hatası.
 
@@ -201,7 +215,7 @@ Hesap bittikten sonra modele tek bir ek istek gider (`src/summary.py`). İstekte
 - Bekçi rakamların doğru olduğunu garanti eder, cümlenin anlamını garanti etmez. Bu yüzden şablon cevap her zaman özetin altında "Ayrıntılar" başlığıyla gösterilir.
 - Ölçüm: `python -m eval --summary` her cevaba özet ister ve bekçiyi geçme oranını raporlar.
 
-## 9. Kapılar
+## 11. Kapılar
 
 Kapı soruyu alır, beyne (`answer_with_tools`) verir ve cevabı gösterir. Kapıda hesap yapılmaz.
 
@@ -209,7 +223,8 @@ Kapı soruyu alır, beyne (`answer_with_tools`) verir ve cevabı gösterir. Kap�
 |---|---|---|
 | Terminal | `src/cli.py` | ✅ `ask-ai --tools` ile; `--interactive` ile sohbet |
 | Masaüstü uygulaması | `src/app.py` | ❌ Dosya yükleme ve rapor üretme |
-| Yerel API | `src/api.py` | ❌ Yapılandırılmış istek alır |
+| Yerel API, Trendyol uçları | `src/api.py`, `src/trendyol_answers.py` | ✅ `POST /v1/trendyol/questions` |
+| Yerel API, `/v1/datasets` | `src/api.py` | ❌ Yapılandırılmış istek alır |
 
 **Sohbet hafızası.** Hafızayı model değil Python tutar. `answer_with_tools` her cevapta bir `conversation` listesi döndürür; kapı bunu bir sonraki soruda `history` olarak geri verir (terminalde `tool_conversation` bunu yapar). Python bu listeyi `history_messages` ile OpenAI mesajlarına çevirir:
 
@@ -225,13 +240,31 @@ user:      "Peki Ekim?"
 - Takip kuralları (`FOLLOW_UP_RULES`) yalnızca geçmiş varsa prompt'a eklenir. Her istekte gönderildiklerinde tek soruların çoğu araçsız döndü (eval 45/83).
 - Yıl hizalaması sohbetteki bütün sorulara bakar ("2025 Kasım satışım" → "bir de kârı" yılı korur). "Sorudaki her ay/yıl kullanıldı mı" kontrolü yalnızca yeni soruya bakar ("Peki Ekim?" Kasım'ı kullanmak zorunda değildir).
 
-Beyin kapılardan ayrı tutulduğu için yeni bir kapı (web arayüzü, mesajlaşma botu) eklemek beyni değiştirmeyi gerektirmez. Bu akışı API'ye ve bir web arayüzüne bağlamak planın bir sonraki aşamasıdır (`docs/ACTION_PLAN.md`, P4).
+Beyin kapılardan ayrı tutulduğu için yeni bir kapı (web arayüzü, mesajlaşma botu) eklemek beyni değiştirmeyi gerektirmez. Sıradaki kapı web arayüzüdür ([yol haritası](ROADMAP.md)).
 
-## 10. Veri okuma
+## 12. Veri okuma
 
 Rakamlar kullanıcının yüklediği CSV veya Excel dosyasından gelir. `src/importing.py` dosyayı okur ve onaylanmış sütun eşlemesine göre alanları yerleştirir: tarih, satış, kâr, ürün, kategori, şehir... Model dosyayı hiçbir zaman görmez.
 
 Dosyanın sipariş biçimi de bu ayarda durur (`ImportConfig.orders`): siparişler sipariş numarasıyla mı, satırla mı, günlük özet sütunuyla mı sayılır ve tutar her ürün satırında tekrar eden sipariş toplamı mıdır. Bu, sorunun değil dosyanın özelliği olduğu için `query` aracında değil dosya ayarındadır; model onu hiç görmez. `order_options` ayarı hesap fonksiyonlarının argümanlarına çevirir. Ayarla doğru hesaplanamayan dökümlerde `_order_format_limit` yanlış rakam yerine nedenini söyler.
+
+**Trendyol dosyaları** için eşleme onayı gerekmez:
+
+```
+yüklenen Excel
+   │  trendyol_files        başlıklardan tanı: ekstre mi, ürün listesi mi?
+   ▼
+trendyol_statement          satırları ortak hareket biçimine çevir
+trendyol_products           barkod → ürün adı
+   │
+   ├─ trendyol_sales_table  satış ve iadeler (soru motorunun okuduğu tablo)
+   └─ trendyol_money_table  hakediş, komisyon, kargo ve diğer kesintiler
+   ▼
+trendyol_store              oturum boyunca sakla, ekstre toplamıyla karşılaştır
+trendyol_answers            soru ve genel bakış
+```
+
+Satış sipariş gününe, iade ve hakediş işlem gününe göre sayılır.
 
 ---
 
@@ -241,6 +274,12 @@ Dosyanın sipariş biçimi de bu ayarda durur (`ImportConfig.orders`): siparişl
 |---|---|
 | `src/sales_tools.py` | Şema, system prompt, doğrulama, fonksiyon seçimi, `answer_with_tools` |
 | `src/llm_openrouter.py` | OpenRouter'a istek (model, sağlayıcı kısıtları, `max_tokens`) |
+| `src/answer_selection.py`, `src/money_selection.py` | Sonuçtan cevabın yuvaları |
+| `src/answer_writer.py` | Yuvalardan kısa metin ve düğmeler |
+| `src/answer_detail_parts.py` | Cevabın ayrıntı bölümü |
+| `src/late_orders.py` | Ekstrenin son günlerindeki eksik siparişler |
+| `src/contracts_v2.py`, `src/answer_v2.py` | Sorgu ve cevabın ikinci sürüm sözleşmesi |
+| `src/answer_package.py`, `src/day_package.py`, `src/presentation.py` | Yuvalı kalıbı olmayan soruların cevabı |
 | `src/summary.py` | Kısa model özeti ve sayı bekçisi |
 | `src/insights.py` | "Öne çıkanlar": değişimin kaynağı, dönemin sırası, yoğunlaşma |
 | `src/period_resolver.py` | Dönem formu → tarih aralığı, yıl/ay kontrolleri |
@@ -249,7 +288,10 @@ Dosyanın sipariş biçimi de bu ayarda durur (`ImportConfig.orders`): siparişl
 | `src/query_trend.py` | Aylık trend |
 | `src/query_breakdown.py` | Gruplara ayrılmış trend ve gruplu dönem karşılaştırması |
 | `src/query_ratios.py` | Marj, ortalama sipariş tutarı, iade oranı |
+| `src/query_money.py` | Hakediş, komisyon, kargo ve diğer kesintiler |
 | `src/period_*.py`, `returns.py`, `order_counts.py` | Tek toplam hesapları |
+| `src/trendyol_*.py` | Trendyol dosyalarını tanıma, okuma, saklama ve cevaplama |
+| `src/api.py`, `owned_datasets.py`, `sessions.py`, `resources.py` | Yerel API, oturum ve kaynak sınırları |
 | `src/importing.py` | Dosya okuma ve sütun eşleme |
 | `eval/` | Değerlendirme seti: sorular, bağımsız beklenen değerler, rapor |
 
