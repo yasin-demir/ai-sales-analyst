@@ -30,7 +30,7 @@ Dosyanın satırları modele hiçbir zaman gönderilmez. Dönem eksikse ya da do
 
 ## Kurulum
 
-Python 3.10 veya üstü gerekir.
+Python 3.13 veya üstü gerekir.
 
 ```powershell
 python -m venv .venv
