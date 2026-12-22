@@ -8,7 +8,7 @@ import unittest
 import pandas as pd
 
 from src.importing import prepare, read_input
-from src.sales_tools import answer_with_tools
+from src.sales_tools import NO_CITY, NO_CITY_BUTTON, answer_with_tools
 from src.trendyol_sales_table import HEADERS, NOT_LISTED, RETURN_DATE, build_sales_table, write_sales_table
 from src.trendyol_statement import COLUMNS, row_type
 
@@ -181,6 +181,80 @@ class EngineTests(unittest.TestCase):
     def test_monthly_trend_runs(self):
         answer = self.ask('2026 aylık satış', metric='sales', period={'type': 'year', 'year': 2026}, group_by='month')
         self.assertEqual(answer['status'], 'ok', answer.get('text'))
+
+
+class MissingCityTests(unittest.TestCase):
+    """Ekstrede müşterinin şehri yok (altın cevap 16a): her şehir sorusu aynı kısa ve dürüst cevabı alır."""
+    JANUARY = {'type': 'month', 'month': 1}
+    setUp = EngineTests.setUp
+
+    def reply(self, *calls, question='Hangi şehirden kaç sipariş aldım?', config=None, returns_rule=None):
+        message = {'content': '', 'tool_calls': [
+            {'id': f'c{i}', 'type': 'function', 'function': {'name': 'query', 'arguments': json.dumps(call)}}
+            for i, call in enumerate(calls)]}
+        return answer_with_tools(question, self.path, config or self.table.config, TODAY,
+                                 returns_rule=returns_rule or self.table.returns_rule, present=True,
+                                 transport=lambda payload: {'choices': [{'finish_reason': 'tool_calls',
+                                                                         'message': message}]})
+
+    def test_every_kind_of_city_question_gets_the_honest_answer(self):
+        january, february = self.JANUARY, {'type': 'month', 'month': 2}
+        year = {'type': 'year', 'year': 2026}
+        cases = [
+            {'metric': 'orders', 'group_by': 'region', 'period': january},
+            {'metric': 'returns', 'group_by': 'region', 'period': january},
+            {'metric': 'return_rate', 'group_by': 'region', 'period': january},
+            {'metric': 'profit', 'group_by': 'region', 'period': january},
+            {'metric': 'sales', 'group_by': 'region', 'period': february, 'compare_to': january},
+            {'metric': 'sales', 'group_by': 'month', 'breakdown': 'region', 'period': year},
+            {'metric': 'sales', 'filters': {'region': ['Ankara']}, 'period': january},
+            {'metric': 'sales', 'filters': {'region': ['Ankara']}, 'group_by': 'product', 'period': january},
+        ]
+        for call in cases:
+            with self.subTest(call=call):
+                answer = self.reply(call, question='2026 şehir sorusu')
+                self.assertEqual(answer['text'], NO_CITY)
+                self.assertEqual(answer['buttons'], [NO_CITY_BUTTON])
+                self.assertEqual(answer['status'], 'unavailable')
+                self.assertEqual(answer['v2']['status'], 'not_answered')
+                self.assertEqual(answer['v2']['results'][0]['reason'], 'missing_field')
+
+    def test_the_period_is_not_asked_when_the_city_is_missing_anyway(self):
+        answer = self.reply({'metric': 'sales', 'filters': {'region': ['Ankara']}, 'period': {'type': 'unspecified'}},
+                            question="Ankara'da ne kadar sattım?")
+        self.assertEqual(answer['text'], NO_CITY)
+
+    def test_the_other_half_of_the_question_is_still_answered(self):
+        answer = self.reply({'metric': 'orders', 'period': self.JANUARY},
+                            {'metric': 'orders', 'group_by': 'region', 'period': self.JANUARY})
+        self.assertEqual(answer['status'], 'partial')
+        self.assertIn('3 sipariş', answer['text'])
+        self.assertTrue(answer['text'].endswith(NO_CITY))
+
+    def test_which_city_keeps_its_grouping_when_the_model_drops_it(self):
+        call = {'metric': 'sales', 'period': {'type': 'unspecified'}, 'filters': {'product': ['Lamba']}}
+        answer = self.reply(call, question='Lamba en çok hangi şehirde satıyor?')
+        self.assertEqual(answer['tool_calls'][0]['group_by'], 'region')
+        self.assertEqual(answer['tool_calls'][0]['order'], 'desc')
+        self.assertEqual(answer['text'], NO_CITY)
+        for question in ('Lamba ne kadar sattı?', 'Hangi ilişki var?', "Ankara'da Lamba ne kadar sattı?"):
+            with self.subTest(question=question):
+                self.assertNotIn('group_by', self.reply(call, question=question)['tool_calls'][0])
+
+    def test_money_by_city_does_not_promise_the_distribution_file(self):
+        answer = self.reply({'metric': 'commission', 'group_by': 'region', 'period': self.JANUARY})
+        self.assertEqual(answer['status'], 'unavailable')
+        self.assertNotIn('yakında', answer['text'])
+
+    def test_two_city_calls_say_it_once(self):
+        answer = self.reply({'metric': 'orders', 'group_by': 'region', 'period': self.JANUARY},
+                            {'metric': 'sales', 'group_by': 'region', 'period': self.JANUARY})
+        self.assertEqual(answer['text'], NO_CITY)
+
+    def test_other_files_do_not_mention_the_trendyol_statement(self):
+        answer = self.reply({'metric': 'orders', 'group_by': 'region', 'period': self.JANUARY},
+                            returns_rule={'method': 'negative_sales'})
+        self.assertNotIn('Trendyol', answer['text'])
 
 
 if __name__ == '__main__':

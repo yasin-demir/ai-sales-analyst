@@ -31,6 +31,7 @@ from .period_sales import period_sales_answer
 from .presentation import DETAIL_PHRASES, present as present_answer, presentable
 from .query_money import MONEY_METRICS, money_result
 from .trendyol_money_table import read_money_table
+from .trendyol_sales_table import RETURNS_RULE as TRENDYOL_RETURNS
 from .query_breakdown import BREAKDOWN_LIMIT, MAX_BREAKDOWN, breakdown_trend_answer, grouped_compare_answer
 from .query_filters import FILTER_FIELDS, FilterError, filter_note, resolve_filters
 from .query_rank import SIGNS, ranked_answer
@@ -436,6 +437,21 @@ def question_count(question):
     return found.pop() if len(found) == 1 and 1 <= min(found) <= MAX_LIMIT else None
 
 
+_WHICH_CITY = re.compile(r'\bhangi\s+(?:şehir|şehr|bölge|il(?:de|den|e|ler\w*)?\b)', re.I)
+
+
+def _keep_city_grouping(question, calls):
+    """'Masa lambası en çok hangi şehirde satıyor?' (22 Aralık): model ürün süzgecini yazınca group_by'ı bazen atlıyor
+    (12 denemede 5). Tek ve gruplanmamış çağrıda soru 'hangi şehir' diyorsa sıralama şehre göredir."""
+    if len(calls) != 1 or not _WHICH_CITY.search(question):
+        return
+    call = calls[0]
+    if any(call.get(key) for key in ('group_by', 'breakdown', 'compare_to')) or 'region' in (call.get('filters') or {}):
+        return
+    call.update(group_by='region', order='asc' if re.search(r'\ben az\b', question, re.I) else 'desc',
+                limit=10)  # _query_call'ın varsayılanı
+
+
 def choose_tools(question, *, model=None, transport=None, history=()):
     """Soruyu modele gönder ve doğrulanmış araç seçimini döndür. transport testlerde sahte cevap verir.
 
@@ -454,6 +470,7 @@ def choose_tools(question, *, model=None, transport=None, history=()):
         # Bozuk argüman JSON'u gibi hatalar genelde tek seferlik (bir sağlayıcının parser'ı). Bir kez daha sor;
         # ikinci cevap da geçersizse hata kullanıcıya gider ve hiçbir araç çalışmaz.
         choice = parse_tool_calls(transport(payload))
+    _keep_city_grouping(question, choice['calls'])
     count = question_count(question)
     for call in choice['calls']:
         for field in ('period', 'compare_to'):
@@ -505,10 +522,20 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None, mo
     def dates_for(call):
         return money_dates if call['metric'] in MONEY_METRICS and money_dates is not None else file_dates
 
-    periods = [(_whole_file_period(dates_for(call), reference_date), None) if _is_undated_ranking(call)
-               else _ordered_pair(call, reference_date) for call in calls]
+    def periods_for(call):
+        if _is_undated_ranking(call):
+            return _whole_file_period(dates_for(call), reference_date), None
+        try:
+            return _ordered_pair(call, reference_date)
+        except PeriodError:
+            if not _asks_missing_city(call, config, returns_rule):
+                raise
+            return _whole_file_period(file_dates, reference_date), None  # cevaplanamayacak soruda dönem sorulmaz
+
+    periods = [periods_for(call) for call in calls]
     # Filtreler de hesaptan önce çözülür: dosyada olmayan bir ad FilterError ile kullanıcıya sorulur.
-    scopes = [resolve_filters(path, config, call.get('filters')) for call in calls]
+    scopes = [(config, {}) if _asks_missing_city(call, config, returns_rule)
+              else resolve_filters(path, config, call.get('filters')) for call in calls]
 
     def run(call, period, config):
         bounds = {'start': period['start'], 'end': period['end']}
@@ -566,6 +593,13 @@ def run_tool_calls(calls, path, config, reference_date, *, returns_rule=None, mo
             item['breakdown'] = call['breakdown']
         if applied:
             item['filters'] = applied
+        if _asks_missing_city(call, config, returns_rule):
+            item['answer'] = {'status': 'unavailable', 'text': NO_CITY}
+            item['unsupported'] = 'missing_field'
+            if previous is not None:
+                item['compare_to'] = previous
+            results.append(item)
+            continue
         limit_text = _order_format_limit(call, config)
         if limit_text:
             # Dosyanın sipariş biçimi bu hesabı desteklemiyor: yanlış rakam yerine nedenini ve sorulabileni söyle.
@@ -645,6 +679,36 @@ def _safe_package(item, path, config, reference_date, returns_rule, file_period=
                              file_period=file_period)
     except (KeyError, TypeError, ValueError, ZeroDivisionError, AttributeError):
         return []
+
+
+# Trendyol ekstresinde alıcının şehri yok (altın cevap 16a). Dağılım dosyası okunmaya başlayınca bu cevap kalkar.
+NO_CITY = ('Trendyol ekstresinde müşterinin şehri yok, o yüzden bunu göremiyorum.\n'
+           "Bu özellik yakında: Trendyol'un 90 günlük dağılım dosyasıyla şehirleri yaklaşık olarak göstereceğim.")
+NO_CITY_BUTTON = 'Geçen ay en çok satanlar'
+
+
+def _asks_missing_city(call, config, returns_rule):
+    """Trendyol tablosunda şehre göre döküm, kırılım ya da süzgeç istenmiş; tabloda şehir yok. Para ölçüleri dışarıda:
+    şehir başına komisyon dağılım dosyasında da olmayacak, query_money "yakında" demeden kendi cevabını verir."""
+    return (returns_rule == TRENDYOL_RETURNS and 'region' not in config.mapping
+            and call['metric'] not in MONEY_METRICS
+            and ('region' in (call.get('group_by'), call.get('breakdown')) or 'region' in (call.get('filters') or {})))
+
+
+def _city_answer(results, v2, path, config, reference_date, text, money_path):
+    """Şehir sorusu: dürüst cevap + sorulabilecek bir düğme. Aynı soruda başka hesap da varsa önce onun cevabı.
+    Kapsam dışıysa None."""
+    rest = [index for index, item in enumerate(results) if item['answer'].get('text') != NO_CITY]
+    if len(rest) == len(results):
+        return None
+    if not rest:
+        return {'text': NO_CITY, 'buttons': [NO_CITY_BUTTON]}
+    others = {**v2, 'results': [v2['results'][index] for index in rest]} if v2 else None
+    slotted, error = _slot_answer([results[index] for index in rest], others, path, config, reference_date, text,
+                                  money_path)
+    if slotted:
+        return {**slotted, 'text': slotted['text'] + '\n\n' + NO_CITY}
+    return {'selection_error': error} if error else {}
 
 
 def _order_format_limit(call, config):
@@ -833,12 +897,17 @@ def answer_with_tools(question, path, config, reference_date, *, model=None, tra
     v2, v2_error = build_v2(question, {'results': results}, config,
                             _money_dates(money_path) if money_only else _file_dates(path, config))
     v2_results = v2['results'] if v2 else [None] * len(results)
-    text = '\n\n'.join(text for text in map(_result_text, results, v2_results) if text)
+    texts = [text for text in map(_result_text, results, v2_results) if text]
+    text = '\n\n'.join(dict.fromkeys(texts))  # iki şehir sorusunun aynı cevabı bir kez yazılır
     result = {'status': status, 'tool_calls': choice['calls'], 'results': results, 'text': text,
               'conversation': _turn(history, question, choice['calls'], RESULT_SHOWN), 'v2': v2}
     if v2_error:
         result['v2_error'] = v2_error
     if present and slots:
+        city = _city_answer(results, v2, path, config, reference_date, text, money_path)
+        if city is not None:
+            result.update(city)
+            return result
         slotted, slot_error = _slot_answer(results, v2, path, config, reference_date, text, money_path)
         if slot_error:
             result['selection_error'] = slot_error
