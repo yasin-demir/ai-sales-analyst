@@ -100,6 +100,13 @@ def _list(sel, item, frame, unit, money):
         shown = len(table.rows) - 1 if table.rows[-1].products > 1 else len(table.rows)
         rest = [f for f in sel.answer[shown:shown + DETAIL_ROWS]] if table.rows[-1].products > 1 else []
         return bool(rest) and (title, [f'{f.label} · {_tl(f.value, unit)}' for f in rest])
+    if kind == 'returns' and item['metric'] == 'returns':  # iadeye göre sıralama (19 Aralık): Diğer'in içi
+        group = item['request']['group_by']
+        rest = _rest(table, lambda n: _return_table(frame, period, n, group=group, by='units'), DETAIL_ROWS)
+        noun = {'product': 'ürün', 'category': 'kategori', 'region': 'şehir'}[group]
+        return rest and (f'Diğer {other} {noun}', [
+            f"{_name(r)} · {_count(r['sold_units'])} satılandan {_count(r['returned_units'])} iade"
+            f" · {_tl(r['returned_sales'], unit)}" for r in rest])
     if kind in ('margins', 'returns') and sel.kind == 'ranking':  # oran sıralaması (18 Aralık): sıranın devamı
         by = _rate_rows(_in(frame, period['start'], period['end']), item['metric'])
         visible = {row.label for row in table.rows if row.products == 1}
@@ -257,6 +264,10 @@ def _calculation(sel, item, unit):
 
 # --- birleştirme -------------------------------------------------------------------------------------------------
 
+RETURNS_RANK_NOTE = ('İade, dosyada eksi adetle yazılan satırlardan sayıldı; satılan adet aynı dönemin satışı. '
+                     'Bir satışın iadesi sonraki ayda gelmiş olabilir.')
+
+
 def write_details(sel, item, frame, unit, hidden=(), money=None):
     """Ayrıntı metni: tam liste, notlar, hesap (boş parça yazılmaz). Hiç parça yoksa None."""
     parts = []
@@ -270,6 +281,8 @@ def write_details(sel, item, frame, unit, hidden=(), money=None):
         notes.append(MONEY_NOTE)
     elif item['metric'] in ('profit', 'margin') and 'kâr sütunundan' not in said:
         notes.append(PROFIT_NOTE)
+    elif item['metric'] == 'returns' and sel.kind == 'ranking':
+        notes.append(RETURNS_RANK_NOTE)
     if notes:
         parts.append('Notlar:\n' + '\n'.join(f'- {note}' for note in notes))
     calculation = _calculation(sel, item, unit)

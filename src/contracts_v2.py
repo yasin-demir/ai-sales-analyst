@@ -484,6 +484,7 @@ class ProfitChangeTable(ContractModel):
     çok düşene; 6'dan çok değişen ürün varsa en çok artan 3 ve en çok düşen 3. rose / fell: kârı artan / düşen ürün
     sayısı. Bir dönemde satışı olmayan ürün o dönemde 0."""
     type: Literal['profit_changes']
+    group: Literal['product', 'category', 'region'] = 'product'
     rows: Annotated[list[RateChangeRow], Field(min_length=1, max_length=MAX_TABLE_ROWS)]
     rose: Annotated[int, Field(ge=0)]
     fell: Annotated[int, Field(ge=0)]
@@ -666,10 +667,10 @@ class Selection(ContractModel):
         kind, state, answer = self.kind, self.state, self.answer
         if self.standing is not None and not (state == 'ok' and kind in ('count', 'total')):
             raise ValueError('Standing belongs to a count or total answer.')
-        if self.returned is not None and not (state == 'ok' and kind in ('count', 'total', 'ratio')):
+        if self.returned is not None and not (state == 'ok' and kind in ('count', 'total', 'ratio', 'comparison', 'ranking')):
             raise ValueError('Returns belong to a count, total or return rate answer.')
         table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
-                      'returns': ('ratio', 'total', 'ranking'), 'margins': ('ratio', 'ranking'), 'profits': ('total', 'ranking'), 'receipt': ('total',),
+                      'returns': ('ratio', 'total', 'ranking', 'comparison'), 'margins': ('ratio', 'ranking'), 'profits': ('total', 'ranking'), 'receipt': ('total',),
                       'money_products': ('total', 'ranking'), 'breakdown': ('breakdown',),
                       'rate_changes': ('comparison',), 'profit_changes': ('comparison',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None

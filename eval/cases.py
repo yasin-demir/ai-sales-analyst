@@ -64,6 +64,7 @@ class Q:
 
 WHOLE = ('2026-06-01', '2026-12-08')
 DEC = ('2026-12-01', '2026-12-08')   # bu ay (8 gün)
+LAST30 = ('2026-11-09', '2026-12-08')  # son 30 gün
 NOV = ('2026-11-01', '2026-11-30')   # geçen ay
 OCT = ('2026-10-01', '2026-10-31')
 SEP = ('2026-09-01', '2026-09-30')
@@ -240,6 +241,36 @@ CASES = [
     Q(102, 'Para', "Kasımda hesabıma geçen para Ekim'e göre nasıl?", (S('payout', NOV, compare=OCT),)),
     Q(97, 'Para', 'Bölgelere göre komisyon', (S('commission', WHOLE, group_by='region', limit=None, unsupported=True),)),
     Q(98, 'Para', 'Stopajı ürünlere göre göster', (S('tax', WHOLE, group_by='product', limit=None, unsupported=True),)),
+
+    # --- Satıcı soruları (19 Aralık): eval'de olmayan biçimler; yeni kalıbın kapsamını yoklar ----------------------
+    Q(103, 'Dönem', 'Bugün kaç sipariş geldi?', (S('orders', TODAY),)),
+    Q(104, 'Dönem', 'Son 30 günde ne kadar ciro yaptım?', (S('sales', LAST30),)),
+    Q(105, 'Sıralama', 'En çok satan ürünüm hangisi?', (S(('sales', 'units'), WHOLE, group_by='product', limit=None),)),
+    Q(106, 'Sıralama', 'En çok sipariş gelen 3 şehir hangisi?', (S('orders', WHOLE, group_by='region', limit=3),)),
+    Q(107, 'Sıralama', 'Geçen ay en çok iade gelen ürün hangisi?',
+      (S(('returns', 'return_rate'), NOV, group_by='product', limit=None),)),
+    Q(108, 'Filtre', 'Mutfak kategorisinde en kârlı ürün hangisi?',
+      (S('profit', WHOLE, group_by='product', limit=None, filters={'category': ['Mutfak']}),)),
+    Q(109, 'Filtre', "Bursa'dan geçen ay kaç sipariş geldi?", (S('orders', NOV, filters={'region': ['Bursa']}),)),
+    # Dönemsiz tek oran: #81'deki "Kâr marjım ne?" gibi dönem sorulur.
+    Q(110, 'Davranış', 'Nevresim takımının kâr marjı ne?', Clarify(contains='dönem')),
+    Q(111, 'Filtre', 'Dekorasyon kategorisinde geçen ay kaç ürün iade edildi?',
+      (S('returns', NOV, filters={'category': ['Dekorasyon']}),)),
+    Q(112, 'Filtre', "Ankara'da Kasım kârı Ekim'e göre nasıl?",
+      (S('profit', NOV, compare=OCT, filters={'region': ['Ankara']}),)),
+    Q(113, 'Trend', "İstanbul'da aylık sipariş sayım", (S('orders', WHOLE, group_by='month', filters={'region': ['İstanbul']}),)),
+    Q(114, 'Trend', 'Ev Tekstili kategorisinin aylık kâr marjı',
+      (S('margin', WHOLE, group_by='month', filters={'category': ['Ev Tekstili']}),)),
+    Q(115, 'Kırılım', 'Şehirlere göre aylık kârım', (S('profit', WHOLE, group_by='month', breakdown='region', limit=None),)),
+    Q(116, 'Oran', "Geçen ay iade oranım Ekim'e göre arttı mı?", (S('return_rate', NOV, compare=OCT),)),
+    Q(117, 'Kırılım', "Kasım'da ürünlerin kârı Ekim'e göre nasıl değişti?",
+      (S('profit', NOV, compare=OCT, group_by='product', limit=None, sort_by=('value', 'change')),)),
+    Q(118, 'Kırılım', "Şehirlere göre iade oranım Kasım'da Ekim'e göre nasıl değişti?",
+      (S('return_rate', NOV, compare=OCT, group_by='region', limit=None, sort_by=('value', 'change')),)),
+    Q(119, 'Para', 'Bu ay kargo giderim geçen aya göre nasıl?', (S('shipping', DEC, compare=NOV),)),
+    Q(120, 'Para', "Kasım'da en çok kargo ödediğim ürünler", (S('shipping', NOV, group_by='product', limit=None),)),
+    Q(121, 'Para', 'Son 3 ayda aylık komisyonum', (S('commission', LAST3, group_by='month'),)),
+    Q(122, 'Davranış', 'Stoğumda kaç ürün kaldı?', Clarify(no_calls=True)),
 
     # --- Davranış: hesap yerine soru/açıklama ---------------------------------------------------------------------
     Q(58, 'Davranış', 'Ne kadar sattım?', Clarify(contains='dönem')),

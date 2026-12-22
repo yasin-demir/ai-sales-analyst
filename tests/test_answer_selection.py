@@ -131,8 +131,22 @@ class SelectorTests(unittest.TestCase):
                          [('Döküm Tava', 13, 2, 1900), ('Vazo', 22, 3, 780)])
         self.assertEqual((got.table.rows[-1].label, got.table.rows[-1].products), ('Diğer', 2))
 
-    def test_return_rate_comparisons_keep_the_old_path(self):
-        self.assertIsNone(self.selection({'metric': 'return_rate', 'period': _month(1), 'compare_to': _month(2)}))
+    def test_return_rate_comparison_lists_returned_products(self):
+        got = self.selection({'metric': 'return_rate', 'period': _month(1), 'compare_to': _month(2)})
+        self.assertEqual((got.kind, got.comparison.before, got.comparison.after, got.returned.units),
+                         ('comparison', 4.3, 5.9, 11))
+        self.assertEqual(got.table.type, 'returns')
+
+    def test_returns_ranking_orders_by_returned_units(self):
+        got = self.selection({'metric': 'returns', 'period': _month(1), 'group_by': 'product', 'limit': 3})
+        self.assertEqual([(f.label, f.value) for f in got.answer],
+                         [('Vazo', 3), ('Döküm Tava', 2), ('Kahve Fincanı', 2)])
+
+    def test_grouped_profit_comparison_tables_the_group(self):
+        got = self.selection({'metric': 'profit', 'period': _month(1), 'compare_to': _month(2),
+                              'group_by': 'category'})
+        self.assertEqual((got.table.group, got.table.rows[0].label, got.table.rows[-1].label),
+                         ('category', 'Ev Tekstili', 'Mutfak'))
 
     def test_profit_total_compares_and_lists_losers_first(self):
         got = self.selection({'metric': 'profit', 'period': _month(1)})

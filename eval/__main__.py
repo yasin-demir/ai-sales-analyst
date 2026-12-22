@@ -249,6 +249,9 @@ def _check_spec(spec, item, call, frame, problems):
         expected = data.ranking(rows_now, metric, spec.group_by, order, limit, only)
         rankings = answer.get('rankings') or [{}] if answer.get('status') == 'ok' else [{}]
         actual = [(row['label'], row['value']) for row in rankings[0].get('rows', [])]
+        if metric == 'returns' and answer.get('status') == 'ok':  # iade aracı: iade gelen ürünler, adede göre
+            expected = [item for item in expected if item[1]]
+            actual = [(row['label'], row['quantity']) for row in answer.get('products', [])][:limit]
         if [label for label, _ in actual] != [label for label, _ in expected] or \
                 not all(_same(e, a) for (_, e), (_, a) in zip(expected, actual)):
             problems.append('sıralama farklı')

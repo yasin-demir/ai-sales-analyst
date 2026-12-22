@@ -135,8 +135,9 @@ function card(sel){
   if(t.type==='profits')return head(badge('profit'),`${sel.kind==='ranking'?'Kâr sıralaması':'Ürünlere göre kâr'} · ${p}`)+zeroList(t.rows,r=>r.profit,v=>tl(v),r=>`${r.units} satıldı${r.sales!=null?' · '+tl(r.sales)+' satış':''}`)+'</div>';
   if(t.type==='margins')return head(badge('margin'),`${sel.kind==='ranking'?'Kâr marjı sıralaması':'Ürünlerin kâr marjı'} · ${p}`)+zeroList(t.rows,r=>r.sales?r.profit/r.sales*100:0,
     v=>(v<0?'−':'')+'%'+num(v,1),r=>`${tl(r.sales)} satıştan ${tl(Math.abs(r.profit))} ${r.profit<0?'zarar':'kâr'}`)+'</div>';
-  if(t.type==='returns')return head(badge('returns'),`${sel.kind==='ranking'?'İade oranı sıralaması':'İade gelen ürünler'} · ${p}`)+plainList(t.rows,r=>r.returned_sales,r=>`${r.sold_units} satılandan${(r.products||1)===1?` · tanesi ${tl(r.returned_sales/r.returned_units)}`:''}`,
-    {barStyle:'background:var(--down);opacity:.6',right:r=>`<div class="right"><span class="pill">${r.returned_units} iade</span><span class="amt">${tl(r.returned_sales)}</span></div>`})+'</div>';
+  if(t.type==='returns'){const byCount=sel.kind==='ranking'&&sel.answer[0].metric==='returns';
+  return head(badge('returns'),`${byCount?'En çok iade gelenler':sel.kind==='ranking'?'İade oranı sıralaması':'İade gelen ürünler'} · ${p}`)+plainList(t.rows,r=>byCount?r.returned_units:r.returned_sales,r=>`${r.sold_units} satılandan${(r.products||1)===1?` · tanesi ${tl(r.returned_sales/r.returned_units)}`:''}`,
+    {barStyle:'background:var(--down);opacity:.6',right:r=>`<div class="right"><span class="pill">${r.returned_units} iade</span><span class="amt">${tl(r.returned_sales)}</span></div>`})+'</div>';}
   if(t.type==='product_changes'){
     const c=sel.comparison;const B=c.before_period,A=c.after_period;
     const one=x=>x.start.slice(0,7)===x.end.slice(0,7)&&x.start.endsWith('-01')&&+x.end.slice(8)===new Date(+x.end.slice(0,4),+x.end.slice(5,7),0).getDate();
@@ -190,7 +191,7 @@ function card(sel){
     const rows=t.rows.map(r=>({...r,d:r.after-r.before}));
     const grp=(name,list)=>list.length?`<div class="grp">${name}</div>`+plainList(list,r=>r.d,r=>`${bn}: ${tl(r.before)} → ${an}: ${tl(r.after)}`,
       {fmt:v=>(v<0?'−':'+')+num(v)+' TL',barStyle:list[0].d<0?'background:var(--down)':''}):'';
-    return head(badge('profit'),`Ürünlere göre kâr · ${an} / ${bn}`)
+    return head(badge('profit'),`${({product:'Ürünlere',category:'Kategorilere',region:'Şehirlere'})[t.group||'product']} göre kâr · ${an} / ${bn}`)
       +`<div class="small">Toplam kâr: ${tl(c.before)} → ${tl(c.after)}</div>`
       +grp('Kârı düşenler',rows.filter(r=>r.d<0).sort((a,b)=>a.d-b.d))+grp('Kârı artanlar',rows.filter(r=>r.d>0).sort((a,b)=>b.d-a.d))+'</div>'}
   if(t.type==='money_products'){
