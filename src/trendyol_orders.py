@@ -135,6 +135,9 @@ def read_orders(paths):
 
     frame = pd.DataFrame(rows)
     key = ['order_id', 'package_id', 'product_code']
+    # Sütun dosyada yoksa bütün değerler None olur; pandas 2 böyle bir sütunla hesap yapamaz.
+    for name in ('package_shipping', 'commission_rate'):
+        frame[name] = pd.to_numeric(frame[name])
     frame['_billed'] = frame['package_shipping'].notna()
     frame = frame.sort_values('_billed', ascending=False, kind='stable')
     duplicates = int(frame.duplicated(key).sum())

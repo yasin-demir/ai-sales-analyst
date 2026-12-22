@@ -651,14 +651,14 @@ def _profit_ranking_lines(sel, request, today, unit):
     elif only:
         total = sum(f.value for f in sel.answer)
         verb = 'zarar ettirdi' if loss else 'kâr getirdi'
-        lines = [f'{when} {_count(len(sel.answer))} {group} {verb}: toplam {_amount('profit', abs(total), unit)}.']
+        lines = [f'{when} {_count(len(sel.answer))} {group} {verb}: toplam {_amount("profit", abs(total), unit)}.']
         if len(sel.answer) > 1:
             lines.append(f'En çok {"zarar ettiren" if loss else "kâr getiren"} {top.label}: '
-                         f'{_count(top.units)} {piece} {_amount('profit', abs(top.profit), unit)}.')
+                         f'{_count(top.units)} {piece} {_amount("profit", abs(top.profit), unit)}.')
     else:
         verb = RANK_VERB.get(('profit', request.get('order', 'desc')), 'en çok kâr getiren')
         lines = [f'{when} {verb} {group} {top.label} oldu: {_count(top.units)} {piece} '
-                 f'{_amount('profit', abs(top.profit), unit)} {"zarar" if loss else "kâr"}.']
+                 f'{_amount("profit", abs(top.profit), unit)} {"zarar" if loss else "kâr"}.']
     if sel.note is not None and sel.note.type != 'loss':
         lines.append(note_line(sel.note, sel, today, unit))
     return lines + profit_table_lines(sel.table, unit)
