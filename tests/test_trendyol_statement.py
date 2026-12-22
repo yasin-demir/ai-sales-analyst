@@ -71,6 +71,18 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(totals(statement.movements).get('sale'), None)
         self.assertEqual(statement.totals['sales'], 1500.5)
 
+    def test_the_types_found_in_the_2025_statement_have_a_group(self):
+        groups = {'Eksik Ürün Faturası': ('fee', 'penalty'), 'Termin Gecikme Bedeli': ('fee', 'penalty'),
+                  'Müşteri Duyuruları Faturası': ('fee', 'advertising'),
+                  'Kurumsal Fatura - Trendyol Kupon': ('discount', None),
+                  'Kurumsal Fatura - Trendyol Kupon İptali': ('discount', None),
+                  'Hakediş Negatif Düzeltme': ('other', None), 'Komisyon Pozitif Düzeltme': ('other', None),
+                  'İşlem Düzeltme Kaydı - Alacak': ('other', None), 'İşlem Düzeltme Kaydı - Borç': ('other', None),
+                  'Kurumsal Yanlış KDV- İade- %10': ('other', None)}
+        for label, group in groups.items():
+            with self.subTest(label=label):
+                self.assertEqual(row_type(label), (*group, True))
+
     def test_unknown_types_are_counted_and_rare_known_ones_are_not(self):
         rows = [*ROWS, row(datetime(2026, 1, 23), 'Yeni Bedel', debit=40), row(datetime(2026, 1, 24), 'Yeni Bedel', credit=10)]
         self.assertEqual(unknown_types(self.read(rows).movements), [{'label': 'Yeni Bedel', 'rows': 2, 'amount': 50.0}])

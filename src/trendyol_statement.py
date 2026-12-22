@@ -53,14 +53,19 @@ LABELS = {
     'Kupon İptal': ('discount', None),
     'İndirim': ('discount', None),
     'İndirim İptal': ('discount', None),
+    'Kurumsal Fatura - Trendyol Kupon': ('discount', None),
+    'Kurumsal Fatura - Trendyol Kupon İptali': ('discount', None),
     'Komisyon Faturası': ('fee', 'commission'),
     'Kargo Fatura': ('fee', 'shipping'),
     'Platform Hizmet Bedeli': ('fee', 'service'),
     'Fatura Kontör Satış Bedeli': ('fee', 'service'),
     'Reklam Bedeli': ('fee', 'advertising'),
+    'Müşteri Duyuruları Faturası': ('fee', 'advertising'),
     'Tedarik Edememe': ('fee', 'penalty'),
     'Kusurlu Ürün Faturası': ('fee', 'penalty'),
     'Yanlış Ürün Faturası': ('fee', 'penalty'),
+    'Eksik Ürün Faturası': ('fee', 'penalty'),
+    'Termin Gecikme Bedeli': ('fee', 'penalty'),
     'Uluslararası Hizmet Bedeli': ('fee', 'international'),
     'Yurtdışı Operasyon Iade Bedeli': ('fee', 'international'),
     'YURT DISI OPERASYON BEDELI': ('fee', 'international'),
@@ -73,6 +78,12 @@ LABELS = {
     'Virman Ödemesi': ('other', None),
     'Tedarikçi Faturası': ('other', None),
     'TEX Tazmin - İade- %0': ('other', None),
+    # 2025 ekstresinde çıkan düzeltmeler (karar 22 Aralık): ilk dördünün toplamı 0 TL.
+    'Hakediş Negatif Düzeltme': ('other', None),
+    'Komisyon Pozitif Düzeltme': ('other', None),
+    'İşlem Düzeltme Kaydı - Alacak': ('other', None),
+    'İşlem Düzeltme Kaydı - Borç': ('other', None),
+    'Kurumsal Yanlış KDV- İade- %10': ('other', None),
 }
 ROW_TYPES = {normalized(label): kind for label, kind in LABELS.items()}
 
