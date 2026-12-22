@@ -2,24 +2,45 @@
 
 > Belgeler Türkçedir; kod adları ve commit'ler İngilizcedir.
 
-Kendi CSV veya Excel satış dosyanıza Türkçe soru sorup açıklamalı ve doğrulanabilir cevap alan Python projesi. Hedef kullanıcılar, satışlarını tablo olarak dışa aktaran küçük işletmeler ve pazaryeri satıcılarıdır.
+Satış dosyanıza Türkçe soru sorup kısa ve doğrulanabilir cevap aldığınız Python projesi. Trendyol satıcıları cari hesap ekstresini ve ürün listesini yükler; başka CSV ve Excel satış dosyaları da okunur.
 
-**Ana ilke: model seçer, Python hesaplar.** Dil modeli hiçbir hesap yapmaz ve hiçbir rakam üretmez. Sorudan yalnızca hangi ölçünün, hangi dönemin ve hangi kırılımın istendiğini çıkarır. Dosyayı okumak, dönemi tarihe çevirmek, hesaplamak ve cevabı yazmak Python'un işidir.
+## Bu proje nasıl ortaya çıktı?
 
-## Türkçe soru sorma
+Veri analizi öğrenmek istiyordum. Hazır bir satış dosyası bulup inceledim, grafikler çizdim, sonuçları yorumladım. Proje o zaman yalnızca bir alıştırmaydı.
+
+Sonra bir gün e-ticaret yapan amcamla oturuyorduk. İşini ve yaşadığı sorunları anlattı. Dinlerken aklıma şu geldi: Satış verisi zaten elinde. Peki neden dosyasına, bana anlatır gibi soru soramasın? "Geçen ay ne kadar sattım?", "En çok hangi ürün iade geldi?"
+
+Alıştırma o gün gerçek bir projeye dönüştü.
+
+En önemli kararım şu oldu: Dil modelleri soruyu iyi anlıyor ama rakam uydurabiliyor. İnsan işini uydurma bir rakama göre yönetemez. Bu yüzden **model yalnızca hangi hesabın istendiğini seçiyor, hesabı Python yapıyor.**
+
+Gerçek verilerle deneyince örnek dosyalarda hiç görmediğim sorunlar çıktı. Örneğin siparişler ekstreye birkaç gün geç geçiyor, bu yüzden "dün" olduğundan zayıf görünüyordu. Şimdi cevap, o günün rakamının henüz eksik olabileceğini söylüyor.
+
+## Nasıl çalışır?
+
+**Model seçer, Python hesaplar.** Dil modeli hesap yapmaz. Sorudan yalnızca hangi ölçünün, hangi dönemin ve hangi kırılımın istendiğini çıkarır. Dosyayı okumak, dönemi tarihe çevirmek, hesaplamak ve cevabı yazmak Python'un işidir.
+
+## Trendyol dosyalarıyla kullanım
+
+Yerel API iki dosyayı alır: **cari hesap ekstresi** ve **ürün listesi**. Sütun eşleştirmek gerekmez; dosyalar başlıklarından tanınır.
+
+- **Sorular:** satış, sipariş, iade, hakediş (Trendyol'dan alınacak para), komisyon, kargo ve diğer kesintiler.
+- **Genel bakış:** satış, iadelerden sonra kalan, hakediş, kesinti oranı, aylık satış ve en çok satanlar.
+- **Kontroller:** ekstrenin toplamı hesaplanan tablolarla karşılaştırılır, tanınmayan satırlar kullanıcıya söylenir.
+- **Sınırlar:** ekstrede ürün maliyeti ve müşterinin şehri yok; bu yüzden kâr ve şehir soruları cevaplanmaz, nedeni yazılır.
+
+API'yi `python -m src.api` başlatır. Sorular için OpenRouter anahtarı gerekir (`.env`); genel bakış anahtarsız çalışır. İstekler ve cevap alanları [ilk API akışında](docs/FIRST_API_FLOW.md#trendyol-dosyaları) anlatılır. Web arayüzü henüz yok.
+
+## Komut satırından soru sorma
 
 ```powershell
 python -m src.cli ask-ai examples/synthetic_sales.csv --config examples/synthetic_mapping.json --reference-date 2026-04-15 --tools --question "En çok kâr eden ürün hangisi?"
 ```
 
 ```
-Dosyadaki tüm dönem (2026-01-10 – 2026-03-15; soruda dönem belirtilmediği için) · Ürün sıralaması (Kâr, en yüksekten)
-
-Sıra  Ürün          Kâr
-   1  Masa       270 TL
-   2  Lamba       80 TL
-   3  Sandalye  -150 TL
-1 ürün bu dönemde zararda (kârı sıfırın altında).
+10 Ocak 2026 – 15 Mart 2026'da en çok kâr getiren ürününüz:
+1. Masa 270 TL
+Sandalye 10 Ocak 2026 – 15 Mart 2026'da size 150 TL zarar ettirdi.
 ```
 
 Desteklenen sorular:
@@ -30,7 +51,7 @@ Desteklenen sorular:
 
 **Sohbet:** `--interactive` eklenirse terminal açık kalır ve takip soruları önceki soruya göre anlaşılır: "Kasım'da en çok satan 3 ürün" → "Peki Ekim?" → "Bir de kâra göre sırala" → "Sadece Ankara'da?". Sohbet geçmişi olarak modele son 3 sorunun metni ve modelin seçtiği `query` argümanları gider; önceki cevapların rakamları ve ürün adları geçmişe girmez.
 
-**Kısa özet:** Cevabın başında modelin yazdığı 1-3 cümlelik bir özet, altında Python'un hesapladığı ayrıntılar gösterilir. Özetteki her rakam hesaplanan sonuçta birebir geçmelidir (sayı bekçisi); tek bir rakam tutmazsa özet gösterilmez, yalnızca ayrıntılar kalır.
+**Kısa özet:** Soruların çoğunun cevabını doğrudan Python yazar. Kısa kalıbı henüz olmayan sorularda modele hesaplanan sonuçtan 1-3 cümlelik bir özet yazdırılabilir. Özetteki her rakam hesaplanan sonuçta birebir geçmelidir (sayı bekçisi); tek bir rakam tutmazsa özet gösterilmez.
 
 ```powershell
 python -m src.cli ask-ai examples/synthetic_sales.csv --config examples/synthetic_mapping.json --reference-date 2026-04-15 --tools --interactive --question "Mart'ta en çok satan ürünler"
@@ -40,15 +61,13 @@ Dosyanın sipariş biçimi (her satır bir sipariş, günlük sipariş özeti ve
 
 Dönem eksikse, dosyada olmayan bir ürün veya şehir sorulursa ya da istek desteklenmiyorsa sistem tahmin yürütmez: kullanıcıya sorar veya neyin desteklenmediğini söyler.
 
-`--tools` seçeneği OpenRouter anahtarı ister: `.env.example` dosyasını `.env` olarak kopyalayıp `OPENROUTER_API_KEY` değerini girin. Soru başına maliyet yaklaşık $0.0001'dir; özet açıkken soru başına bir istek daha gider.
+`--tools` seçeneği OpenRouter anahtarı ister: `.env.example` dosyasını `.env` olarak kopyalayıp `OPENROUTER_API_KEY` değerini girin. Soru başına maliyet yaklaşık $0.0001'dir; özet yazılan sorularda bir istek daha gider.
 
-**Gizlilik:** Satış dosyası ve dosyanın satırları hiçbir zaman gönderilmez. Araç seçiminde modele yalnızca soru metni (sohbette önceki soruların metni ve seçilen argümanlar) gider. **Sohbet özeti açıksa sorunuz ve hesaplanan toplamlar** (sıralamadaki ürün/kategori adları ve değerleri dahil) da sağlayıcıya gider; dosya adı ve sütun adları gönderilmez. İstekler yalnızca veriyi saklamayan (ZDR) sağlayıcılara gider. Özeti kapatmak için `--no-summary` ekleyin veya `.env` dosyasına `SALES_SUMMARY=off` yazın.
+**Gizlilik:** Satış dosyası ve dosyanın satırları hiçbir zaman gönderilmez. Araç seçiminde modele yalnızca soru metni (sohbette önceki soruların metni ve seçilen argümanlar) gider. **Komut satırında özet yazılan sorularda sorunuz ve hesaplanan toplamlar** (sıralamadaki ürün/kategori adları ve değerleri dahil) da sağlayıcıya gider; dosya adı ve sütun adları gönderilmez. İstekler yalnızca veriyi saklamayan (ZDR) sağlayıcılara gider. Özeti kapatmak için `--no-summary` ekleyin veya `.env` dosyasına `SALES_SUMMARY=off` yazın. Trendyol API'sinde özet yoktur: hesaplanan rakamlar modele gitmez.
 
 - Sistemin nasıl çalıştığı: [mimari](docs/ARCHITECTURE.md)
 - Model ve sağlayıcı seçimi: [model seçimi](docs/MODEL_SELECTION.md)
 - Doğruluğun nasıl ölçüldüğü: aşağıdaki [Model değerlendirmesi](#model-değerlendirmesi) bölümü
-
-Türkçe soru akışı şu an komut satırından kullanılır. Yerel API'ye ve bir web arayüzüne bağlanması sonraki aşamadır.
 
 `--tools` verilmezse `ask-ai`, projenin ilk ve dar kapsamlı akışını kullanır: yalnızca "son iki tamamlanmış ay" karşılaştırmasını OpenAI veya yerel Ollama ile yorumlar. `--provider ollama` yerel modeli kullanır; `--provider openai` yalnızca soru metnini OpenAI'ya gönderir. Bkz. [ilk AI akışı](docs/AI_QUESTION_FLOW.md) ve [yerel model rehberi](docs/LOCAL_MODEL_SETUP.md).
 
@@ -83,8 +102,6 @@ Giderli pilot dosyalarında iki dönemin ürün katkısını karşılaştırabil
 
 Alternatif kurulum: `python -m pip install .` çekirdek aracı kurar; `python -m pip install ".[eda]"` notebook araçlarını da ekler. Kurulumdan sonra `sales-analyst` ve `sales-analyst-desktop` komutları bulunur. Bu Python paketidir; bağımsız Windows kurulum programı değildir.
 
-Yerel API yapılandırılmış sorguları oturum sahipliğiyle çalıştırır; Türkçe soru akışı ve sohbet ekranı henüz API'ye bağlanmamıştır.
-
 ## Kurulum
 
 Python 3.10+ kullanılır. Doğrulanan mevcut ortam Windows / Python 3.13'tür.
@@ -109,20 +126,20 @@ Testler sentetik veri kullanır ve [CI](.github/workflows/tests.yml) içinde ça
 
 ## Model değerlendirmesi
 
-Birim testler Python hesabını model çağırmadan doğrular. Değerlendirme seti ise soruyu gerçek modele sorar ve sonucu baştan sona kontrol eder. Set 83 Türkçe sorudan oluşur. Gruplar şunlardır: dönem, karşılaştırma, sıralama, trend, filtre, oran, kırılım, süzme, takip ve davranış. Takip sorularında önce bir soru sorulur, ardından aynı sohbette "Peki Ekim?" gibi bir devam sorusu gelir. Her soru için üç şey kontrol edilir:
+Birim testler Python hesabını model çağırmadan doğrular. Değerlendirme seti ise soruyu gerçek modele sorar ve sonucu baştan sona kontrol eder. Set 122 Türkçe sorudan oluşur. Gruplar şunlardır: dönem, karşılaştırma, sıralama, trend, filtre, oran, kırılım, süzme, takip, para ve davranış. Takip sorularında önce bir soru sorulur, ardından aynı sohbette "Peki Ekim?" gibi bir devam sorusu gelir. Her soru için üç şey kontrol edilir:
 
 - Model `query` tool'una doğru argument'leri yazdı mı?
 - Sonuçtaki rakam, sabit bir test dosyası üzerinde bağımsız pandas hesabıyla aynı mı?
 - Hesap yapılmaması gereken sorularda kullanıcıya soruyor mu?
 
 ```powershell
-python -m eval
+python -m eval --present --summary
 python -m eval --only 39,45
 python -m eval --group Oran
 python -m eval --model z-ai/glm-5.3-flash --quant fp4
 ```
 
-Güncel sonuç: varsayılan model `deepseek/deepseek-v4-flash` (yalnızca fp8/bf16 sağlayıcılar) ile 83/83. Bir çalıştırma yaklaşık $0.010 tutar.
+Güncel sonuç: varsayılan model `deepseek/deepseek-v4-flash` (yalnızca fp8/bf16 sağlayıcılar) ile 121/122 (22 Aralık 2026). Kalan soruda model istenen kırılımı atlayıp dönem soruyor; yanlış rakam üretmiyor. Bir çalıştırma yaklaşık $0.014 tutar.
 
 - Sorular ve beklenen çağrılar: [eval/cases.py](eval/cases.py)
 - Bağımsız hesap: [eval/data.py](eval/data.py)
@@ -132,13 +149,13 @@ Her çalıştırma `eval/reports/` altına HTML ve JSON raporu yazar ve önceki 
 
 ## Devam planı
 
-Kararlar ve aşamalar [yol haritasında](docs/ROADMAP.md) yer alır. Türkçe soru akışı komut satırında çalışıyor ve gerçek modelle 83 soruluk değerlendirme setinden geçiyor. Sohbet hafızası (devam soruları) eklendi. Sıradaki adımlar:
+Türkçe sorular komut satırında ve Trendyol dosyaları için yerel API'de çalışıyor. Sıradaki adımlar:
 
-1. Cevabın, hesaplanan sonuçtan kısa bir Türkçe özetle anlatılması; özetteki her rakamın sonuçla karşılaştırılması.
-2. Türkçe soru akışının yerel API'ye bağlanması ve cevabın biçimine göre grafik seçen bir web arayüzü.
-3. Paketleme ve pazaryeri dosyaları (örneğin Trendyol iade raporu) için hazır ayarlar. Trendyol iade raporu şimdilik yalnızca ilk akışta (`--trendyol-returns`) okunur.
+1. Yükleme, genel bakış ve soru ekranları olan bir web arayüzü.
+2. Trendyol satıcısının ürün maliyetini girmesi ve kâr sorularının cevaplanması.
+3. Kalıcı hesap: şu an yüklenen veri 24 saatlik oturum boyunca durur.
 
-Servis yayını yapılmamıştır.
+Önceki aşamaların kararları [yol haritasındadır](docs/ROADMAP.md). Servis yayını yapılmamıştır.
 
 
 ## Filtreli analiz ve soru fonksiyonları
@@ -150,7 +167,7 @@ python -m src.cli questions
 python -m src.cli ask examples/synthetic_sales.csv --config examples/synthetic_mapping.json --request examples/question_lowest_margin.json --output work/answer.json
 ```
 
-Fonksiyonlar, örnekler ve sonuç sözleşmesi [analitik soru rehberinde](docs/ANALYTICAL_QUESTIONS.md) açıklanır. Yerel FastAPI prototipi hazırlanmış veri üzerinde bu deterministik katmanı kullanır ve yapılandırılmış sorgu alır. Serbest Türkçe sorular için yukarıdaki [Türkçe soru sorma](#türkçe-soru-sorma) bölümüne bakın.
+Fonksiyonlar, örnekler ve sonuç sözleşmesi [analitik soru rehberinde](docs/ANALYTICAL_QUESTIONS.md) açıklanır. Bu fonksiyonlar API'de yapılandırılmış sorguyla da çalışır. Serbest Türkçe sorular için yukarıdaki [Komut satırından soru sorma](#komut-satırından-soru-sorma) ve [Trendyol dosyalarıyla kullanım](#trendyol-dosyalarıyla-kullanım) bölümlerine bakın.
 
 Yerel API için dosya/veri/yanıt kotaları, sınırlı iş kuyruğu ve sonlandırılabilir hesaplama süreleri: [kaynak profili](docs/RESOURCE_LIMITS.md). Örnek yapılandırma `examples/resource-limits.json`; API başlatırken `--limits` ile seçilir.
 
