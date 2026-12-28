@@ -9,8 +9,9 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Header, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field, StrictBool, StrictInt
@@ -29,6 +30,12 @@ from .report_jobs import RenderFailure
 from .trendyol_files import FileRefused
 from .trendyol_answers import AnswerRefused, TrendyolAnswer, TrendyolOverview, TrendyolQuestion
 from .trendyol_store import StoreEmpty, StoreStatus
+
+WEB = Path(__file__).resolve().parent / 'web'
+# Sayfa yalnızca bu sunucunun dosyalarını çalıştırır ve yalnızca bu sunucuya istek yollar.
+PAGE_HEADERS = {'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                                           "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                'X-Content-Type-Options': 'nosniff'}
 
 
 class EmptyBody(ContractModel):
@@ -167,6 +174,12 @@ def create_app(root=None, *, clock=utc_now, dataset_ttl=None, session_ttl=86400,
     @app.get('/health')
     def health():
         return {'status': 'ok'}
+
+    # Soru ekranı: sayfanın kendisi ve kullandığı CSS ile JavaScript dosyaları.
+    @app.get('/', include_in_schema=False)
+    def question_screen():
+        return FileResponse(WEB / 'index.html', headers=PAGE_HEADERS)
+    app.mount('/web', StaticFiles(directory=WEB), name='web')
 
     # Yeni bir yerel API oturumu oluştur.
     @app.post('/v1/sessions', status_code=201, response_model=SessionCredentials)

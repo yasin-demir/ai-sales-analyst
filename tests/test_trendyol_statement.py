@@ -128,6 +128,35 @@ class StatementTests(unittest.TestCase):
         self.assertEqual(sale['date'], pd.Timestamp('2026-01-05'))
         self.assertEqual(sale['order_date'], pd.Timestamp('2026-01-04'))
 
+    def test_due_date_is_kept_for_every_row_without_time(self):
+        self.assertEqual(set(self.read().movements['due_date']), {pd.Timestamp('2026-01-01')})
+
+    def test_description_is_kept_except_for_sales_and_returns(self):
+        movements = self.read().movements
+        products = movements['kind'].isin(['sale', 'return'])
+        self.assertTrue(movements.loc[products, 'description'].isna().all())
+        self.assertEqual(set(movements.loc[~products, 'description']), {'açıklama'})
+
+    def test_unknown_row_keeps_its_description(self):
+        rows = ROWS + [row(datetime(2026, 3, 1), 'Yeni Bir Bedel', debit=7)]
+        self.assertEqual(self.read(rows).movements.iloc[-1]['description'], 'açıklama')
+
+    def test_statement_without_the_optional_columns_reads_the_same(self):
+        drop = [HEADER.index('Açıklama'), HEADER.index('Vade Tarihi')]
+        cut = lambda values: [value for index, value in enumerate(values) if index not in drop]  # noqa: E731
+        full, short = self.read(), self.read([cut(values) for values in ROWS], header=cut(HEADER))
+        added = ['due_date', 'description']
+        self.assertTrue(short.movements[added].isna().all().all())
+        pd.testing.assert_frame_equal(short.movements.drop(columns=added), full.movements.drop(columns=added))
+        self.assertEqual(short.totals, full.totals)
+
+    def test_unreadable_due_date_is_left_empty_and_the_file_is_accepted(self):
+        broken = list(ROWS[0])
+        broken[HEADER.index('Vade Tarihi')] = 'belirsiz'
+        movements = self.read([broken, *ROWS[1:]]).movements
+        self.assertTrue(pd.isna(movements.iloc[0]['due_date']))
+        self.assertEqual(len(movements), len(ROWS))
+
     def test_return_keeps_the_sale_day_for_return_rate_by_sale_month(self):
         refund = self.read().movements.iloc[2]
         self.assertEqual(refund['date'].month, 2)

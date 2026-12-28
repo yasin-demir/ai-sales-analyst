@@ -5,19 +5,23 @@ Girdi: run_tool_calls'ın bir para ölçüsü sonucu, onun v2 sonucu ve Trendyol
 
   hakediş     tek rakam + fiş: satış, iade, komisyon, kargo, diğer kesintiler (adlarıyla), sonu hakediş. Kıyas yok:
               soru "ne geçti", cevabın ikinci satırı "kâr değil" uyarısıdır.
+  toplam kesinti  satış ve iade dışındaki her kalem: tutar + önceki eşit dönem + kalemleri tek tek.
   kesintiler  komisyon, kargo, kupon, stopaj, mağaza kesintileri: tutar + önceki eşit dönem; komisyonda satışa
               oranı iki dönem için; ürüne bağlanabilenlerde ürün tablosu (ilk 5 + Diğer).
 
 Kapsam: tek dönem toplamı, iki dönem kıyası (önceki dönem yerine sorulan dönemle), ay ay seyir ve ürünlere göre
-sıralama (ürüne bağlanabilen kalemlerde) — 18 Aralık. Ürün ya da kategori süzgeçli toplam ve kıyas (ürüne
+sıralama (ürüne bağlanabilen kalemlerde — 18 Aralık; hakedişte 27 Aralık). Ürün ya da kategori süzgeçli toplam ve kıyas (ürüne
 bağlanabilen kalemlerde, 19 Aralık): yalnız o ürünlerin satırları; komisyon oranı yazılmaz.
 """
+import pandas as pd
+
 from .answer_selection import _aligned, _extremes, _full_months, _month_end, _previous, _span
 from .contracts_v2 import MAX_TABLE_ROWS, Selection, UnknownRows
 from .query_money import FILTER_COLUMNS, ITEM_LABELS, SPECS, _in, _rows, _value, unknown_rows
 
 OTHER = 'Diğer'
 RECEIPT = ('sales', 'returns', 'commission', 'shipping')  # fişte ayrı satır; gerisi "Diğer kesintiler"
+DEFAULT_LIMIT = 10  # sales_tools'un sayı söylenmeyince yazdığı sınır; hakedişte eksiye düşenleri keserdi
 PRODUCT_LINKED = ('commission', 'shipping', 'discounts')
 
 
@@ -46,8 +50,17 @@ def _receipt(rows, old=None):
     return table, rest
 
 
-def _product_table(rows, spec, limit=MAX_TABLE_ROWS):
-    by = rows.groupby('product')['amount'].sum().map(lambda amount: -amount if spec.cost else amount).round(2)
+def _deduction_table(rows, spec):
+    """Toplam kesintinin kalemleri, büyükten küçüğe; artı yazılır (gelir getiren kalem eksi olur)."""
+    items = rows.groupby('item')['amount'].sum().mul(-1 if spec.cost else 1).round(2)
+    items = items[items != 0].sort_values(ascending=False, kind='stable')
+    if items.empty:
+        return None
+    return {'type': 'deductions', 'rows': [{'label': str(item), 'amount': _number(value)} for item, value in items.items()]}
+
+
+def _product_table(rows, spec, limit=MAX_TABLE_ROWS, column='product'):
+    by = rows.groupby(column)['amount'].sum().map(lambda amount: -amount if spec.cost else amount).round(2)
     by = by[by != 0].sort_values(ascending=False, kind='stable')
     if by.empty:
         return None
@@ -92,21 +105,64 @@ def _trend(item, frame, spec, period, file):
 
 
 def _ranking(item, frame, spec, period, file):
-    """Ürünlere göre para kalemi: en büyük önce (ya da istenirse en küçük); tablo sorulan kadar, fazlası Diğer."""
-    request = item['request']
+    """Ürünlere (kategorilere) göre para kalemi: en büyük önce (ya da istenirse en küçük); tablo sorulan kadar, fazlası Diğer."""
+    request, column = item['request'], item['request']['group_by']
     rows = _in(_rows(frame, spec, True), period['start'], period['end'])
-    by = rows.groupby('product')['amount'].sum().map(lambda amount: -amount if spec.cost else amount).round(2)
+    by = rows.groupby(column)['amount'].sum().map(lambda amount: -amount if spec.cost else amount).round(2)
     by = by[by != 0]
     if by.empty:
         return None
     ascending = request.get('order') == 'asc'
-    by = by.rename_axis('product').reset_index().sort_values(['amount', 'product'], ascending=[ascending, True])
-    labels = list(by['product'][:request.get('limit') or len(by)])
+    by = by.rename_axis('label').reset_index().sort_values(['amount', 'label'], ascending=[ascending, True])
+    labels = list(by['label'][:request.get('limit') or len(by)])
     figures = [{'metric': item['metric'], 'label': str(label), 'value': _number(value)}
-               for label, value in zip(by['product'], by['amount']) if label in labels]
-    table = _product_table(rows.loc[rows['product'].isin(labels)], spec)
+               for label, value in zip(by['label'], by['amount']) if label in labels]
+    table = _product_table(rows.loc[rows[column].isin(labels)], spec, column=column)
     if table is not None and ascending:
         table['rows'] = sorted(table['rows'], key=lambda row: (row['products'] > 1, row['amount']))
+    return Selection.model_validate({
+        'kind': 'ranking', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
+        'answer': figures, 'table': table, 'chart': {'type': 'hbar', 'figures': figures},
+        'buttons': [{'action': 'pick_month'}]})
+
+
+def _unit_counts(rows, column='product'):
+    """Ürün (kategori) → adet (satır yoksa listede yok)."""
+    return rows.groupby(column)['quantity'].sum().round().astype(int)
+
+
+def _payout_ranking(item, frame, period, file):
+    """Ürünlere (kategorilere, 28 Aralık) göre hakediş: tabloda bütün ürünler, 'answer' ve grafikte sorulan kadarı. İadesi ve kesintisi dönemin
+    satışını geçen ürün eksidir. Hesaba geçen toplam ekstreden gelir; ürünlere dağıtılamayan kısım ayrıntıda."""
+    request, spec, column = item['request'], SPECS['payout'], item['request']['group_by']
+    linked = _in(_rows(frame, spec, True), period['start'], period['end'])
+    by = linked.groupby(column)['amount'].sum().round(2)
+    by = by[by != 0].rename_axis('label').reset_index().sort_values(['amount', 'label'], ascending=[False, True])
+    every = _rows(frame, spec, True)
+    later = every[(every['item'] == 'returns') & (every['date'] > pd.Timestamp(period['end']))
+                  & every['sale_date'].between(pd.Timestamp(period['start']), pd.Timestamp(period['end']))]
+    counts = {name: _unit_counts(rows, column) for name, rows in (
+        ('sold', linked[linked['item'] == 'sales']), ('returned', linked[linked['item'] == 'returns']),
+        ('returned_later', later))} if linked['quantity'].notna().any() else {}
+    asked = {'negative': by[by['amount'] < 0], 'positive': by[by['amount'] > 0]}.get(request.get('only'), by)
+    if asked.empty:
+        return None
+    if request.get('order') == 'asc' or request.get('only') == 'negative':
+        asked = asked.sort_values(['amount', 'label'])
+    limit = request.get('limit') or DEFAULT_LIMIT
+    asked = asked if limit == DEFAULT_LIMIT else asked[:limit]
+    figures = [{'metric': 'payout', 'label': str(label), 'value': _number(value)}
+               for label, value in zip(asked['label'], asked['amount'])]
+    store = _in(_rows(frame, spec, False), period['start'], period['end'])
+    items = store.groupby('item')['amount'].sum().round(2)
+    missing = [name for name in items.index if items[name] != 0 and name not in set(linked['item'])]
+    total = _value(store, spec)
+    table = {'type': 'payout_products', 'total': _number(total), 'other_items': missing,
+             'unassigned': _number(total - by['amount'].sum()),
+             'later_amount': _number(later.loc[later[column].isin(by['label']), 'amount'].abs().sum()),
+             'rows': [{'label': str(label), 'amount': _number(value),
+                       **{name: int(units.get(label, 0)) for name, units in counts.items()}}
+                      for label, value in zip(by['label'], by['amount'])]}
     return Selection.model_validate({
         'kind': 'ranking', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
         'answer': figures, 'table': table, 'chart': {'type': 'hbar', 'figures': figures},
@@ -123,6 +179,11 @@ def _filters(item):
     return found
 
 
+def _covered(frame, span):
+    """Ekstrede bu dönemin hiç satırı var mı: varsa aranan kalemin olmaması "kayıt yok" değil 0'dır (28 Aralık)."""
+    return not _in(_rows(frame, SPECS['payout'], False), span['start'], span['end']).empty
+
+
 def _filtered(item, frame, spec, file, filters):
     """Süzgeçli para kalemi: yalnız o ürünlerin (kategorinin) satırları; önceki eşit dönemle ya da sorulan dönemle.
     Birden çok ürün varsa ürün tablosu."""
@@ -130,25 +191,31 @@ def _filtered(item, frame, spec, file, filters):
     period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
     linked = _rows(frame, spec, True, filters)
     rows = _in(linked, period['start'], period['end'])
-    if rows.empty:
+    if rows.empty and not _covered(frame, period):
         return None
-    value = _value(rows, spec)
+    value = _value(rows, spec) if not rows.empty else 0
     fields = {'kind': 'total', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
               'answer': [{'metric': metric, 'value': _number(value)}],
               'scope': [{'field': field, 'labels': labels} for field, labels in filters.items()],
               'buttons': [{'action': 'pick_month'}]}
     if 'compare_to' in item:
         before = _span(item['compare_to']['start'], item['compare_to']['end'])
-    else:
-        before = _previous(period, file)
+    else:  # süzgeçli hakedişte de önceki dönem sorulmadan yazılmaz
+        before = _previous(period, file) if metric != 'payout' else None
+    if metric == 'payout':  # fiş yalnız bu ürünlerin kalemleriyle (28 Aralık)
+        old = _in(linked, before['start'], before['end']) if before is not None else None
+        table, other = _receipt(rows, old)
+        if table:
+            fields['table'] = {'type': 'receipt', 'rows': table, 'other_items': other}
     if before is not None:
         old = _in(linked, before['start'], before['end'])
-        if not old.empty:
-            fields['comparison'] = {'type': 'change', 'metric': metric, 'before': _number(_value(old, spec)),
+        if not old.empty or ('compare_to' in item and _covered(frame, before)):
+            fields['comparison'] = {'type': 'change', 'metric': metric,
+                                    'before': _number(_value(old, spec)) if not old.empty else 0,
                                     'after': _number(value), 'before_period': before, 'after_period': period}
         elif 'compare_to' in item:
-            return None  # sorulan önceki dönemde bu ürünlerde kalem yok: eski yol söyler
-    if rows['product'].nunique() > 1:
+            return None  # sorulan önceki dönem ekstrede yok: eski yol söyler
+    if not rows.empty and rows['product'].nunique() > 1 and metric != 'payout':
         table = _product_table(rows, spec)
         if table:
             fields['table'] = table
@@ -205,7 +272,8 @@ def select_money(item, v2_result, frame):
 def _estimated(selection, item, frame, spans):
     """'answer': gösterilen rakam ürün satırlarından ve tahmini; 'table': toplam ekstreden, yalnız dağılım tahmini."""
     spec, ranking = SPECS[item['metric']], selection.kind == 'ranking'
-    if item['metric'] not in PRODUCT_LINKED or not (ranking or selection.scope or selection.table):
+    linked = item['metric'] in PRODUCT_LINKED or (item['metric'] == 'payout' and (ranking or selection.scope))
+    if not linked or not (ranking or selection.scope or selection.table):
         return None
     filters = {scope.field: scope.labels for scope in selection.scope} or None
     rows = _rows(frame, spec, True, filters)
@@ -222,8 +290,8 @@ def _select_money(item, v2_result, frame):
     group = request.get('group_by')
     filters = _filters(item)
     if (v2_result is None or v2_result['coverage'] is None or v2_result['state'] != 'ok' or metric not in SPECS
-            or group not in (None, 'month', 'product') or request.get('breakdown')
-            or (request.get('filters') and (filters is None or group or metric not in PRODUCT_LINKED))
+            or group not in (None, 'month', 'product', 'category') or request.get('breakdown')
+            or (request.get('filters') and (filters is None or group or metric not in (*PRODUCT_LINKED, 'payout')))
             or ('compare_to' in request and group) or item['answer'].get('status') != 'ok' or frame is None):
         return None
     spec = SPECS[metric]
@@ -233,12 +301,14 @@ def _select_money(item, v2_result, frame):
     period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
     if group == 'month':
         return _trend(item, frame, spec, period, file)
-    if group == 'product':
+    if group and metric == 'payout':
+        return _payout_ranking(item, frame, period, file)
+    if group:
         return _ranking(item, frame, spec, period, file) if metric in PRODUCT_LINKED else None
     store = _in(_rows(frame, spec, False), period['start'], period['end'])
-    if store.empty:
+    if store.empty and (metric == 'payout' or not _covered(frame, period)):
         return None
-    value = _value(store, spec)
+    value = _value(store, spec) if not store.empty else 0  # ekstre var, bu kesinti yok
     fields = {'kind': 'total', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
               'answer': [{'metric': metric, 'value': _number(value)}]}
     if metric == 'payout' and 'compare_to' in request:
@@ -263,18 +333,22 @@ def _select_money(item, v2_result, frame):
         before = _previous(period, file)
     if before is not None:
         old = _in(_rows(frame, spec, False), before['start'], before['end'])
-        if not old.empty:
-            fields['comparison'] = {'type': 'change', 'metric': metric, 'before': _number(_value(old, spec)),
+        if not old.empty or ('compare_to' in request and _covered(frame, before)):
+            fields['comparison'] = {'type': 'change', 'metric': metric, 'before': _number(_value(old, spec)) if not old.empty else 0,
                                     'after': _number(value), 'before_period': before, 'after_period': period,
                                     **({'asked_period': asked} if asked else {})}
         elif 'compare_to' in request:
-            return None  # sorulan önceki dönemde bu kalem yok: eski yol söyler
+            return None  # sorulan önceki dönem ekstrede yok: eski yol söyler
         if 'comparison' in fields:
             if metric == 'commission':
                 now_sales, old_sales = _sales(frame, period), _sales(frame, before)
                 if now_sales > 0 and old_sales > 0:
                     fields['commission_rate'] = {'before': round(_value(old, spec) * 100 / old_sales, 1),
                                                  'after': round(value * 100 / now_sales, 1)}
+    if metric == 'deductions':
+        table = _deduction_table(store, spec)
+        if table:
+            fields['table'] = table
     if metric in PRODUCT_LINKED:
         table = _product_table(_in(_rows(frame, spec, True), period['start'], period['end']), spec)
         if table:

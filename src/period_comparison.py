@@ -13,6 +13,12 @@ def _per_currency(rows, key):
     return {row['currency']: row[key] for row in rows or () if row.get(key) is not None}
 
 
+def _returned_units(answer):
+    """İade adedi; dönemde iade yoksa 0, dosyada adet sütunu yoksa boş (fark hesaplanmaz)."""
+    counts = [row.get('quantity') for row in answer.get('products') or ()]
+    return {} if None in counts else {'adet': sum(counts)}
+
+
 # Araç adı → (ölçünün Türkçe adı, cevap sözlüğünden {birim: değer} okuyan fonksiyon).
 METRICS = {
     'get_total_sales': ('Satış tutarı', lambda answer: _per_currency(answer.get('sales_totals'), 'amount')),
@@ -21,6 +27,7 @@ METRICS = {
                        if answer.get('sales_quantity') is not None else {}),
     'get_order_count': ('Sipariş sayısı', lambda answer: {'sipariş': answer.get('order_count')}
                         if answer.get('order_count') is not None else {}),
+    'get_returns': ('İade adedi', _returned_units),
 }
 COUNT_UNITS = {'adet', 'sipariş'}
 

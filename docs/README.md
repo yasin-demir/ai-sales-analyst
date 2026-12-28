@@ -7,6 +7,7 @@ Belgeler Türkçedir; kod adları ve commit mesajları İngilizcedir.
 | Belge | Ne anlatır? |
 |---|---|
 | [Mimari](ARCHITECTURE.md) | Bir Türkçe soru cevaba nasıl dönüşür, hangi dosya ne iş yapar |
+| [Mimari çizimleri](ARCHITECTURE_DIAGRAMS.md) | Üç çizim: büyük resim, parçalar ve bir sorunun adım adım yolu |
 | [API akışı](FIRST_API_FLOW.md) | Yükleme, soru, genel bakış ve silme istekleri; Trendyol uçları |
 | [Yol haritası](ROADMAP.md) | Biten aşamalar, alınan kararlar, sıradaki adımlar |
 | [Yayın planı](PUBLIC_RELEASE_PLAN.md) | Gerçek kullanıcılara açılmadan önce yapılacaklar |

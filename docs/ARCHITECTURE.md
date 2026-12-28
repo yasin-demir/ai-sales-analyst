@@ -83,7 +83,7 @@ Tek bir araç vardır. Bilgi aracın adında değil, argument'lerinde taşınır
 
 | Argument | Zorunlu | Değerler | Görevi |
 |---|---|---|---|
-| `metric` | ✅ | `enum`, satış dosyasından: sales, units, profit, returns, orders, margin, avg_order_value, return_rate; Trendyol ekstresinden: payout, commission, shipping, discounts, tax, store_fees | Hangi ölçü |
+| `metric` | ✅ | `enum`, satış dosyasından: sales, units, profit, returns, orders, margin, avg_order_value, return_rate; Trendyol ekstresinden: payout, commission, shipping, discounts, tax, store_fees, deductions (toplam kesinti) | Hangi ölçü |
 | `period` | ✅ | 10 tipli form: relative_month, relative_day, date, month, year, year_to_date, range, last_n, same_days_last_month, unspecified | Hangi dönem |
 | `compare_to` | | `period` ile aynı form | Karşılaştırılan önceki dönem |
 | `group_by` | | `enum`: product, category, region, month | Sıralama veya aylık trend |

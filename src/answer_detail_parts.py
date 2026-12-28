@@ -10,7 +10,7 @@ Model yok; rakamlar seçimin kullandığı satırlardan aynı yardımcılarla he
 import pandas as pd
 
 from .answer_package import fmt
-from .answer_selection import (_change_table, _group_totals, _in, _margin_table, _product_table, _profit_table,
+from .answer_selection import (_change_table, _group_totals, _group_values, _in, _margin_table, _product_table, _profit_table,
                                _rate_rows, _returned_rows, _return_table, _sold)
 from .money_selection import _product_table as _money_product_table
 from .query_money import ITEM_LABELS, SPECS, _rows
@@ -87,11 +87,20 @@ def _list(sel, item, frame, unit, money):
     other = table.rows[-1].products if kind in ('products', 'profits', 'margins', 'returns', 'money_products') \
         else 0
     title = f'Diğer {other} ürün'
+    if kind in ('return_months', 'return_changes'):
+        return None  # kart hepsini gösteriyor
     if kind == 'products':
         rest = _rest(table, lambda n: _product_table(frame, period, n), DETAIL_ROWS)
         return rest and (title, [_product_line(r, unit) for r in rest])
     if kind == 'ranking':
         group = item['request']['group_by']
+        if item['metric'] == 'avg_order_value':  # sıra ortalamaya göre, satışa göre değil
+            by = _rate_rows(_in(frame, period['start'], period['end']), 'avg_order_value', group).rename_axis('label').reset_index()
+            ascending, shown = item['request'].get('order') == 'asc', len(table.rows)
+            by = by.sort_values(['rate', 'label'], ascending=[ascending, True]).iloc[shown:shown + DETAIL_ROWS]
+            return (not by.empty) and ('Sıranın devamı', [
+                f"{i}. {r['label']} · {_tl(r['rate'], unit)} · {_count(r['orders'])} sipariş"
+                for i, (_, r) in enumerate(by.iterrows(), shown + 1)])
         metric = 'units' if item['metric'] == 'units' else 'sales'
         totals = _group_totals(frame, period, group)
         ascending = item['request'].get('order', 'desc') == 'asc'
@@ -146,9 +155,20 @@ def _list(sel, item, frame, unit, money):
             + f" · {_tl(r['returned_sales'], unit)}" for r in rest])
     if kind == 'product_changes' and sel.group in (None, 'product') and sel.comparison is not None:
         change = sel.comparison.model_dump()
-        shown = len(table.rows)
-        rest = (_change_table(frame, change, shown + DETAIL_ROWS + 1) or {'rows': []})['rows'][shown:]
-        before, after = _span_name(change['before_period']), _span_name(change['after_period'])
+        shown, before, after = {row.label for row in table.rows}, _span_name(change['before_period']), _span_name(
+            change['after_period'])
+        if item['metric'] == 'orders':  # sıra ve rakam siparişle (28 Aralık)
+            both = _group_values(frame, change['before_period'], 'product')[['orders']].join(
+                _group_values(frame, change['after_period'], 'product')[['orders']], how='outer',
+                lsuffix='_before', rsuffix='_after').fillna(0).astype(int).rename_axis('label').reset_index()
+            both = both.assign(size=(both.orders_after - both.orders_before).abs())
+            both = both.loc[(both['size'] > 0) & ~both.label.isin(shown)].sort_values(
+                ['size', 'label'], ascending=[False, True]).head(DETAIL_ROWS)
+            return (not both.empty) and ('Diğer değişen ürünler', [
+                f'{r.label} · {before}: {_count(r.orders_before)} sipariş → {after}: {_count(r.orders_after)} sipariş'
+                for r in both.itertuples()])
+        rows = (_change_table(frame, change, len(shown) + DETAIL_ROWS + 1) or {'rows': []})['rows']
+        rest = [row for row in rows if row['label'] not in shown][:DETAIL_ROWS]
         return bool(rest) and ('Diğer değişen ürünler', [
             f"{r['label']} · {before}: {_count(r['before_units'])} tane, {_tl(r['before_sales'], unit)} → "
             f"{after}: {_count(r['after_units'])} tane, {_tl(r['after_sales'], unit)}" for r in rest])
@@ -168,15 +188,17 @@ def _list(sel, item, frame, unit, money):
                                                                row.units or [None] * len(row.values)))
             for row in table.rows[:DETAIL_ROWS]]
     if kind == 'receipt' and money is not None and table.other_items:
-        rows = _in(_rows(money, SPECS['payout'], False), period['start'], period['end'])
+        filters = {scope.field: scope.labels for scope in sel.scope}
+        rows = _in(_rows(money, SPECS['payout'], bool(filters), filters), period['start'], period['end'])
         items = rows.groupby('item')['amount'].sum()
         return 'Diğer kesintiler', [f"{ITEM_LABELS.get(name, name)} · {_tl(items[name], unit, True)}"
                                     for name in table.other_items if name in items.index]
     if kind == 'money_products' and money is not None and item['metric'] in SPECS:
         spec = SPECS[item['metric']]
         rows = _in(_rows(money, spec, True), period['start'], period['end'])
-        rest = _rest(table, lambda n: _money_product_table(rows, spec, n), DETAIL_ROWS)
-        return rest and (title, [f"{_name(r)} · {_tl(r['amount'], unit, True)}" for r in rest])
+        column = 'category' if item['request'].get('group_by') == 'category' else 'product'
+        rest = _rest(table, lambda n: _money_product_table(rows, spec, n, column), DETAIL_ROWS)
+        return rest and (title if column == 'product' else f'Diğer {other} kategori', [f"{_name(r)} · {_tl(r['amount'], unit, True)}" for r in rest])
     return None
 
 
@@ -227,6 +249,10 @@ def _calculation(sel, item, unit):
                     f'({_span_name(c.before_period.model_dump())}) = {"+" if diff > 0 else "−" if diff < 0 else ""}'
                     f'{points} puan.')
         money = metric in ('sales', 'profit')
+        if metric == 'returns':  # iade adedi, tutar değil
+            return (f'Fark: {_count(c.after)} iade ({_span_name(c.after_period.model_dump())}) − {_count(c.before)} iade '
+                    f'({_span_name(c.before_period.model_dump())}) = {"+" if diff > 0 else "−" if diff < 0 else ""}'
+                    f'{_count(abs(diff))}.')
         show = (lambda v: _tl(v, unit)) if money else (lambda v: fmt(metric, v, unit))
         return (f'Fark: {show(c.after)} ({_span_name(c.after_period.model_dump())}) − {show(c.before)} '
                 f'({_span_name(c.before_period.model_dump())}) = {"+" if diff > 0 else ""}{show(diff)}.')
@@ -235,6 +261,16 @@ def _calculation(sel, item, unit):
                          _tl(r.amount, unit, True) for i, r in enumerate(table.rows))
         total = sum(r.amount for r in table.rows)
         return (f'Satış − iadeler − kesintiler = hesabınıza geçen: {parts} = {_tl(total, unit, True)}.')
+    if table is not None and table.type == 'payout_products':
+        group = 'Kategori' if item['request'].get('group_by') == 'category' else 'Ürün'
+        assigned = round(sum(row.amount for row in table.rows), 2)
+        gap = table.unassigned
+        if abs(gap) < 0.5:
+            return f'{group}lerin toplamı hesabınıza geçen tutara eşit: {_tl(table.total, unit, True)}.'
+        names = [ITEM_LABELS.get(name, name) for name in table.other_items]
+        return (f'{group}lerin toplamı {_tl(assigned, unit, True)}, hesabınıza geçen {_tl(table.total, unit, True)}. '
+                f'Aradaki {_tl(gap, unit, True)} tek bir ürüne bağlanamadı'
+                + (f' (ör. {", ".join(names)}).' if names else '.'))
     if metric == 'margin' and sel.basis is not None and sel.basis.profit is not None:
         return (f'Kâr marjı = kâr ÷ iadelerden sonra kalan satış: {_tl(sel.basis.profit, unit)} ÷ '
                 f'{_tl(sel.basis.sales, unit)} = {_percent(value)}. Satış burada iadeler düşülmüş olduğu için '
@@ -249,6 +285,10 @@ def _calculation(sel, item, unit):
     if sel.kind == 'ranking' and metric == 'avg_order_value':
         return (f'Sipariş başına ortalama = satış ÷ sipariş sayısı, iadeler düşülmeden; her {group} kendi '
                 f'siparişlerine göre.')
+    if sel.kind == 'trend' and metric == 'returns':
+        return 'Her ayın iadesi o ay geri gelen ürünlerdir; satışı önceki bir ayda olabilir.'
+    if sel.kind == 'trend' and metric == 'avg_order_value':
+        return 'Sipariş başına ortalama = o ayın satışı ÷ sipariş sayısı, iadeler düşülmeden.'
     if sel.kind in ('ranking', 'trend') and metric in ('margin', 'return_rate'):
         each = f'her {group} kendi satışına göre' if sel.kind == 'ranking' else 'her ay kendi satışına göre'
         if metric == 'margin':

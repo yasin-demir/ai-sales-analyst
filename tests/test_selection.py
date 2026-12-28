@@ -112,14 +112,15 @@ class SelectionRuleTests(unittest.TestCase):
                              'has chart None')
 
     def test_buttons_are_one_or_two_and_distinct(self):
-        self.assert_rejected(self.variant(13, buttons=[]), 'at least 1')
+        self.assert_rejected(self.variant(13, buttons=[]), 'next step')
         self.assert_rejected(self.variant(13, buttons=[{'action': 'show_orders'}] * 2), 'distinct')
         many = [{'action': a} for a in ('show_orders', 'show_products', 'upload_file')]
         self.assertGreater(len(many), MAX_BUTTONS)
         self.assert_rejected(self.variant(13, buttons=many), 'at most 2')
 
     def test_button_period_belongs_to_period_actions(self):
-        self.assert_rejected(self.variant(3, buttons=[{'action': 'show_period'}]), 'show_period and compare')
+        self.assert_rejected(self.variant(3, buttons=[{'action': 'show_period'}]), 'show_period, compare and rate_ranking')
+        self.assert_rejected(self.variant(3, buttons=[{'action': 'rate_ranking'}]), 'show_period, compare and rate_ranking')
         self.assert_rejected(self.variant(84, buttons=[{'action': 'compare', 'period': EXPECTED[84]['period']}]),
                              'exactly for compare')
 

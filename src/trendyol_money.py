@@ -63,7 +63,8 @@ class StoreMoney:
 class ProductMoney:
     # Satır = ürün (barkod ya da model); sütunlar = PRODUCT_ITEMS, 'net', 'estimated' (net'in tahmini kısmı).
     products: pd.DataFrame
-    # Hareket düzeyi: group, date, item, amount, estimated. Cevapta ay ay açılım için.
+    # Hareket düzeyi: group, date, item, amount, estimated, source. Cevapta ay ay açılım için. source: satış ve iade
+    # satırında hareketin indeksi (adedi ve satış günü oradan bulunur), öbür kalemlerde boş.
     lines: pd.DataFrame
     # Kesin aylarda siparişlere bağlanamayan kargo faturası (eksi = siparişlere bağlanmamış gider).
     unassigned_shipping: float = 0.0
@@ -172,14 +173,14 @@ def product_money(movements, order_lines=None, start=None, end=None, by='product
     rows = rows[rows['group'].notna()]
     lines = []
 
-    def add(frame, item, amounts, estimated):
+    def add(frame, item, amounts, estimated, source=None):
         part = pd.DataFrame({'group': frame['group'], 'date': frame['date'], 'item': item,
-                             'amount': amounts, 'estimated': estimated})
+                             'amount': amounts, 'estimated': estimated, 'source': source})
         lines.append(part[part['amount'] != 0])
 
     sale, refund = rows[rows['kind'] == 'sale'], rows[rows['kind'] == 'return']
-    add(sale, 'sales', sale['amount'], False)
-    add(refund, 'returns', refund['amount'], False)
+    add(sale, 'sales', sale['amount'], False, sale.index)
+    add(refund, 'returns', refund['amount'], False, refund.index)
     discounts = movements[(keys == 'discounts') & group.notna()]
     add(discounts.assign(group=group[discounts.index]), 'discounts', discounts['amount'], False)
 
@@ -228,7 +229,7 @@ def product_money(movements, order_lines=None, start=None, end=None, by='product
         add(guess, 'shipping', shares.where(guess['kind'] == 'sale', 0.0), True)
         add(guess, 'return_shipping', shares.where(guess['kind'] == 'return', 0.0), True)
 
-    columns = ['group', 'date', 'item', 'amount', 'estimated']
+    columns = ['group', 'date', 'item', 'amount', 'estimated', 'source']
     lines = pd.concat(lines, ignore_index=True)[columns] if lines else pd.DataFrame(columns=columns)
     lines = _period(lines, start, end).reset_index(drop=True)
     lines['amount'] = lines['amount'].astype(float)

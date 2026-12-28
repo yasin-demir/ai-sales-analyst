@@ -6,10 +6,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import pandas as pd
+
 from eval import data
 from eval.golden import CALLS, _month, _transport
 from eval.golden_slots import EXPECTED, expected_selection
-from src.answer_selection import _alternative_compare, load_frame, select
+from src.answer_selection import _alternative_compare, _other_leader, load_frame, select
 from src.importing import ImportConfig
 from src.query_filters import resolve_filters
 from src.sales_tools import answer_with_tools
@@ -81,6 +83,7 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual((got.comparison.before, got.comparison.after, got.comparison.before_period.start),
                          (65890, 84570, '2026-10-01'))
         self.assertEqual((got.note.type, got.note.label, got.note.value), ('change_cause', 'Nevresim Takımı', 15600))
+        self.assertEqual((got.note.before, got.note.after), (3900, 19500))   # ürünün iki aydaki kendi satışı
         self.assertEqual([(n.label, n.value) for n in got.hidden_notes], [('Çaydanlık', -720), ('Duvar Saati', -300)])
         self.assertEqual((got.standing, got.returned.units, got.returned.sales), ('best', 11, 4500))
         self.assertEqual([b.action for b in got.buttons], ['show_loss_products'])
@@ -120,6 +123,13 @@ class SelectorTests(unittest.TestCase):
         got = self.selection({'metric': 'sales', 'period': {'type': 'date', 'month': 11, 'day': 18}})
         self.assertEqual(len(got.table.rows), 5)  # 5 ürün: "Diğer" yok
         self.assertIsNone(got.returned)
+
+    def test_a_month_names_the_products_inside_other(self):
+        table = self.selection({'metric': 'sales', 'period': _month(1)}).table
+        self.assertEqual((len(table.rows), table.rows[-1].products, len(table.others)), (6, 5, 5))
+        self.assertEqual(sum(row.sales for row in table.others), table.rows[-1].sales)
+        self.assertEqual(sum(row.returned_units for row in table.others), table.rows[-1].returned_units)
+        self.assertLessEqual(table.others[0].sales, table.rows[-2].sales)
 
     def test_return_rate_uses_the_tool_rate_previous_month_and_returned_products(self):
         got = self.selection({'metric': 'return_rate', 'period': _month(1)})
@@ -303,6 +313,33 @@ class GroupedSelectorTests(_ScopedCase):
         self.assertEqual((got.kind, got.table.metric, got.answer[0].label, got.answer[0].value),
                          ('breakdown', 'margin', 'Aydınlatma', 19.1))
         self.assertEqual(got.table.rows[0].values[2], None)  # Ağustos kayıt yok
+
+
+class OtherLeaderTests(unittest.TestCase):
+    """Sıralamada "Adette ise … önde": yalnızca öbür ölçüde gerçekten tek başına önde olan varsa."""
+
+    def leader(self, metric, *products):
+        frame = pd.DataFrame([{'date': pd.Timestamp('2026-11-05'), 'product': label, 'quantity': units, 'sales': sales}
+                              for label, units, sales in products])
+        first = max(products, key=lambda row: row[2 if metric == 'sales' else 1])[0]
+        return _other_leader({'metric': metric, 'request': {'group_by': 'product'}}, frame,
+                             {'start': '2026-11-01', 'end': '2026-11-30'}, first)
+
+    def test_a_product_that_leads_alone_is_named(self):
+        self.assertEqual(self.leader('sales', ('Bot', 20, 38000.0), ('Terlik', 21, 7350.0)),
+                         {'metric': 'units', 'value': 21, 'label': 'Terlik'})
+        self.assertEqual(self.leader('units', ('Bot', 20, 38000.0), ('Terlik', 21, 7350.0)),
+                         {'metric': 'sales', 'value': 38000, 'label': 'Bot'})
+
+    def test_a_tie_with_the_first_product_is_not_a_lead(self):
+        self.assertIsNone(self.leader('sales', ('Kışlık Bot', 20, 38000.0), ('Ev Terliği', 20, 7000.0)))
+        self.assertIsNone(self.leader('units', ('Bot', 20, 7000.0), ('Terlik', 21, 7000.0)))
+
+    def test_a_tie_between_two_other_products_is_not_a_lead(self):
+        self.assertIsNone(self.leader('sales', ('Bot', 10, 38000.0), ('Terlik', 20, 7000.0), ('Çanta', 20, 9000.0)))
+
+    def test_amounts_equal_to_the_cent_are_a_tie(self):
+        self.assertIsNone(self.leader('units', ('Bot', 3, 0.3), ('Terlik', 2, 0.1 + 0.2)))
 
 
 class AlternativeCompareTests(unittest.TestCase):

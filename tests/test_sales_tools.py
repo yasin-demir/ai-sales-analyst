@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 from src.cli import main as cli_main
 from src.importing import ImportConfig
-from src.sales_tools import (GROUP_BY, METRICS, answer_with_tools, build_payload, choose_tools, parse_tool_calls,
-                              tool_schemas)
+from src.sales_tools import (CALL_AGAIN, GROUP_BY, METRICS, NOT_CALCULATED, _invented, answer_with_tools,
+                             build_payload, choose_tools, parse_tool_calls, tool_schemas)
 
 
 TODAY = date(2026, 11, 15)
@@ -141,6 +141,53 @@ class RetryTests(unittest.TestCase):
         sent, run = self.ask(self.GOOD)
         run()
         self.assertEqual(len(sent), 1)
+
+
+class InventedAnswerTests(unittest.TestCase):
+    """27 Aralık 2026: model araç çağırmadan uydurma bir tablo yazdı ve tablo ekrana çıktı."""
+    TABLE = model_reply(content='İşte satışlarınız:\n\n| Ay | Adet |\n|---|---|\n| Haziran 2025 | 1.000 |')
+    GOOD = model_reply(('sales', {'period': {'type': 'month', 'month': 11}}))
+
+    def ask(self, *replies, question='Son 6 ayın aylık satışı', history=()):
+        sent = []
+
+        def transport(payload):
+            sent.append(payload['messages'])
+            return replies[len(sent) - 1]
+        return choose_tools(question, transport=transport, history=history), sent
+
+    def test_second_request_carries_the_earlier_questions_but_not_their_calls(self):
+        """Eski çağrılar da gidince model onları kopyalıyordu: satış sorulurken adet."""
+        history = [{'question': 'Ay ay kaç ürün sattım?', 'reply': 'Sonuç kullanıcıya gösterildi.',
+                    'calls': [{'metric': 'units', 'period': {'type': 'unspecified'}, 'group_by': 'month'}]}]
+        choice, sent = self.ask(self.TABLE, self.GOOD, question='Kasım satışım', history=history)
+        self.assertEqual(choice['calls'], [{'metric': 'sales', 'period': {'type': 'month', 'month': 11}}])
+        self.assertEqual([message['role'] for message in sent[1]], ['system', 'user', 'system'])
+        self.assertEqual(sent[1][-1]['content'], CALL_AGAIN.format(earlier='Ay ay kaç ürün sattım?'))
+
+    def test_second_invented_or_broken_reply_gives_no_number(self):
+        broken = model_reply(('sales', '{"period": {"type": "month"'))
+        for replies in ((self.TABLE, self.TABLE), (self.TABLE, broken), (broken, self.TABLE)):
+            with self.subTest(replies=replies):
+                choice, sent = self.ask(*replies, self.GOOD)
+                self.assertEqual(choice, {'calls': [], 'text': NOT_CALCULATED})
+                self.assertEqual(len(sent), 2)
+
+    def test_reason_given_the_second_time_is_kept(self):
+        reason = 'İptal oranını hesaplayamıyorum: dosyanızda iptal edilen siparişler yok.'
+        self.assertEqual(self.ask(self.TABLE, model_reply(content=reason))[0], {'calls': [], 'text': reason})
+
+    def test_texts_that_look_like_a_calculated_answer(self):
+        question = 'Son 6 ayın aylık satışı'
+        for text in ('Kasım ayında 24 ürün sattınız.', 'Satışınız 1.400 TL.', 'İade oranınız %5.', '2025 adet sattınız.',
+                     'Aylık satışınız yukarıdaki gibidir.', 'Son 6 ayın satışı ekranda gösterildi.',
+                     'Kasım satışınız hesaplandı.', 'Size gösterilen sonuç budur.', 'İşte son 6 ayın trendi!', '| Ay | Satış |'):
+            with self.subTest(text=text):
+                self.assertTrue(_invented(question, text))
+        for text in ('', 'Hangi dönemi soruyorsunuz?', "2025 Kasım'ı mı, 2026 Kasım'ı mı soruyorsunuz?",
+                     'Son 6 ay için tahmin yapamıyorum: dosyanızda yalnızca geçmiş satışlar var.'):
+            with self.subTest(text=text):
+                self.assertFalse(_invented(question, text))
 
 
 class QuestionCountTests(unittest.TestCase):

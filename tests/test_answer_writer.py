@@ -3,10 +3,13 @@
 Altın vakalarda metin ve düğmeler ALTIN_CEVAPLAR.md ile birebir aynı olmalı. Ekler (Kasım'da, Ekim'e, Kasım'ı) ünlü
 uyumu ve sert ünsüz kuralından gelir.
 """
+import copy
 from datetime import date
 from pathlib import Path
 import tempfile
 import unittest
+
+import pandas as pd
 
 import pandas as pd
 
@@ -33,6 +36,48 @@ def _item(call):
                           'end': f"2026-{p['end']['month']:02d}-{p['end']['day']:02d}"}
         item.update(period=span(call['period']), compare_to=span(call['compare_to']))
     return item
+
+
+class TrendReturnsTests(unittest.TestCase):
+    """İadeler son ayın yönünü değiştiriyorsa "toparlandınız" denmez; iki fark birlikte söylenir (27 Aralık)."""
+
+    def line(self, metric, october, november):
+        """october/november: (satılan, iade edilen). Eylül 184 adet, 83.550 TL."""
+        selection = copy.deepcopy(EXPECTED[31])
+        figures = [dict(figure, metric=metric) for figure in selection['answer']]
+        rows = selection['table']['rows']
+        for i, row in enumerate(rows):
+            figures[i]['value'] = row[metric]
+        for i, (sold, back) in ((-2, october), (-1, november)):
+            rows[i].update({metric: sold, f'returned_{metric}': back})
+            figures[i]['value'] = sold
+        known = [f for f in figures if f['value'] is not None]
+        value, (before, last) = (lambda f: f['value']), [f['value'] for f in known[-2:]]
+        selection['comparison'] = {
+            'type': 'extremes', 'highest': max(known, key=value)['label'], 'lowest': min(known, key=value)['label'],
+            'last_direction': 'up' if last > before else 'down' if last < before else 'flat'}
+        selection.update(answer=figures, chart={'type': 'line', 'figures': figures})
+        return write(Selection.model_validate(selection), {}, TODAY)['text'].split('\n')[1]
+
+    def test_more_sold_but_less_left(self):
+        self.assertEqual(self.line('sales', (30000, 5000), (35000, 13000)),
+                         "Kasım'da Ekim'den 5.000 TL fazla sattınız, ama iadeler düşülünce 3.000 TL geridesiniz.")
+        self.assertEqual(self.line('units', (30, 5), (40, 20)),
+                         "Kasım'da Ekim'den 10 ürün fazla sattınız, ama iadeler düşülünce 5 ürün geridesiniz.")
+
+    def test_less_sold_but_more_left(self):
+        self.assertEqual(self.line('sales', (35000, 13000), (30000, 5000)),
+                         "Kasım'da Ekim'den 5.000 TL az sattınız, ama iadeler düşülünce 3.000 TL öndesiniz.")
+
+    def test_one_side_hardly_changes(self):
+        self.assertEqual(self.line('sales', (30000, 5000), (35000, 10000)),
+                         "Kasım'da Ekim'den 5.000 TL fazla sattınız, ama iadeler düşülünce iki ay hemen hemen aynı.")
+        self.assertEqual(self.line('sales', (30000, 0), (30000, 9000)),
+                         "Kasım'da Ekim'le hemen hemen aynı sattınız, ama iadeler düşülünce 9.000 TL geridesiniz.")
+
+    def test_same_direction_keeps_the_short_sentence(self):
+        self.assertEqual(self.line('sales', (30000, 5000), (40000, 6000)),
+                         "Ekim'de bir düşüş vardı, Kasım'da 10.000 TL artışla toparlandınız.")
 
 
 class SuffixTests(unittest.TestCase):
@@ -169,7 +214,7 @@ class OtherShapeTests(unittest.TestCase):
         self.assertEqual(write(sel, {'request': {}}, TODAY)['text'].splitlines(), [
             '18 Kasım Çarşamba 6 siparişte 8 ürün sattınız: 2.800 TL.',
             'Normal bir gün; genelde günde 1.300–3.300 TL satıyorsunuz.',
-            '2 ürün iade edildi; elinizde 2.600 TL kaldı.',
+            '2 ürün iade edildi; iadeler düşülünce satışınız 2.600 TL.',
             'Ürün 1 · 1 adet · 700 TL', 'Ürün 2 · 1 adet · 600 TL', 'Ürün 3 · 1 adet · 500 TL',
             'Ürün 4 · 1 adet · 400 TL', 'Ürün 5 · 1 adet · 300 TL', "Diğer 3 ürün · 3 adet, 2'si iade · 300 TL",
             'Satış · 8 adet · 2.800 TL', 'İade · 2 adet · −200 TL', 'Kalan · 6 adet · 2.600 TL'])
@@ -178,7 +223,8 @@ class OtherShapeTests(unittest.TestCase):
         sel = self.selection(kind='total', state='ok', period=NOV, answer=[{'metric': 'sales', 'value': 84570}],
                              comparison={'type': 'change', 'metric': 'sales', 'before': 65890, 'after': 84570,
                                          'before_period': OCT, 'after_period': NOV},
-                             note={'type': 'change_cause', 'label': 'Nevresim Takımı', 'value': 15600},
+                             note={'type': 'change_cause', 'label': 'Nevresim Takımı', 'value': 15600,
+                                   'before': 3900, 'after': 19500},
                              hidden_notes=[{'type': 'loss', 'label': 'Çaydanlık', 'value': -720}],
                              table={'type': 'products', 'rows': [{'label': 'Nevresim Takımı', 'units': 15,
                                                                   'sales': 19500},
@@ -188,8 +234,9 @@ class OtherShapeTests(unittest.TestCase):
         written = write(sel, {'request': {}}, TODAY)
         self.assertEqual(written['text'].splitlines()[:3], [
             "Kasım'da 188 ürün sattınız: 84.570 TL; dosyanızdaki en iyi ay.",
-            "Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: 15.600 TL.",
-            '11 ürün iade edildi; elinizde 80.070 TL kaldı.'])
+            "Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: "
+            "Ekim'de 3.900 TL, Kasım'da 19.500 TL.",
+            '11 ürün iade edildi; iadeler düşülünce satışınız 80.070 TL.'])
         self.assertEqual(written['hidden'], ["Çaydanlık Kasım'da size 720 TL zarar ettirdi."])
 
     def test_small_change_is_almost_the_same_and_counts_change_in_their_unit(self):
@@ -239,6 +286,11 @@ class OtherShapeTests(unittest.TestCase):
         none = sel.model_copy(update={'returned': None, 'table': None, 'comparison': None})
         self.assertEqual(write(none, {'request': {}}, TODAY)['text'],
                          "Kasım'da sattığınız 188 üründen hiçbiri geri gelmedi.")
+
+    def test_one_in_every_is_said_only_when_close_to_the_real_rate(self):
+        from src.answer_writer import _one_in_every
+        self.assertEqual([_one_in_every(*pair) for pair in ((24, 8), (848, 184), (188, 11), (4, 2))], [3, 5, 17, 2])
+        self.assertEqual([_one_in_every(*pair) for pair in ((5, 3), (5, 2), (7, 2), (3, 3), (13, 1))], [None] * 5)
 
     def test_possessive_suffix_on_numbers(self):
         from src.answer_writer import possessive
@@ -353,7 +405,7 @@ class SlotAnswerTests(unittest.TestCase):
         result = self.answer({'metric': 'orders', 'period': _month(1), 'group_by': 'region'}, present=True)
         lines = result['text'].split('\n')
         self.assertEqual(lines[0], "Kasım'da en çok sipariş gelen şehir Bursa oldu: 27 sipariş, 46 ürün, 24.460 TL.")
-        self.assertEqual(lines[1:3], ["Bu ürünlerin 2'si iade edildi; elinizde 24.080 TL kaldı.",
+        self.assertEqual(lines[1:3], ["Bu ürünlerin 2'si iade edildi; iadeler düşülünce satışı 24.080 TL.",
                                       "1. Bursa · 27 sipariş · 46 adet, 2'si iade · 24.460 TL · kalan 24.080 TL"])
 
     def test_returns_count_gives_amount_previous_month_and_the_list(self):
@@ -363,6 +415,22 @@ class SlotAnswerTests(unittest.TestCase):
                           "En çok iade tutarı Döküm Tava: 13 taneden 2'si, 1.900 TL."])
         self.assertEqual(result['selection']['table']['type'], 'returns')
         self.assertEqual(result['buttons'], ['Ay ay iade oranı'])
+
+    def test_returns_comparison_gives_both_counts_and_amounts(self):
+        call = {'metric': 'returns', 'period': _month(1), 'compare_to': _month(2)}
+        result = self.answer(call, present=True)
+        lines = result['text'].split('\n')
+        self.assertEqual(lines[0], "Kasım'da iadeleriniz arttı: Ekim'de 7 ürün geri geldi, Kasım'da 11.")
+        self.assertRegex(lines[1], r"^İade edilen ürünlerin tutarı Ekim'de [\d.]+ TL, Kasım'da 4\.500 TL\.$")
+        self.assertEqual((result['selection']['kind'], result['selection']['table']['type']), ('comparison', 'returns'))
+        first = lambda **change: self.answer({**call, **change}, present=True)['text'].split('\n')  # noqa: E731
+        self.assertEqual(first(period=_month(0), compare_to=_month(1))[0],  # 8 günlük Aralık, Kasım'ın ilk 8 günüyle
+                         "1–8 Aralık'ta iadeleriniz azaldı: 1–8 Kasım'da 6 ürün geri geldi, 1–8 Aralık'ta 2.")
+        self.assertEqual(first(filters={'product': ['Vazo']}), [
+            "Kasım'da Vazo ürününde iadeleriniz arttı: Ekim'de hiç iade yoktu, Kasım'da 3 ürün geri geldi.",
+            'Vazo · 22 satılan · 3 iade · 780 TL'])
+        self.assertEqual(first(filters={'product': ['Nevresim Takımı']}),
+                         ["Kasım'da Nevresim Takımı ürününde hiç iade gelmedi; Ekim'de de iade yoktu."])
 
     def test_single_product_trend_names_the_product_and_keeps_file_gaps(self):
         result = self.answer({'metric': 'sales', 'period': {'type': 'unspecified'}, 'group_by': 'month',
@@ -409,16 +477,18 @@ class SlotAnswerTests(unittest.TestCase):
         cases = [
             ({'metric': 'sales', 'period': month, 'filters': {'region': ['Ankara']}},
              ["Kasım'da Ankara'da 30 ürün sattınız: 13.050 TL.",
-              "Ekim'den 3.300 TL fazla; satışı en çok artan ürün Masa Lambası: 2.700 TL.",
-              'Bir Masa Lambası iade edildi; elinizde 12.600 TL kaldı.']),
+              "Ekim'den 3.300 TL fazla; satışı en çok artan ürün Masa Lambası: "
+              "Ekim'de 1.350 TL, Kasım'da 4.050 TL.",
+              'Bir Masa Lambası iade edildi; iadeler düşülünce satışınız 12.600 TL.']),
             ({'metric': 'sales', 'period': month, 'filters': {'region': ['İstanbul', 'Ankara']}},
              ["Kasım'da İstanbul ve Ankara'da 72 ürün sattınız: 31.440 TL."]),
             ({'metric': 'sales', 'period': month, 'filters': {'product': ['Avize', 'Vazo']}},
              ["Kasım'da Avize ve Vazo ürünlerinden 25 adet sattınız: 12.320 TL.",
-              "Ekim'den 6.720 TL az; satışı en çok düşen ürün Avize: 8.800 TL."]),
+              "Ekim'den 6.720 TL az; satışı en çok düşen ürün Avize: "
+              "Ekim'de 15.400 TL, Kasım'da 6.600 TL."]),
             ({'metric': 'units', 'period': month, 'filters': {'product': ['Kahve Fincanı']}},
              ["Kasım'da Kahve Fincanı ürününden 31 adet sattınız: 3.720 TL.", "Ekim'den 19 adet az.",
-              '2 Kahve Fincanı iade edildi; elinizde 3.480 TL kaldı.']),
+              '2 Kahve Fincanı iade edildi; iadeler düşülünce satışınız 3.480 TL.']),
             ({'metric': 'orders', 'period': month, 'filters': {'region': ['Ankara']}},
              ["Kasım'da Ankara'dan 17 sipariş aldınız: 30 ürün, 13.050 TL.", "Ekim'den 5 sipariş az."]),
             ({'metric': 'orders', 'period': month, 'filters': {'product': ['Masa Lambası']}},
@@ -502,6 +572,73 @@ class SlotAnswerTests(unittest.TestCase):
         self.assertIn('Ağustos · kayıt yok', monthly['text'])
         self.assertIn('İade oranı = iade edilen adet ÷ satılan adet', monthly['details'])
 
+    def test_a_rarely_sold_product_does_not_lead_the_return_rates(self):
+        """28 Aralık: 2 satışın 1'i dönünce %50 yazıp başa geçiyordu. En az 10 adet satılanlar sıralanır (Avize de 3 adet)."""
+        full, call = self.path, {'metric': 'return_rate', 'period': _month(1), 'group_by': 'product'}
+        frame = pd.read_csv(full, encoding='utf-8-sig')
+        names = data.COLUMNS
+        row = frame.loc[frame[names['quantity']] > 0].iloc[0]
+        rare = pd.DataFrame([{**row, names['date']: '2026-11-10', names['order_id']: order, names['product']: 'Nadir',
+                              names['quantity']: quantity, names['sales']: quantity * 100}
+                             for order, quantity in (('N1', 2), ('N1', -1))])
+        self.addCleanup(lambda: self.__dict__.pop('path', None))
+        self.path = full.with_name('nadir.csv')
+        pd.concat([frame, rare]).to_csv(self.path, index=False, encoding='utf-8-sig')
+        result = self.answer(call, present=True)
+        self.assertEqual(result['text'].splitlines()[:2], [
+            "Kasım'da iade oranı en yüksek ürününüz Döküm Tava: %15,4; 13 taneden 2'si geri geldi.",
+            '10 adetten az satılan 2 ürün sıraya girmedi: az satışta tek bir iade oranı çok yükseltir.'])
+        self.assertNotIn('Nadir', result['text'])
+
+    def test_too_few_sales_rank_the_returned_units_instead_of_the_rates(self):
+        """28 Aralık: hiçbir ürün 10 adet satılmayınca '1 taneden 1'i, %100' başa geçiyordu. En az iki ürün gerekir."""
+        names, call = data.COLUMNS, {'metric': 'return_rate', 'period': _month(1), 'group_by': 'product'}
+        row = pd.read_csv(self.path, encoding='utf-8-sig').iloc[0]
+        folder = self.path.parent
+        self.addCleanup(lambda: self.__dict__.pop('path', None))
+
+        def ask(name, *sales, call=call):
+            self.path = folder / f'{name}.csv'
+            pd.DataFrame([{**row, names['date']: day, names['order_id']: order, names['product']: product,
+                           names['quantity']: quantity, names['sales']: quantity * 100}
+                          for day, order, product, quantity in sales]).to_csv(self.path, index=False, encoding='utf-8-sig')
+            return self.answer(call, present=True)
+        few = [('2026-11-01', 'N1', 'Tek', 1), ('2026-11-20', 'N1', 'Tek', -1),
+               ('2026-11-03', 'N2', 'Bot', 5), ('2026-11-21', 'N2', 'Bot', -3), ('2026-12-01', 'N9', 'Bot', 1)]
+        year = [('2026-10-02', 'E1', 'Bot', 20), ('2026-10-03', 'E2', 'Terlik', 20)]
+        lead = "Kasım'da iade oranlarını karşılaştıracak kadar satış yok: "
+        most = "En çok geri gelen ürün Bot: 5 taneden 3'ü geri geldi."
+        result = ask('az', *few, *year)
+        self.assertEqual(result['text'].splitlines()[:2], [lead + 'hiçbir ürününüz 10 adet satılmadı.', most])
+        self.assertNotIn('%', result['text'])
+        self.assertEqual(result['buttons'], ["2026'da iade oranı en yüksek ürünler hangileri?", 'Ay ay iade oranı'])
+        self.assertEqual(result['button_specs'][0]['period'], {'start': '2026-10-02', 'end': '2026-12-01'})
+        one = ask('bir', *few, ('2026-11-04', 'N3', 'Terlik', 10))
+        self.assertEqual(one['text'].splitlines()[:2], [lead + 'yalnızca bir ürününüz en az 10 adet satıldı.', most])
+        self.assertEqual(one['buttons'], ['Ay ay iade oranı'])  # yılda da karşılaştırılacak ikinci ürün yok
+        two = ask('iki', *few, ('2026-11-04', 'N3', 'Terlik', 10), ('2026-11-05', 'N4', 'Çanta', 10),
+                  ('2026-11-22', 'N4', 'Çanta', -1))
+        self.assertIn("iade oranı en yüksek ürününüz Çanta: %10; 10 taneden 1'i geri geldi.", two['text'])
+        none = ask('yok', ('2026-11-02', 'N1', 'Tek', 1), ('2026-11-30', 'N2', 'Bot', 5))
+        self.assertIn('sattıklarınızdan hiç iade gelmedi.', none['text'].splitlines()[0])
+
+    def test_profit_and_loss_makers_in_one_question_make_one_answer(self):
+        """'Kasımda kâr ettim mi, zarar eden ürünüm var mı?' (28 Aralık): iki çağrı, tek kâr cevabı."""
+        def ask(month, **filters):
+            total = {'metric': 'profit', 'period': _month(month), **filters}
+            calls = [total, {**total, 'group_by': 'product', 'only': 'negative'}]
+            answers = [answer_with_tools('q', self.path, self.config, data.TODAY, transport=_transport(order),
+                                         returns_rule=data.RETURN_RULE, present=True) for order in (calls, calls[::-1])]
+            self.assertEqual(answers[0]['text'], answers[1]['text'])
+            return answers[0]
+        result = ask(1)
+        self.assertEqual(result['text'].splitlines()[:3], [
+            "Kasım'da 11.855 TL kâr ettiniz; Ekim'de 8.215 TL kâr etmiştiniz.",
+            'İki ürün zarar ettiriyor: Çaydanlık her satışta 40 TL, Duvar Saati 25 TL.',
+            'Çaydanlık · 18 adet · −720 TL'])
+        self.assertEqual(result['buttons'], ['Zarar eden ürünleri göster'])
+        self.assertIn('\nZarar eden ürününüz yok.\n', ask(1, filters={'product': ['Nevresim Takımı', 'Avize']})['text'])
+
     def test_two_metrics_in_one_question_make_one_answer(self):
         """Eval #2 ve #55: aynı dönemin iki ölçüsü tek cevapta; sıra çağrı sırasından bağımsız."""
         month = _month(1)
@@ -509,7 +646,7 @@ class SlotAnswerTests(unittest.TestCase):
             ([{'metric': 'sales', 'period': _month(0)}, {'metric': 'profit', 'period': _month(0)}],
              ["1–8 Aralık'ta 48 ürün sattınız: 16.930 TL; 2.860 TL kâr ettiniz.",
               '1–8 Kasım\'a göre satışınız 5.790 TL az, kârınız 635 TL fazla.',
-              '2 Kahve Fincanı iade edildi; elinizde 16.690 TL kaldı.',
+              '2 Kahve Fincanı iade edildi; iadeler düşülünce satışınız 16.690 TL.',
               'Bir ürün zarar ettiriyor: Çaydanlık her satışta 40 TL.',
               'Döküm Tava · 4 adet · 3.800 TL'],
              ['Zarar eden ürünleri göster']),
@@ -565,7 +702,7 @@ class SlotAnswerTests(unittest.TestCase):
         result = self.answer({'metric': 'sales', 'period': {'type': 'year_to_date'}}, present=True)
         self.assertEqual(result['text'].splitlines()[:3], [
             "1 Haziran 2026 – 8 Aralık 2026'da 924 ürün sattınız: 392.880 TL.",
-            '42 ürün iade edildi; elinizde 377.440 TL kaldı.',
+            '42 ürün iade edildi; iadeler düşülünce satışınız 377.440 TL.',
             "Dosyanız 1 Haziran 2026'da başlıyor ve Ağustos için kayıt yok; bu sonuç yalnızca kaydı olan aylardan "
             'hesaplandı.'])
         self.assertEqual(result['selection']['note']['outside_file'],

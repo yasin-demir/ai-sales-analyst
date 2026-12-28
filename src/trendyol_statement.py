@@ -14,22 +14,26 @@ Ortak biçim (bir satır = bir hareket):
   product_code  barkod (aynı satırlarda; yoksa None)
   order_date    siparişin günü (iade oranını satışın ayına yazmak için; yoksa NaT)
   source_label  ekstredeki Fiş Türü, değiştirilmeden
+  due_date      ekstredeki Vade Tarihi (saatsiz gün); sütun yoksa ya da tarih okunamıyorsa NaT
+  description   ekstredeki Açıklama; satış ve iadede None (orada yalnızca ürün adı var), sütun yoksa None
 
 Kararlar (kullanıcıyla, 14 Aralık 2026):
   - Stopaj 'tax': eline geçen paradan düşer, kâr hesabında gider değildir (yıl sonunda vergiden düşülür).
   - Tanınmayan ya da seyrek türler 'other': hesaba girer, ayrı listelenir. Yeni bir tür de buraya düşer ve
     `unknown_labels` ile bildirilir.
+  - Excel okunduktan sonra silinir (24 Aralık); due_date ve description sonradan gerekebileceği için saklanır, bugün
+    hiçbir hesap kullanmaz.
 """
 from dataclasses import dataclass, field
 import pandas as pd
 
-from .excel_sheets import SheetError, day, find_sheet, number, text as _text
+from .excel_sheets import SheetError, day, find_sheet, number, optional_columns, text as _text
 from .importing import normalized
 
 
 PLATFORM = 'trendyol'
 COLUMNS = ('date', 'platform', 'kind', 'fee_type', 'amount', 'order_id', 'product_code', 'order_date',
-           'source_label')
+           'source_label', 'due_date', 'description')
 KINDS = ('sale', 'return', 'discount', 'fee', 'tax', 'payout', 'other')
 FEE_TYPES = ('commission', 'shipping', 'service', 'advertising', 'penalty', 'international')
 
@@ -43,6 +47,8 @@ HEADERS = {
     'product_code': 'Barkod',
     'order_date': 'Sipariş Tarihi',
 }
+# Varsa okunur; eksikliği ya da bozuk değeri dosyayı geri çevirmez.
+OPTIONAL_HEADERS = {'due_date': 'Vade Tarihi', 'description': 'Açıklama'}
 
 # Fiş Türü → (kind, fee_type), ekstrede yazıldığı gibi. Eşleme `normalized` ile yapılır (harf, Türkçe karakter ve
 # tire duyarsız). 'AZ-' önekli türler Azerbaycan satışlarının bedelleridir → international.
@@ -166,6 +172,14 @@ def _day(value, row_number, header, required):
     return parsed
 
 
+def _optional_day(value):
+    """İsteğe bağlı tarih hücresi → saatsiz Timestamp; boş ya da tarih değilse NaT."""
+    try:
+        return day(value)
+    except ValueError:
+        return pd.NaT
+
+
 def read_statement(path):
     """Trendyol Cari Hesap Ekstresi (.xlsx) → Statement (movements tablosu + bilinmeyen türler)."""
     try:
@@ -174,10 +188,12 @@ def read_statement(path):
     except SheetError as error:
         raise StatementError(str(error)) from None
     position = {field_name: columns[header] for field_name, header in HEADERS.items()}
+    found = optional_columns(raw, header_index, OPTIONAL_HEADERS.values())
+    optional = {field_name: found[header] for field_name, header in OPTIONAL_HEADERS.items() if header in found}
 
     rows, unknown = [], []
     for offset, values in enumerate(raw.iloc[header_index + 1:].itertuples(index=False), start=header_index + 2):
-        cells = {field_name: values[index] for field_name, index in position.items()}
+        cells = {field_name: values[index] for field_name, index in {**position, **optional}.items()}
         label = _text(cells['label'])
         if label is None:
             if any(_text(value) for value in values):
@@ -198,12 +214,15 @@ def read_statement(path):
             'product_code': _text(cells['product_code']),
             'order_date': _day(cells['order_date'], offset, HEADERS['order_date'], required=False),
             'source_label': label,
+            'due_date': _optional_day(cells.get('due_date')),
+            'description': None if kind in ('sale', 'return') else _text(cells.get('description')),
         })
     if not rows:
         raise StatementError('Ekstrede hiç hareket satırı yok.')
     movements = pd.DataFrame(rows, columns=list(COLUMNS))
     movements['date'] = pd.to_datetime(movements['date'])
     movements['order_date'] = pd.to_datetime(movements['order_date'])
+    movements['due_date'] = pd.to_datetime(movements['due_date'])
     return Statement(movements=movements, sheet=sheet_name, unknown_labels=unknown,
                      totals=file_totals(raw, header_index, position))
 

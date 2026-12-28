@@ -108,6 +108,18 @@ class FilterResolutionTests(_SalesFile):
         self.assertIn('birden fazla ürün ile eşleşiyor', str(raised.exception))
         self.assertIn('“Masa Lambası”', str(raised.exception))
 
+    def test_plural_and_locative_names_find_the_category(self):
+        path = self.write('ayakkabi.csv', [('2026-11-02', 'S1', 'Lina Çizme Siyah', 'Çizme', 'Ankara', 1, 100, 10),
+                                           ('2026-11-03', 'S2', 'Mira Çizme Taba', 'Çizme', 'Ankara', 1, 50, 5),
+                                           ('2026-11-04', 'S3', 'Ev Terliği', 'Terlik', 'Ankara', 1, 50, 5)])
+        for name, asked, label in (('product', 'çizmeler', 'Çizme'), ('product', 'çizmelerde', 'Çizme'),
+                                   ('category', 'Çizmeler', 'Çizme'), ('product', 'çizmede', 'Çizme'),
+                                   ('product', 'terliklerin', 'Terlik')):
+            with self.subTest(asked=asked, name=name):
+                config, applied = resolve_filters(path, self.config, {name: [asked]})
+                self.assertEqual(list(config.row_filters.values()), [[label]])
+                self.assertEqual(applied[0]['field'], 'category')
+
     def test_unmapped_dimension_is_reported(self):
         config = type(self.config)(**{**self.config.payload(),
                                       'mapping': {k: v for k, v in self.config.mapping.items() if k != 'region'}})

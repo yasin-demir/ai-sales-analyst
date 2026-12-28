@@ -209,11 +209,13 @@ class LateOrdersTests(QuestionCase):
     def test_the_month_with_most_returns_is_not_named_when_the_unfinished_month_leads(self):
         monthly = {'metric': 'returns', 'period': {'type': 'unspecified'}, 'group_by': 'month'}
         self.fill(self.amounts, returned=datetime(2026, 3, 5))
-        text = self.ask('q', monthly)['text']
-        self.assertIn('Dönem toplamı: 1 adet iade, 100 TL.', text)
-        self.assertNotIn('En çok iade gelen ay', text)
+        self.assertEqual(self.ask('q', monthly)['text'].splitlines(), [
+            "Ocak–Şubat'ta hiç iade gelmedi.",
+            'Mart henüz 10 günlük, listede yok; şimdiye kadar 1 iade geldi.'])
         self.fill(self.amounts, returned=datetime(2026, 2, 5))
-        self.assertIn('En çok iade gelen ay: Şubat 2026 (1 adet).', self.ask('q', monthly)['text'])
+        text = self.ask('q', monthly)['text']
+        self.assertIn("En çok iade Şubat'ta geldi: 1 ürün; en az Ocak'ta: hiç gelmedi.", text)
+        self.assertIn('listede yok; şimdiye kadar iade gelmedi.', text)
 
     def test_orders_and_returns_in_one_question_each_keep_their_own_days(self):
         self.now = datetime(2026, 3, 13, 12, tzinfo=timezone.utc)
@@ -287,7 +289,7 @@ class LateOrdersTests(QuestionCase):
         self.assertEqual(self.pair('orders', MARCH)['text'].splitlines(), [
             "1–10 Mart'ta 9 sipariş aldınız: 9 ürün, 850 TL.",
             "1–10 Şubat'a göre 1 sipariş az aldınız, satışınız 1.150 TL az.",
-            'Bir Vazo iade edildi; elinizde 750 TL kaldı.',
+            'Bir Vazo iade edildi; iadeler düşülünce satışınız 750 TL.',
             '4–10 Mart siparişlerinin bir kısmı ekstrenize henüz geçmemiş olabilir; bu rakamlar artabilir.'])
         self.assertEqual(self.pair('orders', FEBRUARY)['text'].splitlines()[0], "Şubat'ta 28 sipariş aldınız: 28 ürün, 5.600 TL.")
         day = {'type': 'relative_day', 'days_ago': 1}
@@ -363,7 +365,8 @@ class LateOrdersTests(QuestionCase):
             calls = [{'metric': name, 'period': MARCH} for name in ('sales', metric)]
             answer = answer_with_tools('q', tables.path, tables.config, self.now.date(), present=True,
                                        choice={'calls': calls, 'text': ''}, returns_rule={'method': 'negative_quantity'})
-            self.assertIn('Dayanak', answer['text'])
+            self.assertIn('10 ürün sattınız', answer['text'])  # 28 Aralık: burada da eski uzun rapor yok
+            self.assertNotIn('Dayanak', answer['text'])
             self.assertNotIn('selections', answer)
         answer = answer_with_tools('q', tables.path, tables.config, self.now.date(), present=True,
                                    choice={'calls': [{'metric': 'sales', 'period': {'type': 'unspecified'}}], 'text': ''},

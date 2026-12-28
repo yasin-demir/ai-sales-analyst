@@ -26,6 +26,39 @@ Gerçek verilerle deneyince örnek dosyalarda hiç görmediğim sorunlar çıkt�
 2. Python dönemi gerçek tarihlere çevirir, dosyayı okur ve hesaplar.
 3. Cevabın metnini, tablosunu ve grafiğinin rakamlarını da Python yazar.
 
+Örnek: Ayşe adında bir satıcı "Ekimde elime ne kadar geçti?" diye soruyor (rakam örnektir; telefon ekranı henüz yazılmadı).
+
+```mermaid
+flowchart TB
+    ask["<b>1 · Ayşe'nin telefonu</b><br/>Ayşe soruyu yazar"]
+    subgraph checkrow[" "]
+        direction LR
+        check["<b>2 · Bizim sunucu</b><br/>Token geçerli mi, bakar"] -.- sessions[("Oturumlar")]
+    end
+    choose["<b>3 · Model servisi</b><br/>Gerekli hesabı seçer"]
+    subgraph calcrow[" "]
+        direction LR
+        calc["<b>4 · Bizim sunucu</b><br/>Seçimi doğrular, hesaplar"] -.- rows[("Ayşe'nin satırları")]
+    end
+    show["<b>5 · Ayşe'nin telefonu</b><br/>Ayşe cevabı görür"]
+
+    ask -->|"soru + token"| checkrow
+    checkrow -->|"soru + tool şeması"| choose
+    choose -->|"seçim: hakediş, ekim (tool call)"| calcrow
+    calcrow -->|"cevap: 60.000 TL"| show
+
+    classDef person fill:#efefef,stroke:#5e5e5e,color:#2c2c2c
+    classDef ours fill:#e1f5ee,stroke:#0f6e56,color:#04342c
+    classDef external fill:#eeedfe,stroke:#534ab7,color:#26215c
+    class ask,show person
+    class check,calc,sessions,rows ours
+    class choose external
+    style checkrow fill:#f7fbf9,stroke:#b9d9cd
+    style calcrow fill:#f7fbf9,stroke:#b9d9cd
+```
+
+[Diğer çizimler](docs/ARCHITECTURE_DIAGRAMS.md): büyük resim ve parçalar.
+
 Dosyanın satırları modele hiçbir zaman gönderilmez. Dönem eksikse ya da dosyada olmayan bir ürün sorulursa sistem tahmin yürütmez, kullanıcıya sorar. Ayrıntısı [mimari belgesinde](docs/ARCHITECTURE.md).
 
 ## Kurulum
@@ -51,7 +84,7 @@ Yerel API iki dosyayı alır: **cari hesap ekstresi** ve **ürün listesi**. Sü
 - **Kontroller:** ekstrenin toplamı hesaplanan tablolarla karşılaştırılır, tanınmayan satırlar kullanıcıya söylenir.
 - **Sınırlar:** ekstrede ürün maliyeti ve müşterinin şehri yok; bu yüzden kâr ve şehir soruları cevaplanmaz, nedeni yazılır.
 
-API'yi `python -m src.api` başlatır; yalnızca kendi bilgisayarınızda (`127.0.0.1`) çalışır. Sunucu açıkken istekler `http://127.0.0.1:8000/docs` adresinden denenebilir. İstekler ve cevap alanları [ilk API akışında](docs/FIRST_API_FLOW.md#trendyol-dosyaları) anlatılır. Web arayüzü henüz yok.
+API'yi `python -m src.api` başlatır; yalnızca kendi bilgisayarınızda (`127.0.0.1`) çalışır. Sunucu açıkken istekler `http://127.0.0.1:8000/docs` adresinden denenebilir. İstekler ve cevap alanları [ilk API akışında](docs/FIRST_API_FLOW.md#trendyol-dosyaları) anlatılır. Web arayüzünün ilk parçası soru ekranıdır (`http://127.0.0.1:8000/`); dosya yükleme ekranı henüz yok. Ekranı uydurma verili bir mağazayla denemek için: `python -m tools.question_screen`.
 
 ## Komut satırından soru sorma
 

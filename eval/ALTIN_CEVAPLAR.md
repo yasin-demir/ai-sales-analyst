@@ -56,7 +56,7 @@ notu cevapta yok (ayrıntıda ve dosya yüklenirken bir kez). "İki katından fa
 ```text
 Dün, 7 Aralık Pazartesi, 4 sipariş aldınız: 9 ürün, 1.530 TL.
 Normal bir gün; genelde günde 3–4 sipariş alıyorsunuz.
-Bir Kahve Fincanı iade edildi; elinizde 1.410 TL kaldı.
+Bir Kahve Fincanı iade edildi; iadeler düşülünce satışınız 1.410 TL.
 Vazo · 3 adet · 780 TL
 Kahve Fincanı · 5 adet, 1'i iade · 600 TL
 Çerçeve · 1 adet · 150 TL

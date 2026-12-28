@@ -32,7 +32,7 @@ Düğme   1–2 tane: cevabın doğal devamı.
 - **Hüküm önce.** Hüküm verinin kendisinden çıkar, Python hesaplar: arttı / azaldı, normal aralığın içinde mi
   dışında mı (son 28 günün ortadaki yarısı), dosyadaki en iyi / en kötü ay mı. Veriden çıkmayan yorum yazılmaz.
 - **Satış = aldığınız siparişler**, iadeler düşülmeden. İade ayrı bir cümledir: "188 üründen 11'i iade geldi,
-  elinizde 80.070 TL kaldı." Aynı dönem için her cevapta aynı satış rakamı görünür; hakediş fişi de bu satışla
+  iadeler düşülünce satışınız 80.070 TL." Aynı dönem için her cevapta aynı satış rakamı görünür; hakediş fişi de bu satışla
   başlar.
 - **Satış tutarı yazan her cevap iadelerden sonra kalanı da yazar** (22 Aralık kararı): toplamda, kıyasın
   iki döneminde, sıralamanın birincisinde ve satırlarında, aylık gidişte. İade yoksa yazılmaz. İade, satıldığı
@@ -64,7 +64,7 @@ yazarsa satıcı bunu fark etmez.
 ### Görsel seçimi (Python, soru türüne göre)
 
 Ürün tablosu fiş gibi biter: **Satış** (iadeler düşülmeden), iade varsa **İade** ve **Kalan**. Kalan, metindeki
-"elinizde … kaldı" ile aynı rakamdır; tablo iadeler düşülmemiş bir toplamla bitmez (17 Aralık: kullanıcı
+"iadeler düşülünce satışınız …" ile aynı rakamdır; tablo iadeler düşülmemiş bir toplamla bitmez (17 Aralık: kullanıcı
 "Toplam 84.570 TL"yi iadeler hiç düşülmemiş gibi okudu).
 
 | Soru | Görsel |
@@ -97,8 +97,8 @@ Python adayları TL etkisiyle puanlar, en yükseği yazılır. Eşik: değişim 
 
 ```text
 Kasım'da 188 ürün sattınız: 84.570 TL; dosyanızdaki en iyi ay.
-Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: 15.600 TL.
-11 ürün iade edildi; elinizde 80.070 TL kaldı.
+Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: Ekim'de 3.900 TL, Kasım'da 19.500 TL.
+11 ürün iade edildi; iadeler düşülünce satışınız 80.070 TL.
 ```
 Görsel: ürünlere göre yatay çubuk (TL), etikette adet
 
@@ -141,7 +141,7 @@ Düğme: `Kasım'da en çok satan ürünler`
 ```text
 Dün, 7 Aralık Pazartesi, 4 siparişte 9 ürün sattınız: 1.530 TL.
 Normal bir gün; genelde günde 1.200–4.100 TL satıyorsunuz.
-Bir Kahve Fincanı iade edildi; elinizde 1.410 TL kaldı.
+Bir Kahve Fincanı iade edildi; iadeler düşülünce satışınız 1.410 TL.
 ```
 Görsel: o günün ürün tablosu
 
@@ -161,7 +161,7 @@ Düğme: `Son 7 günde en çok satanlar`
 ```text
 Dün, 7 Aralık Pazartesi, 4 sipariş aldınız: 9 ürün, 1.530 TL.
 Normal bir gün; genelde günde 3–4 sipariş alıyorsunuz.
-Bir Kahve Fincanı iade edildi; elinizde 1.410 TL kaldı.
+Bir Kahve Fincanı iade edildi; iadeler düşülünce satışınız 1.410 TL.
 ```
 Görsel: 2b'deki ürün tablosu.
 
@@ -210,10 +210,11 @@ Düğme: `Tüm ürünleri göster`, `Nevresim Takımı'nın aylık satışı`
 ```text
 Kasım'da 4 ürününüzün satışı Ekim'e göre düştü.
 Satışı en çok düşen ürün Avize: 7 yerine 3 tane sattınız, 8.800 TL az.
-Yine de toplam satışınız Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: 15.600 TL.
+Yine de toplam satışınız Ekim'den 18.680 TL fazla; satışı en çok artan ürün Nevresim Takımı: Ekim'de 3.900 TL, Kasım'da 19.500 TL.
 Kasım'da 84.570 TL sattınız; iadelerden sonra 80.070 TL kaldı.
 ```
-Ürün adına ek gelmez ("Avize'de" yerine "ürün Avize:"). Toplam liste ile aynı yöndeyse: "Toplam satışınız da Ekim'den
+Düşenlerden bu ay hiç satılmayan varsa ilk satır onu da söyler: "18 ürününüzün satışı Ekim'e göre düştü; 17'si
+Kasım'da hiç satılmadı." Ürün adına ek gelmez ("Avize'de" yerine "ürün Avize:"). Toplam liste ile aynı yöndeyse: "Toplam satışınız da Ekim'den
 … az." Model bu soruda sort_by=drop yazar (artanlar: rise); yön ve "yalnızca düşenler" süzgecini kod kurar.
 Görsel: önce → sonra
 
@@ -224,7 +225,7 @@ Görsel: önce → sonra
 | Duvar Saati | 16 adet · 6.080 TL | 13 adet · 4.940 TL | −1.140 TL |
 | Çaydanlık | 20 adet · 12.000 TL | 19 adet · 11.400 TL | −600 TL |
 
-Düğme: `Avize'nin aylık satışı`
+Düğme: yok. "Ürünlere göre göster" kıyası unutup dönemin en çok satanlarını açıyordu (27 Aralık).
 
 ### 7. Masa Lambası ürününden bu ay ne kadar sattım? (#37) — tek ürün
 
@@ -353,7 +354,7 @@ Düğme: `Kasım'da en çok iade gelen ürünler`
 
 ```text
 Kasım'da Trendyol 12.010,50 TL komisyon kesti; Ekim'de 9.154,50 TL kesmişti.
-Artış oran değişikliğinden değil: oran iki dönemde de %14,2, sadece daha çok sattınız.
+Komisyon oranı Ekim'de %13,9 idi, şimdi %14,2; artışın çoğu daha çok satmanızdan geliyor.
 ```
 Oran = ekstredeki komisyon ÷ ekstredeki satış. %15 değil %14,2: iade edilen ürünün komisyonu geri geliyor.
 Tablonun sonunda Toplam · 12.010,50 TL (ürünlere dağılan tutar metindekiyle aynıysa).
