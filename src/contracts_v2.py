@@ -20,7 +20,8 @@ from .contracts import ContractModel, ISODate, Month, Number, Text
 # sales_tools'taki listelerle aynı olmalı (test_contracts_v2 bunu denetler). Buradan içe aktarılmıyor: sales_tools
 # bu dosyayı kullanıyor, döngü olmasın.
 QueryMetric = Literal['sales', 'units', 'profit', 'returns', 'orders', 'margin', 'avg_order_value', 'return_rate',
-                      'payout', 'commission', 'shipping', 'discounts', 'tax', 'store_fees']
+                      'payout', 'commission', 'shipping', 'discounts', 'tax', 'store_fees',
+                      'deductions']
 PeriodType = Literal['relative_month', 'relative_day', 'date', 'month', 'year', 'year_to_date', 'range', 'last_n',
                      'same_days_last_month', 'unspecified']
 GroupBy = Literal['product', 'category', 'region', 'month']
@@ -249,7 +250,7 @@ def significant(metric, before, after):
 
 
 ButtonAction = Literal['show_orders', 'show_products', 'show_loss_products', 'show_changed_products',
-                       'pick_month', 'show_period', 'compare', 'upload_file', 'monthly_rate']
+                       'pick_month', 'show_period', 'compare', 'upload_file', 'monthly_rate', 'rate_ranking']
 MAX_BUTTONS = 2
 
 
@@ -336,6 +337,8 @@ class ChangeCause(ContractModel):
     type: Literal['change_cause']
     label: Text
     value: Number  # değişime katkı (eksi ya da artı)
+    before: Number | None = None  # ürünün iki dönemdeki kendi rakamı: cümle artışı toplamla karıştırmasın (27 Aralık)
+    after: Number | None = None
 
 
 Comparison = Annotated[Change | TypicalRange | Extremes, Field(discriminator='type')]
@@ -361,8 +364,8 @@ class Button(ContractModel):
 
     @model_validator(mode='after')
     def consistent(self):
-        if (self.period is not None) != (self.action in ('show_period', 'compare')):
-            raise ValueError('period is given exactly for show_period and compare.')
+        if (self.period is not None) != (self.action in ('show_period', 'compare', 'rate_ranking')):
+            raise ValueError('period is given exactly for show_period, compare and rate_ranking.')
         if (self.compare_to is not None) != (self.action == 'compare'):
             raise ValueError('compare_to is given exactly for compare.')
         return self
@@ -385,14 +388,21 @@ class TableRow(ContractModel):
 
 class ProductTable(ContractModel):
     """Sayı ve tutar cevabının altındaki tablo (17 Aralık 2026 kalıbı): dönemde satılan ürünler, tutara göre sıralı.
-    Web'de bir gün için tablo, daha uzun dönem için yatay çubuk olarak çizilir; veri aynıdır."""
+    Web'de bir gün için tablo, daha uzun dönem için yatay çubuk olarak çizilir; veri aynıdır.
+    others: "Diğer" satırının topladığı ürünler, tek tek ve aynı sırayla (27 Aralık); ekran isteyince açar."""
     type: Literal['products']
     rows: Annotated[list[TableRow], Field(min_length=1, max_length=MAX_TABLE_ROWS)]
+    others: list[TableRow] = []
 
     @model_validator(mode='after')
     def other_last(self):
         if any(row.products > 1 for row in self.rows[:-1]):
             raise ValueError('Only the last row gathers other products.')
+        last = self.rows[-1]
+        if self.others and (len(self.others), sum(row.units for row in self.others),
+                            sum(row.returned_units for row in self.others)) != (
+                last.products, last.units, last.returned_units):
+            raise ValueError('The other products add up to the last row.')
         return self
 
 
@@ -474,7 +484,7 @@ class RateChangeTable(ContractModel):
     only: tek yön soruldu ('marjı düşen kategoriler'); tablo yalnız o yöndekiler, en çok değişen önce. O yönde grup
     yoksa tablo bütün grupları gösterir, metin "hiçbirinde düşmedi" der."""
     type: Literal['rate_changes']
-    metric: Literal['margin', 'return_rate']
+    metric: Literal['margin', 'return_rate', 'avg_order_value']
     group: Literal['product', 'category', 'region']
     rows: Annotated[list[RateChangeRow], Field(min_length=1, max_length=MAX_TABLE_ROWS)]
     rose: Annotated[int, Field(ge=0)]
@@ -515,6 +525,36 @@ class ReturnTable(ContractModel):
         return self
 
 
+class ReturnMonthRow(ContractModel):
+    """Aylık iade tablosunda bir ay; ekstrede hiç kaydı olmayan ayda ikisi de boş."""
+    label: Month
+    returned_units: Annotated[int, Field(ge=0)] | None
+    returned_sales: Number | None
+
+
+class ReturnMonthTable(ContractModel):
+    """Ay ay iade (28 Aralık 2026): tam aylarda geri gelen adet ve tutar, geldikleri güne göre."""
+    type: Literal['return_months']
+    rows: Annotated[list[ReturnMonthRow], Field(min_length=2)]
+
+
+class ReturnChangeRow(ContractModel):
+    """İade kıyasında bir ürün (kategori, şehir): iki dönemde geri gelen adet."""
+    label: Text
+    before: Annotated[int, Field(ge=0)]
+    after: Annotated[int, Field(ge=0)]
+
+
+class ReturnChangeTable(ContractModel):
+    """Gruplu iade kıyası (28 Aralık 2026): adedi değişenler, değişimin büyüklüğüne göre. rose / fell: iadesi artan /
+    azalan grup sayısı (tablo en fazla 6'sını gösterir)."""
+    type: Literal['return_changes']
+    group: Literal['product', 'category', 'region']
+    rows: Annotated[list[ReturnChangeRow], Field(min_length=1, max_length=MAX_TABLE_ROWS)]
+    rose: Annotated[int, Field(ge=0)]
+    fell: Annotated[int, Field(ge=0)]
+
+
 class ProfitRow(ContractModel):
     """Kâr tablosunda bir ürün: iadeler düşüldükten sonra elde kalan adet ve kâr (eksi = zarar)."""
     label: Text
@@ -548,8 +588,8 @@ class MoneyRow(ContractModel):
 
 class MoneyTable(ContractModel):
     """Para cevabının tablosu (17 Aralık 2026 kalıbı). receipt: hakediş fişi (kalemler, sonu hakediş);
-    products: kesintinin ürünlere göre dağılımı, ilk 5 + Diğer."""
-    type: Literal['receipt', 'money_products']
+    products: kesintinin ürünlere göre dağılımı, ilk 5 + Diğer; deductions: toplam kesintinin kalemleri (artı yazılır)."""
+    type: Literal['receipt', 'money_products', 'deductions']
     rows: Annotated[list[MoneyRow], Field(min_length=1)]
     other_items: list[Text] = []  # fişte "Diğer kesintiler" satırının topladığı kalemler (tax, discounts…)
 
@@ -559,6 +599,39 @@ class MoneyTable(ContractModel):
             raise ValueError('Only the last row gathers other products.')
         if self.type == 'money_products' and len(self.rows) > MAX_TABLE_ROWS:
             raise ValueError(f'A product table has at most {MAX_TABLE_ROWS} rows.')
+        return self
+
+
+class PayoutRow(ContractModel):
+    """Bir ürünün hesaba bıraktığı tutar (eksi olabilir) ve dönemdeki adetleri, işlem gününe göre. returned: dönemde
+    gelen iade (satışı önceki dönemde olabilir); returned_later: dönemde satılıp dönemden sonra iade edilen. Tabloda
+    adet yoksa üçü de None."""
+    label: Text
+    amount: Number
+    sold: Annotated[int, Field(ge=0)] | None = None
+    returned: Annotated[int, Field(ge=0)] | None = None
+    returned_later: Annotated[int, Field(ge=0)] | None = None
+
+
+class PayoutTable(ContractModel):
+    """Ürünlere göre hakediş (27 Aralık 2026): dönemde hareketi olan bütün ürünler, en çok bırakandan eksiye düşene.
+    total: hesaba geçen tutar (ekstre) = ürünlerin toplamı + unassigned (ürüne bağlanamayan kesintiler); other_items
+    bunlardan ürünlerde hiç bulunmayan kalemlerin adları (tax, service…). later_amount: dönemde satılıp sonradan iade
+    edilenlerin tutarı (artı)."""
+    type: Literal['payout_products']
+    rows: Annotated[list[PayoutRow], Field(min_length=1)]
+    total: Number
+    unassigned: Number
+    later_amount: Number = 0
+    other_items: list[Text] = []
+
+    @model_validator(mode='after')
+    def one_by_one(self):
+        amounts = [row.amount for row in self.rows]
+        if amounts != sorted(amounts, reverse=True):
+            raise ValueError('A payout table lists products largest first.')
+        if abs(sum(amounts) + self.unassigned - self.total) >= 0.01:
+            raise ValueError('Products and the unassigned part add up to the total.')
         return self
 
 
@@ -612,10 +685,12 @@ class ChangeRow(ContractModel):
 class ChangeTable(ContractModel):
     """Kıyas cevabının altındaki tablo (17 Aralık 2026 kalıbı): farkı en çok yapan ürünler (gruplu kıyasta
     kategoriler ya da şehirler), farka göre.
-    total: iki dönemin tüm ürünleriyle toplamı (metin "48 ürün sattınız: 16.930 TL" bunu yazar)."""
+    total: iki dönemin tüm ürünleriyle toplamı (metin "48 ürün sattınız: 16.930 TL" bunu yazar).
+    others: gruplu kıyasta rows'a sığmayan değişen gruplar, aynı sırayla (27 Aralık); ekran isteyince açar."""
     type: Literal['product_changes']
     rows: Annotated[list[ChangeRow], Field(min_length=1, max_length=MAX_TABLE_ROWS - 1)]
     total: ChangeRow
+    others: list[ChangeRow] = []
 
 
 class Returned(ContractModel):
@@ -652,8 +727,8 @@ class Selection(ContractModel):
     note: Note | None = None
     hidden_notes: list[Note] = []
     chart: Chart | None = None
-    table: (ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | ProfitTable | MoneyTable | MarginTable
-            | BreakdownTable | RateChangeTable | ProfitChangeTable | None) = None
+    table: (ProductTable | ChangeTable | RankTable | MonthTable | ReturnTable | ProfitTable | MoneyTable | PayoutTable | MarginTable
+            | BreakdownTable | RateChangeTable | ProfitChangeTable | ReturnMonthTable | ReturnChangeTable | None) = None
     commission_rate: RatePair | None = None
     returned: Returned | None = None
     before_returned: Returned | None = None  # kıyasta önceki dönemin iadeleri (22 Aralık)
@@ -676,11 +751,23 @@ class Selection(ContractModel):
     # tahmini; None kesin. unknown_rows: rakamı değiştirebilecek tanınmayan satırlar.
     estimated: Literal['answer', 'table'] | None = None
     unknown_rows: UnknownRows | None = None
-    buttons: Annotated[list[Button], Field(min_length=1, max_length=MAX_BUTTONS)]
+    # İade oranı sıralamasına girmeyen, az satılmış grup sayısı (28 Aralık).
+    too_few: Annotated[int, Field(ge=1)] | None = None
+    # İade oranı sorulup oran yerine iade adedi sıralandıysa (28 Aralık): yeterince satılan grup sayısı, 0 ya da 1.
+    enough_sold: Literal[0, 1] | None = None
+    # Ortalama sipariş tutarı sıralamasında dönemdeki bütün grupların sayısı: liste hepsini göstermiyorsa "en düşük" denmez.
+    # Hakediş fişindeki satış (ekstre günü), sipariş gününe göre satışı tutmuyor mu: cevap nedenini söyler.
+    sales_day_differs: bool = False
+    # Aylık iade gidişinde bitmemiş ayda şimdiye kadar gelen adet: listede olmayan iadeler gizli kalmasın.
+    unfinished_returns: Annotated[int, Field(ge=0)] | None = None
+    ranked_from: Annotated[int, Field(ge=1)] | None = None
+    buttons: Annotated[list[Button], Field(max_length=MAX_BUTTONS)]
 
     @model_validator(mode='after')
     def consistent(self):
         kind, state, answer = self.kind, self.state, self.answer
+        if self.enough_sold is not None and not (state == 'ok' and kind == 'ranking' and answer[0].metric == 'returns'):
+            raise ValueError('Too few sales for rates belongs to a ranking of returns.')
         if self.standing is not None and not (state == 'ok' and kind in ('count', 'total')):
             raise ValueError('Standing belongs to a count or total answer.')
         if self.returned is not None and not (
@@ -689,9 +776,9 @@ class Selection(ContractModel):
             raise ValueError('Returns belong to an answer that states sales or returns.')
         if self.before_returned is not None and not (state == 'ok' and kind == 'comparison'):
             raise ValueError('Returns of the previous period belong to a comparison.')
-        table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',),
-                      'returns': ('ratio', 'total', 'ranking', 'comparison'), 'margins': ('ratio', 'ranking'), 'profits': ('total', 'ranking'), 'receipt': ('total',),
-                      'money_products': ('total', 'ranking'), 'breakdown': ('breakdown',),
+        table_kind = {'product_changes': ('comparison',), 'ranking': ('ranking',), 'months': ('trend',), 'return_months': ('trend',), 'return_changes': ('comparison',),
+                      'returns': ('ratio', 'total', 'ranking', 'comparison'), 'margins': ('ratio', 'ranking'), 'profits': ('total', 'ranking'), 'receipt': ('total',), 'deductions': ('total',),
+                      'money_products': ('total', 'ranking'), 'payout_products': ('ranking',), 'breakdown': ('breakdown',),
                       'rate_changes': ('comparison',), 'profit_changes': ('comparison',)}.get(
             self.table.type, ('count', 'total')) if self.table is not None else None
         if self.table is not None and not (state == 'ok' and kind in table_kind):
@@ -780,6 +867,9 @@ class Selection(ContractModel):
             expected = 'bars'  # kıyas yok; aylık seride eksik ay görünsün
         if (self.chart.type if self.chart else None) != expected:
             raise ValueError(f'A {kind} answer in state {state} has chart {expected}.')
+        # Değişen ürünler cevabında düğme yok: "Ürünlere göre göster" kıyası unutup dönemin satışlarını açıyordu (27 Aralık).
+        if not self.buttons and self.direction is None:
+            raise ValueError('An answer has a next step.')
         actions = [button.action for button in self.buttons]
         if len(set(actions)) != len(actions):
             raise ValueError('Buttons are distinct.')

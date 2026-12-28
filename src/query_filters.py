@@ -4,7 +4,8 @@ Model 'masa lambasi' veya "Ankara'da" yazabilir; dosyada 'Masa Lambası' ve 'Ank
 1. Büyük/küçük harf, Türkçe karakter ve kesme işareti ekinden bağımsız birebir eşleşme.
 2. Yoksa etiketin içinde geçme ('lamba' → 'Masa Lambası'); birden fazla etiket uyarsa kullanıcıya sorulur.
 3. Yoksa aynı ad başka bir boyutta birebir varsa oraya taşınır ('Mutfak' ürün değil kategori).
-4. Hiçbiri yoksa hesap yapılmaz; benzer etiketler önerilir ("bunu mu demek istedin?").
+4. Yoksa ad eksiz denenir ('çizmelerde', 'terlikler' → 'çizme', 'terlik'): önce kategori, sonra yazıldığı boyut.
+5. Hiçbiri yoksa hesap yapılmaz; benzer etiketler önerilir ("bunu mu demek istedin?").
 Sonuç, satırları read_input aşamasında süzen bir FilteredImportConfig'tir; ölçü fonksiyonları değişmez.
 """
 from dataclasses import asdict, replace
@@ -29,6 +30,26 @@ def _key(value):
     """'Ankara'da' → 'ankara', 'MASA  Lambası' → 'masa lambasi'."""
     text = re.split(r"['’`]", str(value), maxsplit=1)[0]
     return ' '.join(normalized(text).split())
+
+
+_PLURAL = re.compile(r'^(.{3,}?)l[ae]r(?:im|imiz|iniz)?(?:[dt][ae]n?|in|[iea])?$')
+_LOCATIVE = re.compile(r'^(.{3,}?)[dt][ae]n?$')
+
+
+def _stem(value):
+    """'çizmelerde' → 'cizme', 'terlikler' → 'terlik', 'çizmede' → 'cizme'; ek yoksa None."""
+    found = _PLURAL.match(_key(value)) or _LOCATIVE.match(_key(value))
+    return found[1] if found else None
+
+
+def _match_stem(requested, name, available):
+    """(boyut, etiketler, adaylar): eksiz ad önce kategoride, sonra modelin yazdığı boyutta aranır."""
+    stem = _stem(requested)
+    for field in dict.fromkeys(('category', name)) if stem else ():
+        labels, candidates = _match(stem, available.get(field, {}))
+        if labels or candidates:
+            return field, labels, candidates
+    return name, [], []
 
 
 def _column(config, name):
@@ -92,6 +113,10 @@ def resolve_filters(path, config, filters):
                     if other != name and _key(requested) in other_groups:
                         target, labels = other, other_groups[_key(requested)]
                         break
+            if not labels and not candidates:
+                target, labels, candidates = _match_stem(requested, name, available)
+                if candidates:
+                    groups, noun = available[target], FILTER_FIELDS[target][2]
             if candidates:
                 raise FilterError(f'“{requested}” birden fazla {noun} ile eşleşiyor: {_quoted(candidates[:8], groups)}. '
                                   f'Hangisini kastettin?')

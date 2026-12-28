@@ -224,6 +224,17 @@ def _check_spec(spec, item, call, frame, problems):
             return '; '.join(f'{label} {_number(sum(v or 0 for v in values.values()))}' for label, values in groups)
         return summary(expected), summary(actual) or '—'
 
+    if spec.group_by and spec.compare and metric == 'returns':  # araç toplamı verir, ürünler kartın tablosunda
+        rows_before = data.select(frame, *spec.compare, spec.filters)
+        changed = {label: (before, now) for label, now, before in data.grouped_compare(
+            rows_now, rows_before, metric, spec.group_by, 'desc', 1000, 'change', only) if now != before}
+        shown = {row['label']: (row['before'], row['after']) for row in (item.get('card') or {}).get('rows', [])}
+        if len(shown) != min(6, len(changed)) or any(
+                label not in changed or not all(map(_same, changed[label], pair)) for label, pair in shown.items()):
+            problems.append('gruplu iade kıyası farklı')
+        return tuple('; '.join(f'{label} {_number(old)} → {_number(new)}' for label, (old, new) in list(rows.items())[:5])
+                     or '—' for rows in (changed, shown))
+
     if spec.group_by and spec.compare:
         rows_before = data.select(frame, *spec.compare, spec.filters)
         expected = data.grouped_compare(rows_now, rows_before, metric, spec.group_by, order, limit,
@@ -362,6 +373,7 @@ def check(case, result, frame):
             if spec.state == 'insufficient_data' and 'Fark:' in result.get('text', ''):
                 problems.append('eksik ayla kıyasta fark verildi')
         call = next((c for c in calls if c['metric'] == match['metric']), None)
+        match = {**match, 'card': result.get('table')}
         expected_value, actual_value = _check_spec(spec, match, call, frame, problems)
         expected_values.append(str(expected_value))
         actual_values.append(str(actual_value))

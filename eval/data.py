@@ -170,10 +170,11 @@ def grouped_compare(rows_now, rows_before, metric, group_by, order, limit, sort_
 #     platform hizmet, 20'sinde 200 TL reklam; ay sonunda brüt satışın %1'i stopaj. Kaydı olmayan ayda (Ağustos) hiç
 #     para hareketi yok. Ay sonu bugünden sonraysa bugüne yazılır.
 MONEY_HEADERS = ('Tarih', 'Kalem', 'Tutar', 'Düzey', 'Barkod', 'Ürün', 'Kategori', 'Tahmini')
-MONEY_METRICS = ('payout', 'commission', 'shipping', 'discounts', 'tax', 'store_fees')
-_COSTS = {'commission', 'shipping', 'discounts', 'tax', 'store_fees'}
+MONEY_METRICS = ('payout', 'commission', 'shipping', 'discounts', 'tax', 'store_fees', 'deductions')
+_COSTS = {'commission', 'shipping', 'discounts', 'tax', 'store_fees', 'deductions'}
 _STORE_ITEMS = {'payout': None, 'commission': ('commission',), 'shipping': ('shipping',),
-                'discounts': ('discounts',), 'tax': ('tax',), 'store_fees': ('service', 'advertising')}
+                'discounts': ('discounts',), 'tax': ('tax',), 'store_fees': ('service', 'advertising'),
+                'deductions': ('discounts', 'commission', 'shipping', 'service', 'advertising', 'tax')}
 _PRODUCT_ITEMS = {'payout': ('sales', 'returns', 'discounts', 'commission', 'shipping', 'return_shipping'),
                   'commission': ('commission',), 'shipping': ('shipping', 'return_shipping'),
                   'discounts': ('discounts',)}

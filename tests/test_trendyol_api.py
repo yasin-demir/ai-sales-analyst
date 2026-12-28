@@ -176,7 +176,10 @@ class ApiTests(FolderCase):
             direct = self.folder / 'direct.csv'
             frame.to_csv(direct, index=False, encoding='utf-8-sig')
             self.assertEqual(path.read_bytes(), direct.read_bytes())
-        self.assertIn('0099', _read_frame(tables.path.with_name('statement.csv'))['product_code'].tolist())
+        saved = _read_frame(tables.path.with_name('statement.csv'))
+        self.assertIn('0099', saved['product_code'].tolist())
+        self.assertTrue(saved['due_date'].notna().all())
+        self.assertIn('açıklama', saved['description'].tolist())
 
     def test_the_excel_itself_is_not_kept(self):
         self.upload(self.statement)

@@ -1,0 +1,17 @@
+/* Geçici, sade görünüm: renk ve düzen kararları sonra verilecek. */
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: #111; font: 1rem/1.5 system-ui, sans-serif; }
+main { max-width: 40rem; margin: 0 auto; padding: 1.5rem 1rem; }
+label { display: block; margin-bottom: 0.25rem; }
+input, button { min-height: 2.75rem; font: inherit; color: inherit; border: 1px solid #111; border-radius: 0; }
+input { width: 100%; padding: 0 0.75rem; background: #fff; }
+button { margin-top: 0.5rem; padding: 0 1.5rem; background: #fff; cursor: pointer; }
+button:disabled { color: #666; border-color: #999; cursor: default; }
+section { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid #ccc; overflow-wrap: anywhere; }
+.asked { margin: 0 0 0.25rem; font-weight: 600; }
+.answer { margin: 0; white-space: pre-line; }
+table { margin-top: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 0.25rem 1.5rem 0.25rem 0; border-bottom: 1px solid #ccc; text-align: left; font-weight: 400; }
+thead th { font-weight: 600; }
+th + th, td { padding-right: 0; text-align: right; }
+.next { display: flex; flex-wrap: wrap; gap: 0 0.5rem; }

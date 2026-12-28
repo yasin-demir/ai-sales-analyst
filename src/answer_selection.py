@@ -127,6 +127,11 @@ def _sold(frame):
     return frame.loc[frame[_sign_column(frame)] > 0]
 
 
+def order_day_sales(frame, span):
+    """Dönemin satışı, sipariş gününe göre ve iadeler düşülmeden: satış cevabındaki rakam."""
+    return _sold(_in(frame, span['start'], span['end'])).sales.sum()
+
+
 def _returned_rows(frame):
     return frame.loc[frame[_sign_column(frame)] < 0]
 
@@ -178,13 +183,16 @@ def _rank_table(ranked, metric):
 
 
 def _other_leader(item, frame, period, first):
-    """Öbür ölçüde (tutar ↔ adet) en çok olan grup, listedeki ilkten farklıysa ("Adette ise Kahve Fincanı önde")."""
+    """Öbür ölçüde (tutar ↔ adet) en çok olan grup, listedeki ilkten farklıysa ("Adette ise Kahve Fincanı önde").
+
+    En yüksek değeri birden çok grup paylaşıyorsa önde olan yoktur → None."""
     if item['request'].get('order', 'desc') != 'desc' or item['metric'] not in ('sales', 'units'):
         return None
     other = 'units' if item['metric'] == 'sales' else 'sales'
     totals = _group_totals(frame, period, item['request']['group_by'])
     top = totals.sort_values([other, 'label'], ascending=[False, True]).iloc[0]
-    if top['label'] == first:
+    tied = (totals[other].round(2) == round(top[other], 2)).sum() > 1
+    if top['label'] == first or tied:
         return None
     return {'metric': other, 'value': _number(top[other]), 'label': top['label']}
 
@@ -414,13 +422,15 @@ def _period_cause(change, frame):
         return []
     column = COLUMN[metric]
     total = lambda span: _sold(_in(frame, span['start'], span['end'])).groupby('product')[column].sum()  # noqa: E731
-    moved = total(change['after_period']).sub(total(change['before_period']), fill_value=0)
+    before, after = total(change['before_period']), total(change['after_period'])
+    moved = after.sub(before, fill_value=0)
     moved = moved if change['after'] > change['before'] else -moved
     if moved.empty or moved.max() <= 0:
         return []
     name = moved.idxmax()
     return [{'type': 'change_cause', 'label': name, 'value': _number(moved[name] if change['after'] > change['before']
-                                                                    else -moved[name])}]
+                                                                    else -moved[name]),
+             'before': _number(before.get(name, 0)), 'after': _number(after.get(name, 0))}]
 
 
 def _standing(item, frame, period, file):
@@ -446,10 +456,10 @@ GROUPS = ('product', 'category', 'region')
 
 def _is_changes(request):
     """Gruplu kıyas (17 Aralık kalıbı): ürün, kategori ya da şehir bazında iki dönem; tek yön ('düşen / artan
-    ürünler', only) ya da iki yön birden. Satış, adet; sipariş sayısı kategori ve şehirde."""
+    ürünler', only) ya da iki yön birden. Satış, adet, sipariş sayısı."""
     metric, group = request['metric'], request.get('group_by')
     return ('compare_to' in request and group in GROUPS and request.get('only') in (None, 'negative', 'positive')
-            and (metric in ('sales', 'units') or (metric == 'orders' and group != 'product')))
+            and metric in ('sales', 'units', 'orders'))
 
 
 def _is_profit_changes(request):
@@ -459,10 +469,16 @@ def _is_profit_changes(request):
             and not request.get('only'))
 
 
+def _is_returns_changes(request):
+    """"Kasım'da hangi ürünün iadesi Ekim'e göre arttı" (28 Aralık): iade adedi, ürün/kategori/şehir başına iki dönem."""
+    return ('compare_to' in request and request['metric'] == 'returns' and request.get('group_by') in GROUPS
+            and not request.get('breakdown'))
+
+
 def _is_rate_changes(request):
-    """Gruplu oran kıyası (19 Aralık): kâr marjı ya da iade oranı, ürün/kategori/şehir başına iki dönem; süzgeçsiz;
+    """Gruplu oran kıyası (19 Aralık): kâr marjı, iade oranı ya da ortalama sipariş tutarı, ürün/kategori/şehir başına iki dönem; süzgeçsiz;
     iki yön ya da tek yön ('marjı düşen kategoriler')."""
-    return ('compare_to' in request and request['metric'] in ('margin', 'return_rate')
+    return ('compare_to' in request and request['metric'] in RATE_SERIES
             and request.get('group_by') in GROUPS and request.get('only') in (None, 'negative', 'positive')
             and not request.get('filters')
             and not request.get('breakdown'))
@@ -483,7 +499,7 @@ def _kind(request):
         return 'breakdown'
     if 'compare_to' in request:
         return ('comparison' if not request.get('group_by') or _is_changes(request) or _is_rate_changes(request)
-                or _is_profit_changes(request) else None)
+                or _is_profit_changes(request) or _is_returns_changes(request) else None)
     if request.get('group_by') == 'month':
         return 'trend'
     if request.get('group_by'):
@@ -544,7 +560,7 @@ def _supported(request, frame):
         return frame is not None and {'date', 'profit', 'product', request['group_by']} <= set(frame.columns)
     if _is_rate_changes(request):
         needed = {'date', 'product', 'quantity', 'sales', request['group_by']} | (
-            {'profit'} if request['metric'] == 'margin' else set())
+            {'profit'} if request['metric'] == 'margin' else {'order_id'} if request['metric'] == 'avg_order_value' else set())
         return frame is not None and needed <= set(frame.columns)
     if _is_rate_series(request, frame):
         return True
@@ -652,7 +668,8 @@ def _comparison(kind, item, frame, period, figures, file):
 
 
 def _product_table(frame, period, limit=MAX_TABLE_ROWS):
-    """Dönemin ürünleri, iadeler düşülmeden, tutara göre: 6 ürüne kadar hepsi, fazlası ilk 5 + "Diğer"."""
+    """Dönemin ürünleri, iadeler düşülmeden, tutara göre: 6 ürüne kadar hepsi, fazlası ilk 5 + "Diğer"
+    (others: Diğer'in içindeki ürünler tek tek)."""
     if 'product' not in frame or 'quantity' not in frame:
         return None
     rows = _in(frame, period['start'], period['end'])
@@ -673,6 +690,8 @@ def _product_table(frame, period, limit=MAX_TABLE_ROWS):
         top, rest = sold.iloc[:limit - 1], sold.iloc[limit - 1:]
         table = [line(row['product'], top.loc[[index]]) for index, row in top.iterrows()]
         table.append(line(OTHER, rest, len(rest)))
+        return {'type': 'products', 'rows': table,
+                'others': [line(row['product'], rest.loc[[index]]) for index, row in rest.iterrows()]}
     return {'type': 'products', 'rows': table}
 
 
@@ -743,7 +762,9 @@ def _movers(item, frame, change):
             other = rises if up else drops
             if not other.empty:
                 top = other.sort_values(['diff', 'label'], ascending=[not up, True]).iloc[0]
-                note = {'type': 'change_cause', 'label': top['label'], 'value': _number(top['diff'])}
+                key = {'units': 'units', 'orders': 'orders'}.get(metric, 'sales')
+                note = {'type': 'change_cause', 'label': top['label'], 'value': _number(top['diff']),
+                        'before': _number(top[f'{key}_before']), 'after': _number(top[f'{key}_after'])}
         count, other_count = len(moved), None
     else:
         moved = both.loc[both['diff'] != 0].assign(size=lambda part: part['diff'].abs())
@@ -756,9 +777,10 @@ def _movers(item, frame, change):
         shown = shown.sort_values(['size', 'label'], ascending=[False, True])
         count, other_count = (len(rises), len(drops)) if up or change['after'] == change['before'] else (
             len(drops), len(rises))
-    table = {'type': 'product_changes', 'total': table_total, 'rows': [
-        _change_row(row['label'], side(row, 'before'), side(row, 'after'), orders)
-        for _, row in shown.iterrows()]} if not shown.empty else None
+    rows = lambda part: [_change_row(row['label'], side(row, 'before'), side(row, 'after'), orders)  # noqa: E731
+                         for _, row in part.iterrows()]
+    table = {'type': 'product_changes', 'total': table_total, 'rows': rows(shown),
+             'others': rows(moved.loc[~moved.label.isin(shown.label)])} if not shown.empty else None
     return table, count, other_count, note
 
 
@@ -784,7 +806,7 @@ def _select_changes(item, v2_result, frame, state, file):
         'table': table, 'chart': chart, 'group': item['request']['group_by'],
         'direction': ('drop' if only == 'negative' else 'rise') if only else ('rise' if up else 'drop'),
         'movers': movers, 'others': others, 'scope': _scope(item), **_both_returned(frame, change),
-        'buttons': [{'action': 'show_products' if item['request']['group_by'] == 'product' else 'show_changed_products'}]})
+        'buttons': [] if item['request']['group_by'] == 'product' else [{'action': 'show_changed_products'}]})
 
 
 # --- aylık kırılım (17 Aralık kalıbı) ------------------------------------------------------------------------------
@@ -947,24 +969,27 @@ def _file_gaps(frame, file):
 
 
 RATE_SERIES = ('margin', 'return_rate', 'avg_order_value')
+MIN_RATE_UNITS = 10  # iade oranı sıralamasına girmek için satılmış en az adet: 2 satışın 1'i dönünce %50 yanıltır
 
 
 def _is_rate_series(request, frame):
     """Oran sıralaması ya da ay ay oran (18 Aralık), süzgeçsiz: kâr marjı ve iade oranı ürün, kategori, şehir ya da
-    aya göre; ortalama sipariş tutarı kategori ya da şehre göre (19 Aralık)."""
+    aya göre; ortalama sipariş tutarı da (28 Aralık)."""
     metric, group = request['metric'], request.get('group_by')
     if (metric not in RATE_SERIES or group not in (*GROUPS, 'month')
             or 'compare_to' in request or request.get('breakdown') or request.get('only') or frame is None):
         return False
     if metric == 'avg_order_value':
-        return group in ('category', 'region') and {'date', group, 'order_id', 'quantity', 'sales'} <= set(frame.columns)
+        return ({'date', 'order_id', 'quantity', 'sales'} | ({group} if group != 'month' else set())) <= set(frame.columns)
     needed = {'date', 'product', 'quantity', 'sales'} | ({'profit'} if metric == 'margin' else set())
     return needed | ({group} if group != 'month' else set()) <= set(frame.columns)
 
 
 def _rate_value(rows, metric):
     """Satırların oranı (bir ondalık) ya da payda sıfırsa None. Marj: kâr / iadelerden sonra kalan satış; iade oranı:
-    iade adedi / iadeler düşülmeden satılan adet."""
+    iade adedi / iadeler düşülmeden satılan adet. Ortalama sipariş tutarı: _ratio (iki ondalık, tutar)."""
+    if metric == 'avg_order_value':
+        return _ratio(rows, metric)
     if metric == 'margin':
         sales = rows.sales.sum()
         return _number(round(rows.profit.sum() * 100 / sales, 1)) if sales > 0 else None
@@ -1023,6 +1048,32 @@ def _rate_table(by, metric, labels):
     return {'type': kind, 'rows': [line(label, by.loc[[label]]) for label in top] + [line(OTHER, by.loc[rest], len(rest))]}
 
 
+def _enough_sold(by):
+    return by.sold >= MIN_RATE_UNITS
+
+
+def _few_sold_returns(item, v2_result, frame, period, fields, enough):
+    """İade oranı karşılaştırılamayacak kadar az satışta (28 Aralık): oran yerine iade adedine göre sıra. Bütün yılda
+    oranlar karşılaştırılabiliyorsa düğmesi. Hiç iade yoksa None."""
+    group = item['request']['group_by']
+    table = _return_table(frame, period, group=group, by='units')
+    if table is None:
+        return None
+    figures = [{'metric': 'returns', 'label': row['label'], 'value': row['returned_units']}
+               for row in table['rows'] if row['products'] == 1]
+    buttons = [{'action': 'monthly_rate'}]
+    file, year = fields['file'], period['end'][:4]
+    whole = _span(max(f'{year}-01-01', file['start']), min(f'{year}-12-31', file['end']))
+    if group == 'product' and not fields['scope'] and whole != period:
+        by = _rate_rows(_in(frame, whole['start'], whole['end']), 'return_rate')
+        if _enough_sold(by).sum() >= 2:
+            buttons.insert(0, {'action': 'rate_ranking', 'period': whole})
+    return Selection.model_validate({
+        **fields, 'kind': 'ranking', 'period': period, 'answer': figures, 'table': table, 'enough_sold': enough,
+        'returned': _returned(frame, period), 'chart': {'type': 'hbar', 'figures': figures},
+        'note': _missing_note(item, v2_result, period), 'buttons': buttons})
+
+
 def _select_rate_series(item, v2_result, frame, state, file):
     """Oran sıralaması: ürünler orana göre, tablo marj ya da iade kartı. Ay ay oran: tam aylar, kaydı olmayan ay boş."""
     if state != 'ok':
@@ -1050,11 +1101,24 @@ def _select_rate_series(item, v2_result, frame, state, file):
             note = {'type': 'missing_months', 'months': empty, 'outside_file': []}
         return Selection.model_validate({
             **fields, 'kind': 'trend', 'period': period, 'answer': figures, 'comparison': _extremes(figures),
-            'note': note, 'chart': {'type': 'line', 'figures': figures}, 'buttons': [{'action': 'show_products'}]})
+            'note': note, 'chart': {'type': 'line', 'figures': figures}, 'buttons': [{'action': 'show_products'}],
+            'unfinished_month': _unfinished_month(item, period, file) if metric == 'avg_order_value' else None})
     group = request['group_by']
     by = _rate_rows(_in(frame, period['start'], period['end']), metric, group)
     if by.empty:
         return None
+    # Az satılanlar sıraya girmez. Yeterince satılan ikiden azsa karşılaştırılacak oran yoktur: iade adedi sıralanır.
+    too_few = 0
+    if metric == 'return_rate':
+        enough = _enough_sold(by)
+        too_few = int((~enough).sum())
+        if too_few and enough.sum() < 2:
+            few = _few_sold_returns(item, v2_result, frame, period, fields, int(enough.sum()))
+            if few is not None:
+                return few
+            too_few = 0  # hiç iade yok: sıralanacak bir şey de yok
+        elif too_few:
+            by = by.loc[enough]
     ascending = request.get('order') == 'asc'
     by = by.rename_axis('label').reset_index().sort_values(['rate', 'label'], ascending=[ascending, True])
     by = by.set_index('label')
@@ -1065,7 +1129,8 @@ def _select_rate_series(item, v2_result, frame, state, file):
     return Selection.model_validate({
         **fields, 'kind': 'ranking', 'period': period, 'answer': figures, 'table': _rate_table(by, metric, labels),
         'chart': {'type': 'hbar', 'figures': figures},
-        'note': _missing_note(item, v2_result, period),
+        'note': _missing_note(item, v2_result, period), 'too_few': too_few or None,
+        'ranked_from': len(by) if metric == 'avg_order_value' else None,
         'buttons': [{'action': 'monthly_rate'}] if metric == 'return_rate' else [{'action': 'show_orders'}]
         if metric == 'avg_order_value' else [{'action': 'show_loss_products' if losses else 'pick_month'}]})
 
@@ -1107,7 +1172,7 @@ def _select_rate_changes(item, v2_result, frame, state, file):
                   'rose': sum(moved(row) > 0 for row in both), 'fell': sum(moved(row) < 0 for row in both),
                   'only': only},
         'chart': _chart('comparison', 'ok', item, frame, answer, change),
-        'buttons': [{'action': 'show_changed_products' if metric == 'margin' else 'monthly_rate'}]})
+        'buttons': [{'action': {'margin': 'show_changed_products', 'return_rate': 'monthly_rate'}.get(metric, 'show_orders')}]})
 
 
 def _select_ratio(item, v2_result, frame, state, file):
@@ -1378,6 +1443,84 @@ def _select_returns(item, v2_result, frame, by_return_day=False):
         'scope': _scope(item), 'buttons': [{'action': 'monthly_rate'}]})
 
 
+def _select_returns_change(item, v2_result, frame, state, file, by_return_day=False):
+    """"Kasım'da iadelerim Ekim'e göre arttı mı" (28 Aralık): iki dönemin iade adedi ve tutarı (eşit günle), şimdiki
+    dönemde iade gelen ürünler. Dosyadaki eksi satırlar aracın iade kuralıyla aynı sonucu vermiyorsa eski yol."""
+    if state != 'ok' or not {'date', 'quantity', 'sales', 'product'} <= set(frame.columns):
+        return None
+    period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
+    change = _change(item, frame, period, value=lambda part: abs(_returned_rows(part).quantity.sum()))
+    group = item['request'].get('group_by')
+    counted = (item.get('comparison') or {}).get('rows')  # kategori ve şehirde aracın toplamı olmayabilir
+    if change is None or (counted or not group) and change['after'] != _number(counted[0]['current']):
+        return None
+    if group and group not in frame:
+        return None
+    answer = [{'metric': 'returns', 'value': change['after']}]
+    table = _return_table(frame, period, sold_known=not by_return_day) if change['after'] else None
+    if group:
+        only = item['request'].get('only') if item['request'].get('sort_by') == 'change' else None
+        table = _return_change_table(frame, change, group, only)
+    return Selection.model_validate({
+        'kind': 'comparison', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
+        'answer': answer, 'comparison': change, 'note': _missing_note(item, v2_result, period),
+        'chart': _chart('comparison', 'ok', item, frame, answer, change), 'table': table,
+        **_both_returned(frame, change), 'scope': _scope(item), 'buttons': [{'action': 'monthly_rate'}]})
+
+
+def _return_change_table(frame, change, group, only=None):
+    """İade adedi değişen gruplar, değişimin büyüklüğüne göre; en çok artan ve en çok azalan mutlaka içinde. only: yalnız
+    artanlar ('positive') ya da azalanlar; o yönde grup yoksa hepsi (yazıcı olmadığını söyler)."""
+    def back(span):
+        return _returned_rows(_in(frame, span['start'], span['end'])).groupby(group).quantity.sum().abs()
+    before, after = back(change['before_period']), back(change['after_period'])
+    both = pd.DataFrame({'before': before, 'after': after}).fillna(0).astype(int).rename_axis('label').reset_index()
+    both = both.assign(diff=both.after - both.before)
+    moved = both.loc[both['diff'] != 0].assign(size=lambda part: part['diff'].abs()).sort_values(
+        ['size', 'label'], ascending=[False, True])
+    if moved.empty:
+        return None
+    asked = moved.loc[moved['diff'] > 0 if only == 'positive' else moved['diff'] < 0] if only else moved
+    moved = moved if asked.empty else asked
+    shown = moved.head(MAX_TABLE_ROWS)
+    for side in (moved.loc[moved['diff'] > 0].head(1), moved.loc[moved['diff'] < 0].head(1)):
+        if not side.empty and side.label.iloc[0] not in set(shown.label):
+            shown = pd.concat([shown.iloc[:-1], side])
+    return {'type': 'return_changes', 'group': group, 'rose': int((both['diff'] > 0).sum()),
+            'fell': int((both['diff'] < 0).sum()),
+            'rows': [{'label': str(row.label), 'before': int(row.before), 'after': int(row.after)}
+                     for row in shown.itertuples()]}
+
+
+def _select_returns_trend(item, v2_result, frame, state, file):
+    """"Ay ay kaç iade geldi" (28 Aralık): tam aylarda geri gelen adet ve tutar. Ekstrede kaydı olup iadesi olmayan ay 0,
+    hiç kaydı olmayan ay boştur."""
+    if state != 'ok' or not {'date', 'quantity', 'sales'} <= set(frame.columns):
+        return None
+    period = _span(max(item['period']['start'], file['start']), min(item['period']['end'], file['end']))
+    full = _full_months(period['start'], period['end'])
+    if len(full) < 2:
+        return None
+    period = _span(f'{full[0]}-01', _month_end(full[-1]).isoformat())
+    gaps, rows = set(v2_result['coverage']['months_without_records']), []
+    for month in full:
+        back = _returned_rows(_in(frame, f'{month}-01', _month_end(month).isoformat()))
+        empty = month in gaps
+        rows.append({'label': month, 'returned_units': None if empty else int(abs(back.quantity.sum())),
+                     'returned_sales': None if empty else _number(abs(back.sales.sum()))})
+    figures = [{'metric': 'returns', 'label': row['label'], 'value': row['returned_units']} for row in rows]
+    unfinished = _unfinished_month(item, period, file)
+    so_far = _returned_rows(_in(frame, f'{unfinished}-01', file['end'])).quantity.sum() if unfinished else None
+    if sum(f['value'] is not None for f in figures) < 2:
+        return None
+    return Selection.model_validate({
+        'kind': 'trend', 'state': 'ok', 'period': period, 'file': _span(file['start'], file['end']),
+        'answer': figures, 'comparison': _extremes(figures), 'chart': {'type': 'line', 'figures': figures},
+        'table': {'type': 'return_months', 'rows': rows}, 'note': _missing_note(item, v2_result, period),
+        'unfinished_month': unfinished, 'unfinished_returns': None if so_far is None else int(abs(so_far)),
+        'scope': _scope(item), 'buttons': [{'action': 'monthly_rate'}]})
+
+
 def _select_returns_ranking(item, v2_result, frame, state, file, by_return_day=False):
     """"Geçen ay en çok iade gelen ürün hangisi" (19 Aralık): iade adedine göre ürün, kategori ya da şehir; tabloda
     satılan adet, iade adedi ve tutarı."""
@@ -1445,6 +1588,10 @@ def select(item, v2_result, frame, *, by_return_day=False):
     if (item['metric'] == 'returns' and kind == 'total' and state == 'ok'
             and frame is not None and {'date', 'quantity', 'sales', 'product'} <= set(frame.columns)):
         return _select_returns(item, v2_result, frame, by_return_day)
+    if item['metric'] == 'returns' and kind == 'comparison' and frame is not None:
+        return _select_returns_change(item, v2_result, frame, state, v2_result['coverage']['file'], by_return_day)
+    if item['metric'] == 'returns' and kind == 'trend' and not request.get('breakdown') and frame is not None:
+        return _select_returns_trend(item, v2_result, frame, state, v2_result['coverage']['file'])
     if kind is None or not _supported(request, frame):
         return None
     if request.get('filters') and not _filtered_ok(kind, item, frame, state):

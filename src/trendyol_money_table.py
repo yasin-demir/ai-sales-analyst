@@ -10,7 +10,8 @@ hizmet, reklam, ceza, uluslararası, stopaj) ürünü yoktur; satış tablosunun
   Düzey = 'ürün'    product_money'nin ürün satırları (satış, iade, indirim, komisyon, kargo, iade kargosu); bir kısmı
                     tahmini. Ürün ve kategori sıralamaları buradan.
 Sütunlar: Tarih (İşlem Tarihi), Kalem, Tutar (eksi = çıkan), Düzey, Barkod, Ürün, Kategori, Tahmini, Tanınmayan
-(mağaza satırının Fiş Türü tabloda yok).
+(mağaza satırının Fiş Türü tabloda yok), Adet (ürünün satış ve iade satırları), Satış Günü (iade satırında o satışın
+İşlem Tarihi; satış ekstrede yoksa boş).
 Ürün ve Kategori satış tablosuyla aynı kuralla yazılır: filtreler iki tabloda aynı adları bulur.
 """
 from pathlib import Path
@@ -18,13 +19,21 @@ from pathlib import Path
 import pandas as pd
 
 from .trendyol_money import _item_keys, product_money
-from .trendyol_sales_table import HEADERS, NOT_LISTED
+from .trendyol_sales_table import HEADERS, NOT_LISTED, _quantities
 from .trendyol_statement import is_unknown
 
 STORE, PRODUCT = 'mağaza', 'ürün'
 COLUMNS = {'date': 'Tarih', 'item': 'Kalem', 'amount': 'Tutar', 'level': 'Düzey', 'product_id': HEADERS['product_id'],
            'product': HEADERS['product'], 'category': HEADERS['category'], 'estimated': 'Tahmini',
-           'unknown': 'Tanınmayan'}
+           'unknown': 'Tanınmayan', 'quantity': 'Adet', 'sale_date': 'Satış Günü'}
+
+
+def _sale_dates(rows):
+    """İade hareketi → aynı sipariş ve barkodun ilk satış hareketinin İşlem Tarihi."""
+    key = ['order_id', 'product_code']
+    known = rows[rows['order_id'].notna() & rows['product_code'].notna()]
+    first = known[known['kind'] == 'sale'].groupby(key)['date'].min().rename('sale_date')
+    return known[known['kind'] == 'return'].join(first, on=key)['sale_date']
 
 
 def build_money_table(movements, products=None, order_lines=None):
@@ -40,6 +49,9 @@ def build_money_table(movements, products=None, order_lines=None):
     product = pd.DataFrame({'date': lines['date'], 'item': lines['item'], 'amount': lines['amount'],
                             'level': PRODUCT, 'product_id': lines['group'], 'estimated': lines['estimated'],
                             'unknown': False})
+    rows = movements[movements['kind'].isin(['sale', 'return'])]
+    product['quantity'] = _quantities(rows, order_lines).abs().reindex(lines['source']).to_numpy()
+    product['sale_date'] = _sale_dates(rows).reindex(lines['source']).to_numpy()
 
     frame = pd.concat([store, product], ignore_index=True)
     names = pd.Series(pd.NA, index=frame.index, dtype=object)
@@ -52,6 +64,7 @@ def build_money_table(movements, products=None, order_lines=None):
     frame['product'] = names.fillna(frame['product_id']).where(has_code)
     frame['category'] = categories.fillna(NOT_LISTED).where(has_code)
     frame['date'] = pd.to_datetime(frame['date']).dt.strftime('%Y-%m-%d')
+    frame['sale_date'] = pd.to_datetime(frame['sale_date']).dt.strftime('%Y-%m-%d')
     frame['amount'] = frame['amount'].astype(float).round(2)
     frame['estimated'] = frame['estimated'].astype(bool)
     frame['unknown'] = frame['unknown'].astype(bool)
@@ -68,10 +81,12 @@ def write_money_table(frame, path):
 
 def read_money_table(path):
     """Yazılmış tabloyu iç adlarla geri oku: date (Timestamp), item, amount, level, product_id, product, category,
-    estimated, unknown (sütun yoksa hepsi False)."""
+    estimated, unknown (sütun yoksa hepsi False), quantity, sale_date (sütun yoksa hepsi boş)."""
     frame = pd.read_csv(path, encoding='utf-8-sig', dtype={COLUMNS['product_id']: str})
     frame = frame.rename(columns={header: name for name, header in COLUMNS.items()})
     frame['date'] = pd.to_datetime(frame['date'], format='%Y-%m-%d')
     frame['estimated'] = frame['estimated'].astype(bool)
     frame['unknown'] = frame['unknown'].astype(bool) if 'unknown' in frame else False
+    frame['quantity'] = frame['quantity'].astype(float) if 'quantity' in frame else float('nan')
+    frame['sale_date'] = pd.to_datetime(frame['sale_date'] if 'sale_date' in frame else pd.NaT)
     return frame

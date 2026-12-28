@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from src.api import create_app
 from src.trendyol_answers import MODEL_DOWN
-from src.sales_tools import NO_PROFIT, NO_PROFIT_BUTTON
+from src.sales_tools import NO_PROFIT, NO_PROFIT_BUTTON, NO_RETURN_COST, NO_RETURN_COST_BUTTON, RETURN_COST_LEAD, WHICH_MONTH
 from tests.test_trendyol_api import STATEMENT_HEADER, STATEMENT_ROWS, FolderCase, row, workbook
 
 JANUARY = {'type': 'month', 'month': 1}
@@ -178,6 +178,59 @@ class QuestionTests(QuestionCase):
             'metric': 'sales', 'period': {'type': 'unspecified'}, 'group_by': 'month', 'breakdown': 'product', 'limit': 1})
         self.assertIn("Şubat'ta hiç satışı yok", answer['text'])
         self.assertNotIn('0 adet', answer['text'])
+
+    def test_a_month_in_detail_is_one_short_answer(self):
+        """28 Aralık: 'Bir ayı ayrıntılı göster' → 'ocak' eski uzun raporu getiriyordu (model sekize kadar hesap istiyor)."""
+        self.load()
+        self.ask('Şubatta ne kadar sattım', {'metric': 'sales', 'period': FEBRUARY})
+        sent = len(self.sent)
+        asked = self.ask('Bir ayı ayrıntılı göster')
+        self.assertEqual((asked['status'], asked['text'], len(self.sent)), ('needs_clarification', WHICH_MONTH, sent))
+        self.assertIn('Ocak ayını ayrıntılı göster', [button['label'] for button in asked['buttons']])
+        many = [{'metric': metric, 'period': JANUARY} for metric in ('sales', 'profit', 'units', 'orders', 'returns')]
+        many.append({'metric': 'sales', 'period': JANUARY, 'group_by': 'product'})
+        month = self.ask('ocak', *many)
+        self.assertEqual(len(self.sent), sent)  # ay adını Python okur
+        self.assertEqual(month['status'], 'ok')
+        self.assertIn("Ocak'ta 1.500 TL sattınız", month['text'])
+        self.assertIn('alacaksınız', month['text'])
+        self.assertTrue(month['selection']['table']['rows'])
+        for answer in (month, self.ask('Ocak ayını ayrıntılı göster', *many, new_conversation=True)):
+            self.assertEqual(answer['text'], month['text'])
+            self.assertLessEqual(len(answer['text'].splitlines()), 7)
+            self.assertNotRegex(answer['text'], 'Dayanak|Analiz|──')
+            self.assertNotIn(NO_PROFIT, answer['text'])
+
+    def test_many_figures_in_one_question_stay_short_and_none_is_dropped(self):
+        self.load()
+        calls = [{'metric': metric, 'period': JANUARY} for metric in ('sales', 'orders', 'returns')]
+        answer = self.ask("Ocak'ta satışım, sipariş sayım ve iadelerim ne kadar?", *calls)
+        self.assertTrue(answer['selection'])
+        self.assertNotRegex(answer['text'], 'Dayanak|Analiz|──')
+        self.assertRegex(answer['text'], 'sipariş')
+        self.assertRegex(answer['text'], 'iade')
+        answer = self.ask("Ocak'ta satışım, sipariş sayım ve kârım ne kadar?", *calls[:2], {'metric': 'profit', 'period': JANUARY})
+        self.assertTrue(answer['text'].endswith(NO_PROFIT))
+        self.assertNotRegex(answer['text'], 'Dayanak|Analiz|──')
+
+    def test_the_cost_of_returns_names_the_returns_and_says_they_are_not_the_cost(self):
+        self.load()
+        returns = lambda period, **more: {'metric': 'returns', 'period': period, **more}  # noqa: E731
+        cost = 'müşteriye geri ödenen satış parasıdır; masrafınız değildir.'
+        plain = self.ask("Şubat'ta kaç iade geldi?", returns(FEBRUARY))
+        self.assertNotIn('mal olduğunu', plain['text'])
+        self.assertTrue(plain['selection']['answer'][0]['value'])
+        for question in ("Şubat'ta iadeler bana kaça mal oldu?", 'Peki Şubat?'):  # ikincisi maliyet sorusunun takibi
+            with self.subTest(question=question):
+                answer = self.ask(question, returns(FEBRUARY))
+                self.assertEqual(answer['text'].splitlines(), [
+                    RETURN_COST_LEAD, f"{plain['text'].splitlines()[0]} Bu, {cost}"])
+                self.assertTrue(answer['selection']['table']['rows'])
+        compared = self.ask("Şubat'ta iadeler Ocak'a göre kaça mal oldu?", returns(FEBRUARY, compare_to=JANUARY))
+        self.assertEqual(compared['text'].splitlines()[-2:], [RETURN_COST_LEAD, f'İade tutarı {cost}'])
+        undated = self.ask('İadeler bana kaça mal oldu?', returns({'type': 'unspecified'}))  # dönem sorulmaz
+        self.assertEqual((undated['text'], undated['selection']), (NO_RETURN_COST, None))
+        self.assertEqual([button['label'] for button in undated['buttons']], [NO_RETURN_COST_BUTTON])
 
     def test_a_profit_question_says_what_is_missing_and_offers_the_payout(self):
         self.load()

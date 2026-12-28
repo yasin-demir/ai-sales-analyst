@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Luma</title>
+  <link rel="stylesheet" href="/web/question.css">
+  <script src="/web/question.js" defer></script>
+</head>
+<body>
+  <main>
+    <form id="question-form">
+      <label for="question">Sorunuz</label>
+      <input id="question" type="text" maxlength="500" required autocomplete="off" enterkeyhint="send">
+      <button id="ask" type="submit">Sor</button>
+    </form>
+    <div id="answers" aria-live="polite"></div>
+  </main>
+</body>
+</html>

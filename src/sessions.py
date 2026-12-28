@@ -1,6 +1,6 @@
 """Yerel API oturumları üretir ve kalıcı depoda belirteçlerin yalnızca özetini tutar."""
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import hashlib
 import os
 from pathlib import Path
@@ -11,12 +11,15 @@ from uuid import uuid4
 from typing import Literal
 
 from pydantic import AwareDatetime
+from .clock import utc_now
 from .contracts import ContractModel
+from .sellers import CREATE_SELLERS
 
 
-# Süre sonu kontrollerini aynı zaman diliminde yapmak için UTC zamanını döndür.
-def utc_now():
-    return datetime.now(timezone.utc)
+# Hesaplı satıcının oturumu son ziyaretinden 30 gün sonra biter (karar 23 Aralık 2026).
+SELLER_TTL = timedelta(days=30)
+# Her istekte diske yazmamak için süre en fazla günde bir uzatılır.
+RENEW_AFTER = timedelta(days=1)
 
 
 class AuthenticationRequired(PermissionError):
@@ -67,6 +70,8 @@ class SessionContext:
     session_id: str
     _digest: str = field(repr=False)
     _issuer: object = field(repr=False)
+    # Hesapsız deneyende None.
+    seller_id: int | None = None
 
 
 class SessionCredentials(ContractModel):
@@ -83,7 +88,12 @@ class SessionStore:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path, check_same_thread=False)
+        self._db.execute('PRAGMA foreign_keys = ON')
+        self._db.execute(CREATE_SELLERS)
         self._db.execute('CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, expires TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)')
+        # Sütun sonradan eklendi; eski depolardaki oturumlar hesapsız (NULL) kalır.
+        if 'seller_id' not in [row[1] for row in self._db.execute('PRAGMA table_info(sessions)')]:
+            self._db.execute('ALTER TABLE sessions ADD COLUMN seller_id INTEGER REFERENCES sellers (seller_id)')
         self._db.execute('CREATE TABLE IF NOT EXISTS deleted_datasets (id TEXT PRIMARY KEY)')
         self._db.commit()
         self._lock = RLock()
@@ -91,16 +101,16 @@ class SessionStore:
         self._clock = clock
         self._ttl = ttl_seconds
 
-    # Yeni oturum kimliği ve süreli oturum belirteci üret.
-    def issue(self):
+    # Yeni oturum kimliği ve süreli oturum belirteci üret. Satıcı no yalnızca e-posta kodu doğrulandıktan sonra verilir.
+    def issue(self, seller_id=None):
         # İstemciye verilecek tahmin edilmesi zor oturum belirtecini üret. Depoya yalnızca özeti yazılır.
         token = secrets.token_urlsafe(32)
         # Oturumu ham belirteç yerine aynı yöntemle üretilen özet üzerinden kaydet veya bul.
         digest = hashlib.sha256(token.encode('ascii')).hexdigest()
-        expires = self._clock() + timedelta(seconds=self._ttl)
+        expires = self._clock() + (timedelta(seconds=self._ttl) if seller_id is None else SELLER_TTL)
         with self._lock, self._db:
-            self._db.execute('INSERT INTO sessions(id,digest,expires) VALUES (?,?,?)',
-                             (uuid4().hex, digest, expires.isoformat()))
+            self._db.execute('INSERT INTO sessions(id,digest,expires,seller_id) VALUES (?,?,?,?)',
+                             (uuid4().hex, digest, expires.isoformat(), seller_id))
         return SessionCredentials(access_token=token, expires_at=expires)
 
     # Belirtecin özetini kayıtla karşılaştır ve geçerli oturum bağlamını döndür.
@@ -110,10 +120,15 @@ class SessionStore:
         # Oturumu ham belirteç yerine aynı yöntemle üretilen özet üzerinden kaydet veya bul.
         digest = hashlib.sha256(token.encode('ascii')).hexdigest()
         with self._lock:
-            row = self._db.execute('SELECT id,expires,revoked FROM sessions WHERE digest=?', (digest,)).fetchone()
-        if row is None or row[2] or datetime.fromisoformat(row[1]) <= self._clock():
-            raise AuthenticationRequired('Session is invalid, expired or revoked.')
-        return SessionContext(row[0], digest, self._issuer)
+            now = self._clock()
+            row = self._db.execute('SELECT id,expires,revoked,seller_id FROM sessions WHERE digest=?', (digest,)).fetchone()
+            if row is None or row[2] or datetime.fromisoformat(row[1]) <= now:
+                raise AuthenticationRequired('Session is invalid, expired or revoked.')
+            # Hesaplı satıcının her ziyareti 30 günü yeniden başlatır; hesapsız oturum uzamaz.
+            if row[3] is not None and now + SELLER_TTL - datetime.fromisoformat(row[1]) >= RENEW_AFTER:
+                with self._db:
+                    self._db.execute('UPDATE sessions SET expires=? WHERE id=?', ((now + SELLER_TTL).isoformat(), row[0]))
+        return SessionContext(row[0], digest, self._issuer, row[3])
 
     # İşlemdeki bağlamın halen geçerli bir oturuma ait olduğunu doğrula.
     def require(self, context):
@@ -137,6 +152,11 @@ class SessionStore:
         self.require(context)
         with self._lock, self._db:
             self._db.execute('UPDATE sessions SET revoked=1 WHERE id=?', (context.session_id,))
+
+    # "Bütün cihazlardan çıkış yap": satıcının bütün oturumlarını iptal et. Verilerine dokunulmaz.
+    def revoke_all(self, seller_id):
+        with self._lock, self._db:
+            self._db.execute('UPDATE sessions SET revoked=1 WHERE seller_id=?', (seller_id,))
 
     # Silinen veri kümesi kimliğini kalıcı kayda ekle.
     def mark_deleted(self, dataset_id):

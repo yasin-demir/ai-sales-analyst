@@ -36,7 +36,7 @@ def synthetic_year(sales=SALES, seed=7):
     def add(day, label, amount, order=None, code=None):
         kind, fee_type, _ = row_type(label)
         moves.append((pd.Timestamp(day.date()), 'trendyol', kind, fee_type, round(amount, 2), order, code, pd.NaT,
-                      label))
+                      label, pd.NaT, None))
 
     start = datetime(2026, 1, 1)
     for number in range(sales):
